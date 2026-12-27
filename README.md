@@ -26,6 +26,8 @@ hasn't been used on a real AWS account yet, so follow the live check below befor
 trust it with anything that matters.
 
 - [Set up Slack](docs/slack.md), for warnings before a stop
+- [Run it with a test AWS account](docs/test-account.md), the quickest way to see it work
+  with real instances
 - [Live check](docs/live-check.md), to install it and try it on real AWS, starting in a dry run
 - [`SPEC.md`](SPEC.md), what it does in every case, and why
 
@@ -104,7 +106,8 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `ACTION_FIRST_WAIT_MINUTES` | Default 2. How long after a start or stop to try it again. The wait then doubles |
 | `ACTION_GIVE_UP_MINUTES` | Default 15 |
 
-AWS credentials come from the role of the instance the app runs on. Accounts are
+AWS credentials come from the role of the EC2 instance the app runs on. Elsewhere, they
+can come from [your own sign-in](docs/test-account.md#1-sign-in-to-aws). Accounts are
 added in the app, by the people in `ACCOUNT_ADMIN_EMAILS`.
 
 Everyone in an `API_LOCAL_ADDR_RANGES` network has full control without signing in, accounts

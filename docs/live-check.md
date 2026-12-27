@@ -141,7 +141,9 @@ scheduler has a field for it.
 
 ## 3. Install the scheduler
 
-It runs on the Linux machine that has the role from part 2.
+It runs on the Linux machine that has the role from part 2, which has to be an EC2
+instance. To try it from a machine outside AWS first, see
+[Run it with a test AWS account](test-account.md).
 
 ### Build it
 
@@ -274,7 +276,7 @@ Click **Save**.
 
 | Last error says | Likely reason |
 |---|---|
-| The app has no AWS credentials of its own | The role isn't attached to the machine. If the scheduler runs in a container on it, raise the instance's metadata hop limit to 2 |
+| The app has no AWS credentials of its own | The role isn't attached to the machine. If the scheduler runs in a container on it, raise the instance's metadata hop limit to 2. Outside AWS, see [the test account guide](test-account.md#1-sign-in-to-aws) |
 | Can't assume ... AccessDenied | The role ARN, the trust policy, the external ID or `app-policy.json` is wrong |
 | UnauthorizedOperation | `target-policy.json` is missing or wrong |
 

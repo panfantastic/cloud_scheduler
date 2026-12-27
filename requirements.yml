@@ -1,0 +1,22 @@
+# The system packages that the app needs, and why. To install them on Ubuntu or Debian:
+#
+#   bin/install-requirements run       # on a machine that only runs a built release
+#   bin/install-requirements develop   # to build, change or test the app
+#
+# Erlang, Elixir and Node.js are in .tool-versions, and `mix setup` gets the libraries.
+# The script reads this file line by line, so keep to this layout.
+
+run:
+  - name: ca-certificates
+    why: Checks that AWS and Slack are who they say they are
+  - name: openssl
+    why: Encryption, and it makes the SECRET_KEY_BASE setting
+  - name: libstdc++6
+    why: Erlang needs it
+  - name: libtinfo6
+    why: Erlang needs it
+
+# On top of the ones above
+develop:
+  - name: git
+    why: Two libraries come straight from GitHub

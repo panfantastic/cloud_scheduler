@@ -1,0 +1,93 @@
+defmodule CloudScheduler.SettingsTest do
+  use ExUnit.Case
+
+  alias CloudScheduler.Settings
+
+  @valid [auth_email_header: "x-forwarded-email", dev_user_email: nil]
+
+  test "a production build refuses to start with a development email" do
+    settings = Keyword.put(@valid, :dev_user_email, "dev@localhost")
+
+    assert_raise RuntimeError, ~r/DEV_USER_EMAIL/, fn -> Settings.validate!(settings, :prod) end
+    assert :ok = Settings.validate!(settings, :dev)
+    assert :ok = Settings.validate!(@valid, :prod)
+  end
+
+  test "the app checks its settings before it starts" do
+    old = Application.fetch_env!(:cloud_scheduler, :auth_email_header)
+    Application.put_env(:cloud_scheduler, :auth_email_header, "remote-email")
+    on_exit(fn -> Application.put_env(:cloud_scheduler, :auth_email_header, old) end)
+
+    assert_raise RuntimeError, ~r/AUTH_EMAIL_HEADER/, fn ->
+      CloudScheduler.Application.start(:normal, [])
+    end
+  end
+
+  test "the email header must be one that live connections can see" do
+    for name <- ["remote-email", "X-Forwarded-Email", ""] do
+      settings = Keyword.put(@valid, :auth_email_header, name)
+
+      assert_raise RuntimeError, ~r/AUTH_EMAIL_HEADER/, fn ->
+        Settings.validate!(settings, :prod)
+      end
+    end
+  end
+
+  test "a mistyped setting for starts and stops is refused" do
+    for {key, value} <- [
+          power_actions: "on",
+          default_run_minutes: 0,
+          action_give_up_minutes: -1,
+          default_timezone: "London"
+        ] do
+      settings = Keyword.put(@valid, key, value)
+      name = key |> to_string() |> String.upcase()
+      assert_raise RuntimeError, ~r/#{name}/, fn -> Settings.validate!(settings, :prod) end
+    end
+  end
+
+  test "a Slack token that can't be one stops the app, without showing it" do
+    for bad <- [
+          "xoxb-1-se\u200Bcret",
+          "xoxb-1 secret",
+          "xoxp-secret",
+          "https://hooks.slack.com/secret"
+        ] do
+      settings = Keyword.put(@valid, :slack_bot_token, bad)
+
+      error =
+        assert_raise RuntimeError, ~r/SLACK_BOT_TOKEN/, fn ->
+          Settings.validate!(settings, :prod)
+        end
+
+      refute error.message =~ "secret"
+    end
+
+    for good <- [nil, "xoxb-1-2-aB3"],
+        do: assert(:ok = Settings.validate!(Keyword.put(@valid, :slack_bot_token, good), :prod))
+  end
+
+  test "networks must be ones that can be read, and never everyone" do
+    for key <- [:api_local_addr_ranges, :trusted_proxies] do
+      name = key |> to_string() |> String.upcase()
+
+      for bad <- [
+            "10.0.0.0/33",
+            "10.0.0/8",
+            "myserver",
+            "::ffff:10.0.0.0/104",
+            "10.0.0.0/8/8",
+            "::/129",
+            "0.0.0.0/0",
+            "::/0",
+            ""
+          ] do
+        settings = Keyword.put(@valid, key, ["10.0.0.0/8", bad])
+        assert_raise RuntimeError, ~r/#{name}/, fn -> Settings.validate!(settings, :prod) end
+      end
+
+      for good <- ["10.0.0.0/8", "10.0.0.1", "2001:db8::/32", "::1"],
+          do: assert(:ok = Settings.validate!(Keyword.put(@valid, key, [good]), :prod))
+    end
+  end
+end

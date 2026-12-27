@@ -1,0 +1,118 @@
+# Instance scheduler
+
+A small web app that turns cloud instances on when people need them and off when they
+don't, so that nobody pays for machines that run all night by accident. It works with
+Amazon EC2, across several AWS accounts.
+
+![The list of instances, with the panel that turns one on](docs/instances.png)
+
+- **Every start gets a stop time**, 3 hours later unless you choose something else. You can
+  also keep an instance on with no stop time.
+- **Schedules** turn an instance on once, or again and again at set times.
+- **Slack warns someone 15 minutes before a stop**, with a link to extend it.
+- **An EC2 tag decides what it may touch.** It never starts or stops an instance without
+  the tag, even one that is already running.
+- **It starts in a dry run**, which only logs what it would do.
+- **The pages stay calm.** Nothing moves by itself, and turning on, extending and stopping
+  each take two deliberate steps. That helps people with dyslexia, and anyone in a hurry.
+- **A JSON API** can do what the pages do, except manage accounts.
+
+It is written in Elixir, with Phoenix LiveView, Ash and SQLite. It has no login of its own:
+it sits behind [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), or is open to
+networks that you choose.
+
+**Status:** new. It has a full set of tests, but they use a made-up AWS and Slack. It
+hasn't been used on a real AWS account yet, so follow the live check below before you
+trust it with anything that matters.
+
+- [Set up Slack](docs/slack.md), for warnings before a stop
+- [Live check](docs/live-check.md), to install it and try it on real AWS, starting in a dry run
+- [`SPEC.md`](SPEC.md), what it does in every case, and why
+
+## Try it
+
+You don't need AWS or Slack for this. It runs on made-up instances.
+
+1. Install Erlang, Elixir and Node.js in the versions that `.tool-versions` lists.
+   [mise](https://mise.jdx.dev) does it with `mise install`. On Ubuntu 26.04, set
+   `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` first. Otherwise it compiles Erlang, which
+   takes long and needs a C compiler. If you use Ubuntu's own Erlang packages instead, `erlang-dev` and `erlang-xmerl` are needed too.
+2. On Ubuntu or Debian, install the system packages. [`requirements.yml`](requirements.yml)
+   lists them, and says why each is there. The script also checks step 1:
+
+   ```
+   bin/install-requirements develop
+   ```
+
+3. Get the libraries, create the database and start the app:
+
+   ```
+   mix setup
+   mix phx.server
+   ```
+
+Open <http://localhost:4000>. You are signed in as `dev@localhost`. To be someone
+else, set `DEV_USER_EMAIL`. Set it to an empty value to see what a request without an
+email gets.
+
+To use it from another computer, put these two lines in a file named `local.env`,
+which git ignores, and start the server again:
+
+```
+LISTEN_IP=0.0.0.0
+API_LOCAL_ADDR_RANGES=192.0.2.0/24
+```
+
+`API_LOCAL_ADDR_RANGES` is the network you connect from, or several with commas between. Then
+open `http://<the machine's IP address>:4000`. If you are refused, the page and the
+log say which address the app saw. Other variables from the table below work there too.
+
+Development runs on a made-up cloud (`dev/demo.ex`) and never touches AWS
+or Slack. Warnings show in the log.
+
+`mix check` runs every check and test. Its browser tests need some more system packages.
+Playwright, which runs them, can install those after `mix setup`:
+
+```
+cd assets && npx playwright install-deps chromium-headless-shell
+```
+
+## Production settings
+
+| Variable | |
+|---|---|
+| `DATABASE_PATH` | Required. The SQLite file |
+| `PUBLIC_URL` | Required. The address people open |
+| `PHX_SERVER` | Set `true`, or a release answers no requests |
+| `SECRET_KEY_BASE` | Required. Make one with `mix phx.gen.secret` |
+| `AUTH_EMAIL_HEADER` | Default `x-forwarded-email`. Must start with `x-` |
+| `LISTEN_IP` | Default `127.0.0.1`, so only this machine can connect. `0.0.0.0` means every IPv4 address, and `::` every address |
+| `TRUSTED_PROXIES` | Default `127.0.0.1,::1`. The address of oauth2-proxy. The email header only counts from there |
+| `API_LOCAL_ADDR_RANGES` | Networks that can connect straight to the app as admins, with commas between. None by default |
+| `PORT` | Default 4000 |
+| `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
+| `MANAGED_TAG_VALUES` | Default `true,yes`. Case doesn't matter |
+| `EVENT_QUEUE_URLS` | SQS queue URLs, with commas between. None means polling only |
+| `QUIET_POLL_MINUTES` | Default 7 |
+| `FULL_POLL_MINUTES` | Default 60 |
+| `POWER_ACTIONS` | Default `dry_run`, which only logs what would be started and stopped. Set `live` to really do it |
+| `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts, with commas between. None means nobody |
+| `DEFAULT_RUN_MINUTES` | Default 180 |
+| `SLACK_BOT_TOKEN` | For warnings before a stop. None means no warnings. See [Set up Slack](docs/slack.md) |
+| `WARN_MINUTES` | Default 15. How long before a stop to warn |
+| `DEFAULT_TIMEZONE` | Default `Europe/London`. What a new schedule starts out with |
+| `ACTION_FIRST_WAIT_MINUTES` | Default 2. How long after a start or stop to try it again. The wait then doubles |
+| `ACTION_GIVE_UP_MINUTES` | Default 15 |
+
+AWS credentials come from the role of the instance the app runs on. Accounts are
+added in the app, by the people in `ACCOUNT_ADMIN_EMAILS`.
+
+Everyone in an `API_LOCAL_ADDR_RANGES` network has full control without signing in, accounts
+included, so keep the networks small. The app speaks plain HTTP, so use this only where
+nobody can listen in. A port forward, such as Docker's or an Incus proxy device, can make
+every connection seem to come from one address, often `127.0.0.1`. Then everyone looks
+like that address, and the email header can be forged. Don't put one in front of the app.
+
+## Licence
+
+[MIT](LICENSE).

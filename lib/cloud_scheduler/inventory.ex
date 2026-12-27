@@ -1,0 +1,59 @@
+defmodule CloudScheduler.Inventory do
+  @moduledoc """
+  The cloud accounts and what is in them, kept up to date by
+  `CloudScheduler.Inventory.Poller` and `CloudScheduler.Inventory.Events`.
+  """
+
+  use Ash.Domain, otp_app: :cloud_scheduler, extensions: [AshJsonApi.Domain]
+
+  alias CloudScheduler.Inventory.{AccountRegion, CloudAccount, Instance}
+
+  json_api do
+    routes do
+      base_route "/instances", Instance do
+        index :list
+        get :read
+      end
+    end
+  end
+
+  resources do
+    resource CloudAccount do
+      define :list_accounts, action: :list
+      define :get_account, action: :read, get_by: [:id]
+      define :get_account_by_ref, action: :read, get_by: [:account_ref], not_found_error?: false
+      define :create_account, action: :create
+      define :update_account, action: :update
+    end
+
+    resource AccountRegion do
+      define :record_poll, args: [:account_id, :region, :last_polled_at, :last_error]
+      define :record_event, args: [:account_id, :region, :last_event_at]
+      define :record_error, args: [:account_id, :region, :last_error]
+    end
+
+    resource Instance do
+      define :list_instances, action: :list
+      define :get_instance, action: :read, get_by: [:id]
+
+      define :get_instance_by_external_id,
+        action: :read,
+        get_by: [:account_id, :external_id],
+        not_found_error?: false
+
+      define :instances_in_region, action: :in_region, args: [:account_id, :region]
+      define :observe_instance, action: :observe
+      define :mark_gone
+      define :set_power_error, args: [:power_error, :power_error_at]
+    end
+  end
+
+  @topic "inventory"
+
+  @doc "Sends `:inventory_changed` to the caller whenever anything here changes."
+  def subscribe, do: Phoenix.PubSub.subscribe(CloudScheduler.PubSub, @topic)
+
+  def broadcast_change do
+    Phoenix.PubSub.broadcast(CloudScheduler.PubSub, @topic, :inventory_changed)
+  end
+end

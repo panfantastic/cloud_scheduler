@@ -1,0 +1,83 @@
+defmodule CloudSchedulerWeb.AccountAdminsTest do
+  use CloudSchedulerWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  @moduletag :capture_log
+
+  setup do
+    {:ok, account: account(name: "Secret account")}
+  end
+
+  defp paths(account), do: ["/accounts", "/accounts/new", "/accounts/#{account.id}/edit"]
+
+  test "S32 accounts are restricted: only listed people can open them", ctx do
+    put_setting(:account_admin_emails, ["Boss@Example.com"])
+
+    for path <- paths(ctx.account) do
+      {403, _headers, body} =
+        assert_error_sent(403, fn -> ctx.conn |> signed_in() |> get(path) end)
+
+      assert body =~ "Only some people can see accounts"
+      refute body =~ "Secret account"
+      assert ctx.conn |> signed_in("boss@example.com") |> get(path) |> html_response(200)
+    end
+
+    # Everything else stays open to everyone who is signed in.
+    assert ctx.conn |> signed_in() |> get("/") |> html_response(200)
+  end
+
+  test "S32 accounts are restricted: nobody is let in when the list is empty", ctx do
+    put_setting(:account_admin_emails, [])
+
+    for path <- paths(ctx.account),
+        do: assert_error_sent(403, fn -> ctx.conn |> signed_in() |> get(path) end)
+  end
+
+  test "S32 accounts are restricted: a live connection is checked too", ctx do
+    page = ctx.conn |> signed_in("sam@example.com") |> get("/accounts")
+    assert html_response(page, 200)
+    put_setting(:account_admin_emails, [])
+    assert {:error, {:redirect, %{to: "/accounts"}}} = live(page)
+  end
+
+  test "S32 accounts are restricted: the API gives nothing away about them", ctx do
+    cloud_instance("i-1")
+    CloudScheduler.Inventory.Poller.poll_all()
+    conn = ctx.conn |> signed_in() |> put_req_header("accept", "application/vnd.api+json")
+
+    for path <- ["/api/accounts", "/api/cloud_accounts"],
+        do: assert(get(conn, path).status == 404)
+
+    included = get(conn, "/api/instances?include=account")
+    refute included.resp_body =~ "Secret account"
+    refute included.resp_body =~ "role/scheduler"
+  end
+
+  test "S32 accounts are restricted: API filters and errors don't reveal them", ctx do
+    at("15:00")
+    cloud_instance("i-1", state: :running)
+    CloudScheduler.Tick.start()
+    conn = ctx.conn |> signed_in() |> put_req_header("accept", "application/vnd.api+json")
+
+    for filter <- ["account][role_arn][contains]=role", "account][name]=Secret account"] do
+      assert get(conn, "/api/instances?filter[" <> URI.encode(filter)).status == 400
+    end
+
+    refute get(conn, "/api/instances").resp_body =~ ctx.account.id
+
+    arn = ctx.account.role_arn
+    CloudScheduler.FakeProvider.fail([], "Can't assume #{arn}: AccessDenied for 111111111111")
+    tick_until("18:15")
+    assert %{power_error: "Can't assume " <> _ = error} = seen("i-1")
+    assert error =~ "AccessDenied"
+
+    page = conn |> put_req_header("accept", "text/html") |> get("/instances/#{seen("i-1").id}")
+    assert html_response(page, 200) =~ "AccessDenied"
+
+    for text <- [page.resp_body, get(conn, "/api/instances").resp_body] do
+      refute text =~ "role/scheduler"
+      refute text =~ "111111111111"
+    end
+  end
+end

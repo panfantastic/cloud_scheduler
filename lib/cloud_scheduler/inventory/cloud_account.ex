@@ -1,0 +1,116 @@
+defmodule CloudScheduler.Inventory.CloudAccount do
+  @moduledoc "A cloud account the app looks after, and the role it assumes there."
+
+  use Ash.Resource,
+    otp_app: :cloud_scheduler,
+    domain: CloudScheduler.Inventory,
+    data_layer: AshSqlite.DataLayer,
+    notifiers: [CloudScheduler.Inventory.ChangeNotifier]
+
+  alias CloudScheduler.Inventory.{AccountRegion, Instance}
+
+  @region ~r/^[a-z]{2,}(-[a-z]+)+-[0-9]+$/
+
+  sqlite do
+    table "cloud_accounts"
+    repo CloudScheduler.Repo
+  end
+
+  actions do
+    defaults [:read]
+
+    default_accept [
+      :name,
+      :account_ref,
+      :role_arn,
+      :sts_external_id,
+      :regions,
+      :group_tag_keys,
+      :slack_tag_key,
+      :default_slack_channel
+    ]
+
+    read :list do
+      prepare build(sort: [name: :asc], load: [:region_statuses])
+    end
+
+    create :create
+
+    update :update do
+      require_atomic? false
+    end
+  end
+
+  validations do
+    validate {__MODULE__.RoleMatchesAccount, []}
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :name, :string, allow_nil?: false, public?: true
+
+    attribute :provider, :atom do
+      allow_nil? false
+      public? true
+      default :aws
+      constraints one_of: [:aws]
+    end
+
+    attribute :account_ref, :string do
+      allow_nil? false
+      public? true
+      constraints match: ~r/^[0-9]{12}$/
+    end
+
+    attribute :role_arn, :string do
+      allow_nil? false
+      public? true
+      constraints match: ~r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/\S+$"
+    end
+
+    attribute :sts_external_id, :string, public?: true
+
+    attribute :regions, {:array, :string} do
+      allow_nil? false
+      public? true
+      constraints min_length: 1, remove_nil_items?: true, items: [match: @region]
+    end
+
+    attribute :group_tag_keys, {:array, :string} do
+      allow_nil? false
+      public? true
+      default ["environment", "client"]
+      constraints remove_nil_items?: true
+    end
+
+    attribute :slack_tag_key, :string, public?: true
+    attribute :default_slack_channel, :string, public?: true
+  end
+
+  relationships do
+    has_many :region_statuses, AccountRegion, destination_attribute: :account_id
+    has_many :instances, Instance, destination_attribute: :account_id
+  end
+
+  identities do
+    identity :unique_account_ref, [:account_ref], message: "is already here"
+  end
+
+  defmodule RoleMatchesAccount do
+    @moduledoc false
+    use Ash.Resource.Validation
+
+    @impl true
+    def validate(changeset, _opts, _context) do
+      ref = Ash.Changeset.get_attribute(changeset, :account_ref)
+      arn = Ash.Changeset.get_attribute(changeset, :role_arn)
+
+      if is_binary(ref) and is_binary(arn) and Enum.at(String.split(arn, ":"), 4) != ref do
+        {:error, field: :role_arn, message: "belongs to a different account"}
+      else
+        :ok
+      end
+    end
+  end
+end

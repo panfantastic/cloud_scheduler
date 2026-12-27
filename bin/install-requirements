@@ -1,0 +1,78 @@
+#!/bin/sh
+# Installs the system packages listed in requirements.yml, on Ubuntu or Debian.
+#
+#   bin/install-requirements run|develop [--dry-run]
+#
+# apt shows what it will add and asks first. With --dry-run nothing is installed.
+set -eu
+cd "$(dirname "$0")/.."
+
+usage() {
+  echo "Usage: bin/install-requirements run|develop [--dry-run]" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  run) groups="run" ;;
+  develop) groups="run develop" ;;
+  *) usage ;;
+esac
+
+case "${2:-}" in
+  "") dry_run="" ;;
+  --dry-run) dry_run=1 ;;
+  *) usage ;;
+esac
+
+if ! command -v apt-get >/dev/null; then
+  echo "This needs apt, so Ubuntu or Debian. Elsewhere, install what requirements.yml lists." >&2
+  exit 1
+fi
+
+packages=""
+for group in $groups; do
+  names=$(awk -v group="$group:" '
+    /^[a-z]/ { in_group = ($1 == group) }
+    in_group && $1 == "-" && $2 == "name:" { print $3 }
+  ' requirements.yml)
+  packages="$packages $names"
+done
+
+# $packages is a list, so it has no quotes.
+# shellcheck disable=SC2086
+if [ -n "$dry_run" ]; then
+  apt-get install --simulate --no-install-recommends $packages
+else
+  sudo=""
+  [ "$(id -u)" = 0 ] || sudo="sudo"
+  $sudo apt-get update
+  $sudo apt-get install --no-install-recommends $packages
+fi
+
+[ "$1" = develop ] || exit 0
+
+# The first two parts of a version have to match .tool-versions.
+short() { echo "$1" | sed 's/^v//' | cut -d. -f"$2"; }
+missing=""
+
+check() {
+  wanted=$(awk -v tool="$1" '$1 == tool { print $2 }' .tool-versions)
+  if [ -n "$2" ] && [ "$(short "$2" "$3")" = "$(short "$wanted" "$3")" ]; then
+    echo "  $1 $2: fine"
+  else
+    echo "  $1: ${2:-not found}, and the app needs $wanted"
+    missing=1
+  fi
+}
+
+echo
+echo "Languages:"
+check erlang "$(erl -noshell -eval 'io:put_chars(erlang:system_info(otp_release)), halt().' 2>/dev/null || true)" 1
+check elixir "$(elixir --short-version 2>/dev/null || true)" 1-2
+check nodejs "$(node --version 2>/dev/null || true)" 1
+
+if [ -n "$missing" ]; then
+  echo
+  echo "To get them, install mise (https://mise.jdx.dev) and run: mise install"
+  exit 1
+fi

@@ -1,0 +1,499 @@
+# Instance start/stop scheduler: specification
+
+Draft 15, 27 December 2026. Built step by step (section 11). Everything is built except the live check on real AWS and Slack.
+
+**[P]** marks a proposal that the project's owner hasn't confirmed. The owner decided the rest. Build proposals as written unless the owner changes them. Section 12 lists what is still open.
+
+## 1. Purpose
+
+A small web app that starts and stops cloud instances, EC2 first, so that they don't run (and cost money) when nobody needs them. Instances start on a recurring schedule or on demand. Each start gets a stop time, 3 hours later by default. Before a stop, Slack warns the person involved, who can extend the run or keep the instance on indefinitely.
+
+The instances are spread over several AWS accounts. The app runs on one instance and assumes a role in each account to see and control what is there (section 5, "AWS accounts and access").
+
+**Not in v1:** clouds other than AWS, DynamoDB, roles or permissions beyond the list of people who can see accounts, and running more than one copy of the app. **[P]** Also not in v1: writing EC2 tags, buttons inside Slack messages, and starting or stopping a whole group at once.
+
+## 2. Decisions
+
+| Subject | Decision |
+|---|---|
+| Database | Local SQLite or Postgres. DynamoDB is optional and out of v1. **[P]** Use SQLite (section 9). |
+| Sign-in | The app sits behind oauth2-proxy and reads the user's email from a request header. It has no login of its own. People in chosen networks can also connect straight to the app, as admins. See section 7. |
+| Permissions | Every signed-in user can do everything, including editing recurring schedules, except with accounts. Only the email addresses in a server setting can view or edit those. |
+| What is managed | Tags on the EC2 instances decide. An AWS IAM policy allows start and stop only on instances that have the tag. The app decides whether its value means managed. |
+| Grouping | By configurable tags: `environment` first (`dev`, `infra`, `prod`), then `client` within it. |
+| Extending | To any future time, or indefinitely (shown as ∞). There is no upper limit. |
+| Started outside the app | The instance gets the default run length, 3 hours. |
+| Source of truth | AWS always wins over what the app believes. |
+| AWS accounts | Several. The app's own instance assumes a role in each one. |
+| Hearing about changes | EventBridge events through SQS. The app polls an account only after hearing nothing for a while. |
+| Failed starts and stops | Back off between tries, give up after 15 minutes, and show an error symbol in the app. |
+| Managing an instance | One Manage button per row, a fixed side panel that includes the cron details, and the layout "Everything in view" (section 8). Adding time and stopping each take two deliberate steps, because of accidental clicks. |
+| Kinds of schedule | Two, which share how long the instance stays on: one starts once at a future time, and one repeats at cron times. |
+| Definition of done | Section 11. |
+
+## 3. Which instances the app may touch
+
+**`managed`** says whether the app may start or stop an instance. It is worked out from an EC2 tag whenever the app reads the instance from AWS, and it can't be changed in the app. The app alone judges the value. The tag key and its accepted values are configuration variables:
+
+- `MANAGED_TAG_KEY` defaults to `InstanceScheduler`. AWS tag keys are case-sensitive, so it must match exactly.
+- `MANAGED_TAG_VALUES` defaults to truthy values. **[P]** These are `true` and `yes`, in any mix of upper and lower case. Any other value, such as `false`, or no tag, means not managed.
+
+There is no separate "scheduled" flag. The app already knows an instance's schedules and shows them. Being on a schedule limits nothing: the instance can still be started, extended and stopped by hand at any time.
+
+Rules:
+
+1. An instance that isn't managed never gets the 3-hour stop and is never started or stopped. **[P]** The instance list hides it unless the user turns on "Show unmanaged". Setting the tag to `false` therefore takes an instance off the scheduler and hides it.
+2. **[P]** If the tag is removed or set to `false` during a run, the run ends with reason `unmanaged` and the instance is left as it is. Its schedules stay but don't fire.
+3. Some tagged instances still can't be controlled. They appear greyed out with no controls and no explanation, and the API refuses to act on them. **[P]** They are:
+   - instances with an instance store root volume, which [AWS can't stop](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Stop_Start.html)
+   - members of an Auto Scaling group (tag `aws:autoscaling:groupName`), because the group may replace a stopped instance
+   - Spot Instances
+4. The IAM policy checks only that the tag exists, not its value. So AWS blocks starts and stops on untagged instances, but **not** on one tagged `false`. Only the app's own check protects that one, so **[P]** the app reads the instance from AWS and checks the tag again just before sending any start or stop.
+
+## 4. Data model
+
+All times are stored in UTC. Ash resources, grouped by domain.
+
+### Inventory
+
+**CloudAccount**
+
+| Field | Notes |
+|---|---|
+| `name`, `provider` | `provider` is `aws` in v1 |
+| `account_ref` | AWS account number |
+| `role_arn` | Required. The role the app assumes in that account |
+| `sts_external_id` | Optional, for roles that ask for one |
+| `regions` | List |
+| `group_tag_keys` | Ordered list of tag keys, default `environment, client`. Edited with the account. See "Grouping" in section 8 |
+| `slack_tag_key` | Instance tag that names a Slack channel |
+| `default_slack_channel` | **[P]** Used when an instance has no channel of its own |
+| `last_event_at`, `last_polled_at`, `last_error` | **[P]** Recorded per region. The first two decide when to poll |
+
+**Instance**
+
+| Field | Notes |
+|---|---|
+| `external_id`, `region`, `name` | EC2 instance ID. Unique per account. `name` comes from the `Name` tag |
+| `observed_state`, `last_seen_at` | The EC2 state when last read, plus `gone` when AWS no longer returns it |
+| `tags` | Map, copied from AWS |
+| `managed`, `controllable` | Worked out each time the instance is read. `controllable` is false for the kinds in section 3, rule 3 |
+| `power_error`, `power_error_at` | Set when a start or stop is given up on. Shown as the error symbol |
+
+### Scheduling
+
+**[P]** A schedule is the rule, and a run is one period of being on. They are separate, so that one day never overwrites another.
+
+**Schedule** (a rule that repeats, or one start in the future)
+
+| Field | Notes |
+|---|---|
+| `instance_id` | An instance can have several schedules |
+| `cron` | Five-field cron, for a repeating schedule only |
+| `start_at` | When it starts, for a schedule that starts once only. Each schedule has either this or `cron` |
+| `timezone` | An IANA zone such as `Europe/London`. The cron line is read in it, and the times are shown in it |
+| `run_minutes` | Above 0, default 180 |
+| `last_fired_for` | The scheduled time last handled, so that no occurrence fires twice |
+| `last_edited_by` | User |
+
+**Run** (one period of being on)
+
+| Field | Notes |
+|---|---|
+| `instance_id`, `schedule_id` | `schedule_id` only when a schedule started it |
+| `origin` | `cron` (a schedule of either kind), `one_off` (a user in the app) or `external` (started outside the app) |
+| `status` | `starting`, `running`, `stopping`, `stop_failed`, `ended`, `failed` |
+| `started_at` | When the start was due, requested or first seen |
+| `stop_mode`, `stop_at` | `at` with a time, or `indefinite` with no time. A missing `stop_at` alone never means indefinite |
+| `last_touched_by` | User who last started or extended it. Empty for `cron` and `external` until someone does |
+| `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
+| `warned_at`, `warn_error` | When someone was warned, or why nobody could be. Cleared whenever the stop time changes |
+| `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `dry_run` |
+
+An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Finished runs are kept as history.
+
+### Operations
+
+**PowerAction** (work to do, and the audit trail)
+
+| Field | Notes |
+|---|---|
+| `run_id`, `action` | `start`, `stop` or `adjust` |
+| `requested_by` | User, or empty with `source` = `cron`, `reconciler` |
+| `old_stop_at`, `new_stop_at`, `new_stop_mode` | For `adjust`. **[P]** The mode can say "indefinitely", which a number of minutes can't |
+| `status`, `attempts`, `next_attempt_at`, `error` | `pending`, `sent`, `done`, `failed`, `dry_run` |
+
+`start` and `stop` are `done` only when AWS reports the new state. `adjust` is done at once.
+
+### Accounts
+
+**User [P]** (new): `email` (unique, lower case), `slack_user_id`, `slack_checked_at`, `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
+
+## 5. Behaviour
+
+### AWS accounts and access
+
+The app runs on one EC2 instance, whose own role may assume a role in every account it manages. All AWS calls about instances use the assumed role, never the instance's own.
+
+Each managed account needs:
+
+- **A role** that trusts the app's instance role. It allows `ec2:DescribeInstances`, and `ec2:StartInstances` and `ec2:StopInstances` on instances that have the tag.
+- **EventBridge rules**, in each region used, that send to the central default bus described below:
+  - `EC2 Instance State-change Notification` from `aws.ec2` ([format](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/monitoring-instance-state-changes.html))
+  - **[P]** `Tag Change on Resource` from `aws.tag`, for EC2 instances ([format](https://docs.aws.amazon.com/tag-editor/latest/userguide/tag-monitor.html)), so that a changed `InstanceScheduler` tag is noticed quickly
+
+**[P]** Events are collected in one place, in a central account. That can be the app's own or a separate one:
+
+```
+each account and region            central account, one region
+EventBridge rule  -------------> default bus -> rule -> SQS queue -> app
+```
+
+- A rule can send straight to an event bus in [another account and region](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html). This works [between all regions except GovCloud and China](https://aws.amazon.com/blogs/compute/expanding-cross-region-event-routing-with-amazon-eventbridge). A rule can't send to an SQS queue in another region. The bus therefore makes one queue enough for every account and region.
+- **Use the central account's default event bus**, which [can accept events from other accounts](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html). Its rule should name the managed accounts, so that it ignores everything else.
+- Don't create a bus for this. AWS now calls the older kind "Custom Event Bus - Classic". It had no published end date on 27 December 2026, but AWS [recommends the newer kind](https://aws.amazon.com/blogs/aws/introducing-enhanced-custom-event-buses-in-amazon-eventbridge-for-enterprise-scale-event-driven-applications/) for new work, and the newer kind [can't be a rule's target in another region](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-region.html).
+- The app depends only on the queue. If AWS changes how buses work, the AWS setup changes and the app doesn't, and polling covers any gap.
+- The bus's policy accepts events from the managed accounts, and each sending rule has an IAM role that may put events on it.
+- **Send in one hop.** EventBridge doesn't pass an event on from a second bus to a third, so accounts mustn't relay through one another.
+
+The app's instance role needs:
+
+- permission to call `sts:AssumeRole` on the managed accounts' roles
+- permission to receive and delete messages on the central queue. If the queue is in another account, its policy must allow the role too
+
+**[P]** Assumed credentials are temporary, so the app renews them before they expire. If a role can't be assumed, the Accounts page shows the error for that account and the others carry on.
+
+### Keeping up with AWS
+
+**Events first.** The app listens to the queue all the time. **[P]** An event is a prompt to look, not the truth: the app reads that instance from AWS and then updates its state, tags and run. Repeated or out-of-order events therefore do no harm. A message is deleted only after it has been handled.
+
+**Polling as the safety net.** If nothing has been heard from an account's region for a quiet period, the app reads all of that region's instances once, and the quiet period starts again.
+
+- The quiet period follows the Nyquist rule: check at least twice within the shortest time that matters. **[P]** That time is the 15-minute warning window, so the quiet period is 7 minutes.
+- **[P]** Every region is also polled when the app starts, and at least once an hour, because hearing about one instance doesn't prove that nothing was missed about another.
+- **[P]** With no queue configured, the app works on quiet-period polling alone. It can therefore be built and used before EventBridge is ready.
+
+If reading a region fails, nothing in it is marked `gone` or `external_stop`.
+
+### The one-minute tick
+
+One supervised process runs these steps every minute, never two at once. They work from the database, and call AWS only when there is something to do:
+
+1. **Poll** regions whose quiet period has passed.
+2. **Fire** schedules that are due.
+3. **Stop** runs whose time has come.
+4. **Send** pending power actions, and check on unconfirmed ones.
+5. **Warn** about stops that are near. **[P]** This comes last and gets at most 30 seconds, so that a slow Slack never delays a stop.
+
+All state lives in the database, so a restart loses nothing.
+
+### Starting
+
+- A user starts an instance with the default length, another length, a chosen stop time, or ∞.
+- `stop_at` counts from when the start was requested or scheduled, not from when AWS finishes.
+- Starting an instance that is already on adjusts its open run.
+- If the instance is still stopping, the start waits until AWS reports `stopped`. **[P]** Its retries and its 15 minutes (see "Failures") count from then.
+
+### Schedules
+
+- A due schedule creates a run with `stop_at` = scheduled time + `run_minutes`.
+- If a run is already open, the schedule doesn't create another. The open run keeps whichever stop is later, and ∞ is later than any time.
+- Extending a run changes that day only, never the schedule.
+- **[P]** A schedule that starts once follows the same rules, and is removed by itself when its time is over. Its run stays in the history. Its start must be in the future when it is saved.
+- To take an instance off its schedule, delete the schedule. An instance with none can still be started by hand.
+- **[P]** After downtime, only the latest missed occurrence fires, only if its stop time is still ahead, and it keeps that original stop time.
+- **[P]** Occurrences before a schedule was created or edited, or while the instance is unmanaged, are skipped and never made up later.
+- **[P]** When clocks go forward, a skipped local time fires at the first valid minute after the gap. When they go back, a repeated local time fires once, the first time.
+- **[P]** Cron is read as the system crontab reads it, because these schedules replace one. A day of the month and a weekday together mean either, steps such as `*/2` count from the field's first value, and only five fields are accepted, without extras such as `@daily`.
+- **[P]** A start isn't lost to bad timing. If the instance is still stopping, or is thought to be on but can't be read from AWS, the schedule tries again each minute while its stop time is ahead. A start that is already failing gets another 15 minutes.
+- **[P]** A run whose stop had failed takes the schedule's stop time, even if its own was later or ∞, because someone or something had already asked for it to end.
+
+### Extending, shortening and stopping
+
+- Any user can set the stop to any future time or to ∞, add hours, go back to the schedule, or stop now. In the app each takes two deliberate steps. Following a link, such as one in Slack, never changes anything by itself.
+- **Following the schedule** puts the stop back to the end of the scheduled time that is under way now, the latest if there are several. It is refused when none is.
+- A stop time can move earlier as well as later. A time in the past is refused.
+- ∞ lasts until someone sets a time, stops the instance, or it is stopped in AWS.
+- Stop now ends the open run. The next scheduled occurrence still starts the instance.
+- Taking a run from `running` to `stopping` is one conditional update (still `running`, still `at`, `stop_at` passed). An extension saved first therefore always wins. After a stop has been sent, the app says so and offers a new start.
+
+### Changes made outside the app
+
+- **Started:** a managed instance is `pending` or `running` with no open run. Create an `external` run with `stop_at` = the event's time + default length. If a poll found it, count from when it was first seen.
+- **Stopped:** a `running` run's instance is seen `stopping` or `stopped`. End the run with `external_stop`.
+- While a start is unconfirmed, a `stopped` reading doesn't count as an outside stop, because AWS can lag.
+- An event normally shows these changes within seconds. Without one, a poll finds them within the quiet period.
+- **[P]** Managed instances already on when the app first sees them count as started outside the app. The first live run would therefore stop every tagged running instance after 3 hours, unless someone extends it.
+
+### Failures
+
+Failures are part of keeping an instance's state up to date. A start or stop has failed only if AWS doesn't report the new state in time, whether or not the request was accepted.
+
+- After sending, the app waits for the event. If none comes, it reads the instance from AWS. If the state still hasn't changed, it sends the request again and waits longer.
+- **[P]** The first wait is 2 minutes, by the same Nyquist rule on an expected change of about 4 minutes. It doubles each time. Counting from the original request, the retries go out after 2, 6 and 14 minutes, and none is sent straight away. A request isn't repeated while AWS reports `pending` or `stopping`.
+- **After 15 minutes the app stops trying.** The instance gets an error symbol in the app, with AWS's error message if there was one. **[P]** Role ARNs and account numbers in it are hidden, because everyone can see it (section 7). The server's log has the full message. No Slack message is sent.
+- A failed start ends the run as `failed`. A failed stop leaves the run open as `stop_failed`, because the instance is still on.
+- **[P]** Nothing more happens by itself until a user tries again, extends the run, or a schedule fires. If AWS reports the wanted state later, the app accepts it and clears the error. Trying again also clears it.
+
+## 6. Slack
+
+- **[P]** Warn 15 minutes before a stop. Skip it if the stop was less than 15 minutes away when it was set.
+- Send to the first of these that works:
+  1. The user in `last_touched_by`, as a direct message.
+  2. The channel in the instance's Slack tag.
+  3. The account's default channel.
+- **[P]** If none works, try again each minute until the stop. If there is nobody to send to, the app says so.
+- **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
+- **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
+- The message names the instance, its stop time in the schedule's time zone (otherwise the app's default zone), and a link that opens it in the app, where it can be extended. Opening the link changes nothing.
+- A Slack failure is logged. When nobody could be warned, the app shows why with the instance. It never delays a stop.
+- **[P]** In `dry_run` the warning is only logged, because nothing will be stopped. Without `SLACK_BOT_TOKEN` there are no warnings.
+
+## 7. Sign-in and safety
+
+- **[P]** Read the email from `X-Forwarded-Email`, which oauth2-proxy sends by default (`--pass-user-headers`). Make the name configurable, because an nginx `auth_request` setup uses `X-Auth-Request-Email` with `--set-xauthrequest`. [oauth2-proxy options](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview).
+- A request from the proxy with no email gets a 401.
+- **Anyone who can reach the app directly can forge the header.** So it counts only on connections from the addresses in `TRUSTED_PROXIES`, which is this machine by default. The app listens on `LISTEN_IP`, `127.0.0.1` by default.
+- **Admin networks.** Someone who connects straight from a network in `API_LOCAL_ADDR_RANGES` needs no email and is an admin, accounts included. The list is empty by default. **[P]** The rules:
+  - Only the address of the connection counts, never one in a header such as `X-Forwarded-For`.
+  - A connection from `TRUSTED_PROXIES` is never an admin because of its network, even if a listed network includes it.
+  - A direct request that has a proxy's headers is refused, because it means that a proxy is missing from `TRUSTED_PROXIES`. Otherwise everyone behind that proxy would be an admin.
+  - Any other address gets a 403 that names it, before anything else is done.
+  - What they do is recorded as `direct-admin@` and their address. The proxy can't sign anyone in with such a name. They get no direct message on Slack, so the instance's channel is warned.
+  - Websites that an admin visits must not be able to use that access. So a direct request must name the app by an IP address, a name without dots, or the host in `PUBLIC_URL`, and no request, live connection or change may come from another website. That last rule holds behind the proxy too.
+  - The app speaks plain HTTP, so use this only on a network where nobody can listen in. A network can't tell people apart, so everyone in it is an admin.
+- Use oauth2-proxy 7.15.2 or later. Earlier versions from 7.5.0 have an [authentication bypass](https://www.rapid7.com/db/vulnerabilities/cve-2026-40575/) when `--reverse-proxy` is combined with skip-auth rules.
+- In development only, a configured email stands in for the header. The production build must refuse to start with it set.
+- **[P]** Power actions start in `dry_run`: the app records what it would have done and changes nothing in AWS. Someone must set `POWER_ACTIONS=live`. A dry-run start or stop ends its run with reason `dry_run`. An instance left on then gets a new `external` run once the app notices it, so the log shows a would-be stop about every 3 hours.
+- **Accounts are only for the email addresses in `ACCOUNT_ADMIN_EMAILS`**, compared without regard to case. That covers viewing and editing. If the list is empty, nobody can open them. Changing the list means changing the setting and restarting the app.
+- **[P]** Everyone else gets a 403 with an explanation, and doesn't see the link. They still see the names and regions of accounts on the Instances page, because it groups by account and says which regions can't be read, but not why. The API gives nothing about accounts to anyone.
+- Tests never call AWS or Slack.
+
+## 8. Screens and API
+
+### Screens [P]
+
+1. **Instances** (home): grouped by tags as described below, with search and a filter for each grouping tag. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, and one Manage button. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
+2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
+3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, with the last event, last poll and last error per region.
+
+**The controls** are the same in the panel and on the instance's page, and always in this order:
+
+- The name, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
+- **Stop now**, always there and disabled while the instance is off. It opens a question over the page, "Stop db-1 now?", with **Stop db-1** and **Cancel**. The question never opens over the Stop now button, so a double click can't answer it. Focus starts on Cancel, Escape cancels, and clicking next to it does nothing. Removing a schedule asks in the same way.
+- Four choices, always all shown:
+  1. **Follow the schedule.** Disabled when no scheduled time is under way, and then says when the next one starts, or "No schedule".
+  2. **Add hours** to the current stop, or counted from now if there is none. When stopped, **For some hours** from now, starting at the default length.
+  3. **Until a time:** a day and a time.
+  4. **Keep on:** ∞, no stop time.
+- A sentence that says what will happen, such as "It will stop today at 13:00."
+- The main button, below the choices because it comes after choosing: **Save stop time** when on. When stopped it says what it does, such as **Turn on for 3 hours**. Nothing changes until it is pressed. Afterwards the choice that matches the new stop is selected, so a second click changes nothing. While the instance is stopping, this button is disabled. If the instance goes on or off while someone is choosing, the sentence says so, and nothing is sent until they choose again. Turning an instance on by hand never changes its schedules.
+- The schedules, soonest first: when each runs and its time zone, and the next start and cron line if it repeats, with buttons to edit it or add one.
+
+Opening an instance selects the choice that matches its current stop. Using a control selects its choice.
+
+**The schedule editor** shows, always in this order:
+
+- **Once**, with a day and a start time, and **Repeating**, with a button for each weekday, a start time and the cron line. Both are always in view, and using a control selects its kind. A new schedule begins as Once, tomorrow at 09:00.
+- The weekdays with the start time and the cron line are two views of the same thing, and changing one updates the other. If the cron line can't be shown as weekdays and one time, those are empty.
+- How long it stays on, in steps of 30 minutes, and the time zone. Both kinds use these.
+- Two lines that say what will happen, such as "It will run weekdays, 09:00 to 12:00." and "Next start: tomorrow at 09:00." Mistakes are explained there, and nothing is saved until they are put right. If someone else changed the schedule meanwhile, that is said there too, and their change stays.
+- **Add schedule** or **Save schedule**, **Cancel**, and for a saved one **Remove schedule**, which asks first. The instance keeps running if it is on.
+
+**For readers with dyslexia**, on every page:
+
+- Nothing moves. Rows and messages have space kept for them, and live updates don't reorder the list or change a choice someone is making.
+- Text is at least 18 pixels, with line height 1.5 and slightly wider spacing, left-aligned, on an off-white background, without italics or all capitals. Contrast is at least 4.5 to 1, except where an instance is greyed out.
+- State is always a word as well as a colour. Times are "today at 12:00" and not a full date, where they are near.
+
+Pages update by themselves whenever something changes. Times show in the viewer's time zone. Unmanaged instances are hidden by default. "Show unmanaged" lists them without actions, with their tag value or "no tag".
+
+### Grouping
+
+The instance list is grouped by the account's `group_tag_keys`, in order. By default that is `environment`, expected to be `dev`, `infra` or `prod`, and then `client` within each environment. Each group has one flat heading, so that columns line up everywhere.
+
+```
+dev               build-1, build-2
+prod, acme        web-1, web-2
+prod, globex      db-1
+prod, No client   bastion
+```
+
+**[P]** The details:
+
+- Any number of keys works, so a further level can be added later without code changes. An empty list means no grouping.
+- Values come from the tags as they are. An environment other than the three expected still gets its own group.
+- Groups are in alphabetical order. Instances without the tag come last, under "No environment" or "No client". If nothing in a group has the next tag, that level is left out, as in `dev` above.
+- Tag keys must match AWS exactly, including case. Values that differ only in case, such as `Prod` and `prod`, share a group.
+- With more than one account, the account comes first in the heading.
+- Grouping is only for viewing and filtering. It never affects what is managed, and schedules are set per instance.
+
+### API [P]
+
+A JSON API at `/api`, built with `ash_json_api` 1.9 from the same Ash actions as the pages, so the two can't behave differently. Access is the same as for the pages (section 7). There is no other way in, and no separate account for scripts.
+
+- **Instances:** list and read, including any schedule, its next start and any error, with a filter on any tag.
+- **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend, follow the schedule, stop now.
+- **Schedules:** list, create, edit, delete. Give either `cron` or `start_at`. Giving a saved schedule the other one changes its kind.
+- **Errors:** a refused action returns a 4xx status with a message a person can act on.
+
+Accounts are viewed and edited only in the app, by the people allowed to (section 7).
+
+## 9. Technology
+
+The app uses Ash (Elixir) domains, with the provider and notifier as plain behaviours outside Ash. The rest is proposed. Versions are the latest on hex.pm on 27 December 2026.
+
+| Part | Choice |
+|---|---|
+| Framework | Ash 3.43, **[P]** Phoenix 1.8 and LiveView 1.2 |
+| Database | **[P]** SQLite through `ash_sqlite` 0.3 |
+| AWS | **[P]** `aws` 1.0 (aws-elixir) for EC2, STS and SQS, with `aws_credentials` 1.1 for the instance's own role |
+| Cron parsing | **[P]** `crontab` 1.2, with time zones from `tz` 0.28 |
+| Background work | **[P]** One supervised process for the tick and one per queue. No job queue |
+
+- **Why SQLite:** one copy of the app, a trickle of writes and a few users don't need a database server. The cost is that `ash_sqlite` is before 1.0 and has no row locks, which this design doesn't need.
+- **SQLite settings:** turn on write transactions, use `pool_size: 1` for the writing repo, and keep `busy_timeout` above `timeout`. [ash_sqlite guidance](https://ash-sqlite.hexdocs.pm/transactions.md).
+- **One database, not both:** the data layer is set on each resource, so supporting both means maintaining two sets of migrations. Keep database-specific SQL out of the resources so that moving to Postgres stays cheap.
+- **Why no job queue:** PowerAction rows already are one. `ash_oban` also requires the Postgres driver and is tested only against Postgres.
+- **Elixir:** Ash needs 1.17 or later. Record the exact Elixir and Erlang versions in `.tool-versions` in the first commit.
+
+**Provider** behaviour: `list_instances(account, region)`, `get_instance(instance)`, `start(instance)`, `stop(instance)`. A separate **EventSource** behaviour delivers events, with `SQSEventSource` first. `EC2Provider` is the first, and another cloud is a new module.
+**Notifier** behaviour: `notify(target, message)`. `SlackNotifier` is the first.
+Tests use a fake of each (section 11).
+
+## 10. Configuration [P]
+
+| Setting | Default |
+|---|---|
+| `MANAGED_TAG_KEY` | `InstanceScheduler` |
+| `MANAGED_TAG_VALUES` | `true,yes` |
+| `DEFAULT_RUN_MINUTES` | 180 |
+| `WARN_MINUTES` | 15 |
+| `EVENT_QUEUE_URLS` | None. Normally one, the central queue. Empty means polling only |
+| `QUIET_POLL_MINUTES` | 7 |
+| `FULL_POLL_MINUTES` | 60 |
+| `ACTION_FIRST_WAIT_MINUTES` | 2 |
+| `ACTION_GIVE_UP_MINUTES` | 15 |
+| `POWER_ACTIONS` | `dry_run` |
+| `ACCOUNT_ADMIN_EMAILS` | None, so nobody can open the accounts. Email addresses with commas between |
+| `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
+| `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
+| `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
+| `DEFAULT_TIMEZONE` | `Europe/London` |
+| `DATABASE_PATH`, `SLACK_BOT_TOKEN`, `PUBLIC_URL` | None |
+
+## 11. Definition of done and build order
+
+Scenarios that test a **[P]** rule change if that rule does.
+
+### Done means
+
+A piece of work is done when all of these are true:
+
+1. `mix check` passes. It is one command that checks formatting, compiles with warnings as errors, and runs every test, browser tests included.
+2. Every scenario the work covers has a test whose name starts with the scenario's ID, such as `"S1 example day"`. Each was seen failing before the code that makes it pass was written.
+3. The agent shows the `mix check` output, and screenshots for anything visible. "It works" doesn't count.
+4. A fresh reviewer, which didn't write the code, compares the change with this spec and reports only missing requirements and wrong behaviour. Those are fixed.
+
+A test may not be skipped, deleted or loosened to get a pass. If a scenario looks wrong, stop and ask the owner.
+
+### How each layer is tested
+
+| Layer | Test |
+|---|---|
+| Domain | Call the Ash actions (start, set stop time, stop, handle event, poll, tick) against a real test database and check the resulting records and the calls made to AWS. Don't test the resource definitions themselves. |
+| API | Send requests through the whole Phoenix endpoint, header check included. Use [`AshJsonApi.Test`](https://hexdocs.pm/ash_json_api/AshJsonApi.Test.html) only for finer checks, because it can set the user directly and so bypass sign-in. |
+| UI | Drive a real browser with [`phoenix_test_playwright`](https://phoenix-test-playwright.hexdocs.pm/PhoenixTest.Playwright.html) 0.19, sending the email header, and save a screenshot at the end of each scenario. |
+| Real AWS and Slack | One manual run, the last build step. A fake can't prove IAM permissions. |
+
+Five things make this possible, so they come first in the build:
+
+- a fake provider that records every call and can be told to fail, lag or change an instance's state
+- a fake event source, so tests can send, repeat, reorder or withhold events
+- a fake notifier that records every message
+- a clock that tests can move
+- a tick that tests run by calling it, so no test waits for real time
+
+Database tests run one at a time, because SQLite allows one writer.
+
+### Scenarios
+
+"D", "A" and "U" say which layers need a test: domain, API and UI. The default run is 3 hours.
+
+| ID | Given | When | Then | Layers |
+|---|---|---|---|---|
+| S1 example day | A 09:00 schedule for 180 minutes | A user adds an hour during the run | The stop moves from 12:00 to 13:00, that user is warned at 12:45, one stop is sent at 13:00, and the next day's stop is 12:00 | D, U |
+| S2 outside start | A managed instance with no run | It is started in AWS at 15:00 | It gets an 18:00 stop, shown in the app | D, U |
+| S3 outside stop | A run due to stop at 18:00 | The instance is stopped in AWS at 16:00 | The run ends as `external_stop` and no stop is sent | D |
+| S4 not managed | Running instances with no `InstanceScheduler` tag and with it set to `false` | Any amount of time passes, or a user asks to stop one | No start or stop is ever sent, the API refuses, and the list hides both until "Show unmanaged" is on, then offers no actions | D, A, U |
+| S22 tag values | Instances tagged `InstanceScheduler` with `true`, `Yes`, `false` and an empty value | The app reads them, then reads them again with a different key and values configured | First only `true` and `Yes` are managed, then only those matching the new settings | D |
+| S23 taken off the scheduler | A managed instance with an open run and a stop about to be due | Its tag is changed to `false` | The run ends as `unmanaged`, no stop is sent, and the instance leaves the default list | D, U |
+| S25 grouping | Instances tagged `prod` with clients `acme` and `globex`, `prod` with no client, `Prod` with `acme`, `dev` with no client, and one with no environment | A user opens the list, then changes `group_tag_keys` to `client` | First they are grouped as section 8 describes, with `Prod` and `prod` together and "No environment" last. Then they are grouped by client alone | D, U |
+| S5 indefinite | A run due to stop at 18:00 | A user sets it to ∞ | The page shows ∞, the API returns `stop_mode` `indefinite` and no `stop_at`, and at 18:01 no stop or warning has been sent | D, A, U |
+| S6 schedule during ∞ | An ∞ run | A schedule fires | The run stays ∞ and no second run is created | D |
+| S7 latest stop wins | A run due to stop at 18:00 | A schedule fires that would end at 17:00 | The stop stays 18:00 | D |
+| S8 shorten | A run due to stop at 18:00 | A user sets 16:00 | It stops at 16:00 | D, A |
+| S9 time in the past | An open run | A user sets a stop time that has passed | It is refused with a clear message and nothing changes | D, A, U |
+| S10 late extension | A run due at 18:00 | A user extends it just before the stop is sent, or just after | Before: the extension wins. After: it is refused with an explanation | D, U |
+| S11 start and stop now | A stopped managed instance | A user starts it, then stops it | One start and one stop are sent, and the history names the user | D, A, U |
+| S12 failed poll | An open run | AWS returns an error for that region | No run ends, nothing is marked `gone`, and the error shows in the app | D, U |
+| S13 restart | A stop is due but not sent | The app restarts | One stop is sent | D |
+| S14 clock changes | A 09:00 `Europe/London` schedule | The clocks change, in either direction | It still fires at 09:00 local time, once | D |
+| S15 scheduled and ad hoc | An instance on a 09:00 weekday schedule, off at 15:00 | A user starts it by hand | It starts with an 18:00 stop, still shows its schedule and next start, and the next weekday's 09:00 start still happens | D, A, U |
+| S24 off the schedule | A scheduled instance | A user deletes its only schedule | It no longer shows a schedule, nothing starts it at 09:00, and it can still be started by hand | D, U |
+| S16 any user edits | Two users, neither with a special role | One creates a schedule and the other edits it | Both succeed, and the last editor is recorded | A, U |
+| S17 no email | A request without the email header | It reaches any page or API route | 401 | A |
+| S18 warning order | A run nobody has touched | Its stop is 15 minutes away | The channel in the instance's tag is warned, or the default channel if it has none or it fails | D |
+| S19 Slack down | A run due to stop | Slack returns an error, or doesn't answer | The stop is still sent on time, and the instance shows that nobody was warned | D, U |
+| S20 stop keeps failing | A stop due at 18:00 | AWS refuses every request | The stop is sent at 18:00 and retried at 18:02, 18:06 and 18:14. At 18:15 the error symbol appears and no more are sent. No Slack message is sent. A user can try again | D, U |
+| S26 start never confirmed | A requested start that AWS accepts | The instance never leaves `stopped` | After 15 minutes the run is `failed` and the error symbol appears. If it comes on later, the symbol clears and it gets the default stop | D, U |
+| S27 events arrive | Instances in two accounts | An event says one was started | Only that instance is read, using its own account's role, and the page updates without a poll | D, U |
+| S28 repeated and late events | An instance that was started, then stopped | Its events arrive twice and in the wrong order | The app shows `stopped`, as AWS reports, no run is left open, and no run is recorded twice | D |
+| S29 silence | A region with no events | 7 minutes pass, and an instance was started in AWS meanwhile | One poll finds it and gives it a 3-hour stop. A region that had an event 3 minutes ago isn't polled | D |
+| S30 one account fails | Two accounts | One role can't be assumed | The Accounts page shows that account's error, and the other works normally | D, U |
+| S31 can't be controlled | A tagged Spot Instance | A user opens the list, or calls the API to stop it | It is greyed out with no controls, and the API refuses | A, U |
+| S32 accounts are restricted | Someone whose email isn't in `ACCOUNT_ADMIN_EMAILS`, or an empty list | They open any accounts page, call the API for accounts, or hold a live connection to the page | They get a 403 with an explanation and see no account's details or link, while instances work as before. A listed person gets in, whatever the case of their email | A, U |
+| S33 no accidents | A running instance | A user changes a choice, presses Enter in a field, or clicks a button twice | Nothing changes until the main button is pressed, or the stop is confirmed. A second click does nothing more, also after a refusal | U |
+| S34 follow the schedule | A 09:00 to 12:00 schedule, and a run that a user moved to 15:00 | A user goes back to the schedule at 10:00, then tries again after 12:00 | First the stop is 12:00. Then it is refused, and the choice is disabled and says when the next start is | D, A, U |
+| S35 nothing moves | An instance open in the panel | The user makes each choice, asks to stop, gets a message, or the instance changes state | No control moves, and a choice the user is making stays as it is | U |
+| S36 once | A schedule for one time in the future | The time comes, or passes while the app is down | It starts once, stops after its length, and is gone afterwards while its run stays in the history. After downtime it starts only if its stop is still ahead | D, A, U |
+| S37 once, refused | Any instance | A user saves a start in the past, or an API call gives both `cron` and `start_at`, or neither | It is refused with a clear message, and nothing is saved | D, A, U |
+| S38 two views | The schedule editor | A user picks weekdays and a time, or types a cron line | Each updates the other, also from a line that weekdays can't show, and the sentence always describes what will be saved | U |
+| S39 admin network | `API_LOCAL_ADDR_RANGES` lists a network, IPv4 or IPv6 | Someone connects straight from it, with no email | They can use every page, live connection and API route, accounts included, and what they do is recorded with their address | A, U |
+| S40 other networks | The same | Someone connects from any other address, with or without an email header, or claims a listed address in a header | They get a 403 that names their address | A |
+| S41 behind a proxy | A proxy whose address is in a listed network | Someone comes through it | They are who the email header says, and no admin. If the proxy isn't in `TRUSTED_PROXIES`, they are refused | A |
+| S42 other websites | Someone in an admin network visits a hostile website | It sends a request to the app, or points its own name at the app's address | It is refused | A |
+| S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
+
+### Enforcing it
+
+- `mix check.fast` is `mix check` without the browser tests. A Claude Code [Stop hook](https://code.claude.com/docs/en/best-practices.md#enforce-the-check-with-a-stop-hook) runs it and sends the agent back to work on failure. The hook has a block limit, so it is a strong nudge and not a guarantee. The full `mix check` is still required for "done".
+- A read-only reviewer in `.claude/agents/reviewer.md`, with only the Read, Grep and Glob tools, does step 4.
+- The agent's AWS access while building should be none at all. The fake provider is enough until the last step.
+
+### Build order
+
+Each step is done only when it meets the definition above for its scenarios.
+
+| Step | Delivers | Scenarios |
+|---|---|---|
+| 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
+| 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
+| 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38 |
+| 5. Slack | Warnings | S1, S18, S19 |
+| 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from another region: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
+
+### Replacing an older scheduler
+
+This app's schedules can replace a system crontab that starts and stops instances. Nothing is imported.
+
+**[P]** At go-live, in this order: add the schedules in the new app by hand, check them in dry run, remove the old crontab entries and stop the older scheduler, then set `POWER_ACTIONS=live`. Running both live would let the older one stop an instance that someone had extended in the new one.
+
+## 12. Still open
+
+**Are the timings right?** 7 minutes of quiet before a poll, and 2 minutes before the first retry (section 5).
+
+The grouping tag keys are assumed to be lower case.
+

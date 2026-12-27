@@ -1,0 +1,253 @@
+defmodule CloudScheduler.Scheduling.Run do
+  @moduledoc """
+  One period of an instance being on. It is open until it is `ended` or `failed`,
+  and an instance has at most one open run.
+  """
+
+  use Ash.Resource,
+    otp_app: :cloud_scheduler,
+    domain: CloudScheduler.Scheduling,
+    data_layer: AshSqlite.DataLayer,
+    extensions: [AshJsonApi.Resource]
+
+  alias CloudScheduler.Accounts.User
+  alias CloudScheduler.Inventory.Instance
+  alias CloudScheduler.Operations.PowerAction
+  alias CloudScheduler.Scheduling.{Commands, Schedule}
+
+  @open [:starting, :running, :stopping, :stop_failed]
+
+  # A hundred years, which keeps typing mistakes from breaking the calendar.
+  @longest 100 * 365 * 24 * 60
+
+  json_api do
+    type "run"
+
+    default_fields [
+      :origin,
+      :status,
+      :started_at,
+      :stop_mode,
+      :stop_at,
+      :last_touched_by_email,
+      :ended_at,
+      :end_reason
+    ]
+  end
+
+  sqlite do
+    table "runs"
+    repo CloudScheduler.Repo
+
+    references do
+      reference :instance, on_delete: :delete
+      # History outlives the schedule.
+      reference :schedule, on_delete: :nilify
+    end
+
+    custom_indexes do
+      index [:instance_id],
+        name: "runs_one_open_run_index",
+        unique: true,
+        where: "status IN ('starting', 'running', 'stopping', 'stop_failed')"
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    read :for_instance do
+      description "An instance's runs, newest first."
+      argument :instance_id, :uuid, allow_nil?: false
+      filter expr(instance_id == ^arg(:instance_id))
+      prepare build(sort: [id: :desc])
+    end
+
+    read :open do
+      argument :instance_id, :uuid, allow_nil?: false
+      filter expr(instance_id == ^arg(:instance_id) and status in ^@open)
+    end
+
+    read :due do
+      argument :now, :utc_datetime_usec, allow_nil?: false
+      filter expr(status == :running and stop_mode == :at and stop_at <= ^arg(:now))
+    end
+
+    read :to_warn do
+      description "Those that stop by `until`, and nobody has been warned yet."
+      argument :now, :utc_datetime_usec, allow_nil?: false
+      argument :until, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               status == :running and stop_mode == :at and is_nil(warned_at) and
+                 stop_at > ^arg(:now) and stop_at <= ^arg(:until)
+             )
+    end
+
+    update :record_warning do
+      description "Fails as stale if the stop has been moved since the run was read."
+      accept [:warned_at, :warn_error]
+      argument :seen_stop_at, :utc_datetime_usec, allow_nil?: false
+      require_atomic? false
+      change filter(expr(status == :running and stop_at == ^arg(:seen_stop_at)))
+    end
+
+    create :create do
+      accept [
+        :instance_id,
+        :origin,
+        :status,
+        :started_at,
+        :stop_mode,
+        :stop_at,
+        :last_touched_by_id,
+        :schedule_id,
+        :timezone
+      ]
+    end
+
+    update :update do
+      accept [
+        :status,
+        :stop_mode,
+        :stop_at,
+        :last_touched_by_id,
+        :warned_at,
+        :warn_error,
+        :ended_at,
+        :end_reason
+      ]
+
+      require_atomic? false
+    end
+
+    update :begin_due_stop do
+      description "Fails as stale if the stop has been moved since the run was read."
+      accept []
+      argument :now, :utc_datetime_usec, allow_nil?: false
+      require_atomic? false
+      change filter(expr(status == :running and stop_mode == :at and stop_at <= ^arg(:now)))
+      change set_attribute(:status, :stopping)
+    end
+
+    # What users do. Each returns the run.
+
+    action :start, :struct do
+      description """
+      Starts an instance. The stop is `minutes` from now, or at `stop_at`, or never
+      with a `stop_mode` of `indefinite`. With none of them it is the default length.
+      An instance that is on already keeps its run, with its stop moved.
+      """
+
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :minutes, :integer, constraints: [min: 1, max: @longest]
+      argument :stop_at, :utc_datetime_usec
+      argument :stop_mode, :atom, constraints: [one_of: [:at, :indefinite]]
+      run fn input, context -> Commands.start(input.arguments, context.actor) end
+    end
+
+    action :set_stop_time, :struct do
+      description "Moves the stop to `stop_at`, or to never with a `stop_mode` of `indefinite`."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :stop_at, :utc_datetime_usec
+      argument :stop_mode, :atom, constraints: [one_of: [:at, :indefinite]]
+      run fn input, context -> Commands.set_stop_time(input.arguments, context.actor) end
+    end
+
+    action :extend, :struct do
+      description "Moves the stop later by this many minutes."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :minutes, :integer, allow_nil?: false, constraints: [min: 1, max: @longest]
+      run fn input, context -> Commands.extend(input.arguments, context.actor) end
+    end
+
+    action :follow_schedule, :struct do
+      description "Moves the stop back to the end of the scheduled time that is under way now."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      run fn input, context -> Commands.follow_schedule(input.arguments, context.actor) end
+    end
+
+    action :stop, :struct do
+      description "Stops an instance now."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      run fn input, context -> Commands.stop(input.arguments, context.actor) end
+    end
+  end
+
+  validations do
+    validate present(:stop_at), where: attribute_equals(:stop_mode, :at)
+    validate absent(:stop_at), where: attribute_equals(:stop_mode, :indefinite)
+  end
+
+  attributes do
+    # A number, so that runs have an order even when they start at the same moment.
+    integer_primary_key :id
+
+    attribute :origin, :atom do
+      allow_nil? false
+      public? true
+      constraints one_of: [:cron, :one_off, :external]
+    end
+
+    attribute :status, :atom do
+      allow_nil? false
+      public? true
+      constraints one_of: @open ++ [:ended, :failed]
+    end
+
+    attribute :started_at, :utc_datetime_usec, allow_nil?: false, public?: true
+
+    attribute :stop_mode, :atom do
+      allow_nil? false
+      public? true
+      constraints one_of: [:at, :indefinite]
+    end
+
+    attribute :stop_at, :utc_datetime_usec, public?: true
+
+    attribute :timezone, :string do
+      description "The schedule's, kept because the schedule can be gone before the run is over."
+    end
+
+    attribute :warned_at, :utc_datetime_usec
+
+    attribute :warn_error, :string do
+      description "Why nobody could be warned about the stop, so far."
+    end
+
+    attribute :ended_at, :utc_datetime_usec, public?: true
+
+    attribute :end_reason, :atom do
+      public? true
+
+      constraints one_of: [
+                    :scheduled_stop,
+                    :user_stop,
+                    :external_stop,
+                    :unmanaged,
+                    :gone,
+                    :start_failed,
+                    :dry_run
+                  ]
+    end
+  end
+
+  relationships do
+    belongs_to :instance, Instance, allow_nil?: false
+    belongs_to :last_touched_by, User
+    belongs_to :schedule, Schedule, attribute_type: :integer
+
+    has_many :power_actions, PowerAction, sort: [id: :asc]
+  end
+
+  calculations do
+    calculate :last_touched_by_email, :string, expr(last_touched_by.email), public?: true
+  end
+
+  def open_statuses, do: @open
+end

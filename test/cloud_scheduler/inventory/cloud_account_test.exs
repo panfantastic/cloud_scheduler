@@ -1,0 +1,40 @@
+defmodule CloudScheduler.Inventory.CloudAccountTest do
+  use CloudScheduler.DataCase
+
+  alias CloudScheduler.Inventory
+  alias CloudScheduler.Inventory.Poller
+
+  test "defaults to grouping by environment, then client" do
+    assert account().group_tag_keys == ["environment", "client"]
+  end
+
+  test "refuses what could never work" do
+    account()
+    role = "arn:aws:iam::333333333333:role/x"
+
+    for {attrs, message} <- [
+          {%{account_ref: "123"}, "must match"},
+          {%{role_arn: "scheduler"}, "must match"},
+          {%{role_arn: "arn:aws:iam::444444444444:role/x"}, "different account"},
+          {%{regions: []}, "1 or more"},
+          {%{regions: ["Ireland"]}, "must match"},
+          {%{account_ref: "111111111111", role_arn: "arn:aws:iam::111111111111:role/x"},
+           "already here"}
+        ] do
+      valid = %{name: "X", account_ref: "333333333333", role_arn: role, regions: ["us-east-1"]}
+      assert {:error, error} = Inventory.create_account(Map.merge(valid, attrs))
+      assert {attrs, Exception.message(error) =~ message} == {attrs, true}
+    end
+  end
+
+  test "a region taken off the account leaves the list" do
+    account = account(regions: ["eu-west-1", "eu-west-2"])
+    cloud_instance("i-1")
+    cloud_instance("i-2", region: "eu-west-2")
+    Poller.poll_all()
+    assert listed() == ["i-1", "i-2"]
+
+    Inventory.update_account!(account, %{regions: ["eu-west-1"]})
+    assert listed() == ["i-1"]
+  end
+end

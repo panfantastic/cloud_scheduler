@@ -1,0 +1,166 @@
+# Set up Slack
+
+The app warns people on Slack about 15 minutes before an instance stops. This guide
+makes the Slack app that sends those messages. It takes about ten minutes.
+
+You don't need a webhook. A webhook posts to one channel only, and this app also sends
+direct messages. So it uses a **bot token**, a kind of password that starts with `xoxb-`.
+The scheduler only sends to Slack. Slack never needs to reach the scheduler.
+
+The names of pages and buttons come from Slack's documentation on 27 December 2026. If
+yours look different, the links still open the right page.
+
+## 1. Make the Slack app
+
+1. In your browser, sign in to the Slack workspace that should get the warnings.
+2. Open [this link, which has the settings filled in](https://api.slack.com/apps?new_app=1&manifest_yaml=display_information%3A%0A%20%20name%3A%20Instance%20scheduler%0A%20%20description%3A%20Warns%20people%20before%20their%20instances%20stop%0Afeatures%3A%0A%20%20app_home%3A%0A%20%20%20%20home_tab_enabled%3A%20false%0A%20%20%20%20messages_tab_enabled%3A%20true%0A%20%20%20%20messages_tab_read_only_enabled%3A%20true%0A%20%20bot_user%3A%0A%20%20%20%20display_name%3A%20Instance%20scheduler%0A%20%20%20%20always_online%3A%20false%0Aoauth_config%3A%0A%20%20scopes%3A%0A%20%20%20%20bot%3A%0A%20%20%20%20%20%20-%20chat%3Awrite%0A%20%20%20%20%20%20-%20chat%3Awrite.public%0A%20%20%20%20%20%20-%20users%3Aread%0A%20%20%20%20%20%20-%20users%3Aread.email%0Asettings%3A%0A%20%20org_deploy_enabled%3A%20false%0A%20%20socket_mode_enabled%3A%20false%0A%20%20token_rotation_enabled%3A%20false%0A).
+3. Choose your workspace, then click **Next**.
+4. Check the summary. It should list four bot scopes: `chat:write`, `chat:write.public`,
+   `users:read` and `users:read.email`. Then click **Create**.
+
+If the link doesn't fill in the settings, open <https://api.slack.com/apps?new_app=1>,
+choose to create the app from a manifest, and paste in everything from
+[`slack-manifest.yaml`](slack-manifest.yaml). Then go on from step 3.
+
+What the scopes allow:
+
+| Scope | Lets the app |
+|---|---|
+| `chat:write` | Send messages |
+| `chat:write.public` | Send to public channels without being added to them |
+| `users:read` and `users:read.email` | Find someone on Slack by their email address. Slack only gives these two together |
+
+It can't read any messages.
+
+## 2. Install it and copy the token
+
+To find the app again at any time, open <https://api.slack.com/apps> and click
+**Instance scheduler**.
+
+1. In the left sidebar, click **OAuth & Permissions**.
+2. Under **OAuth Tokens**, click **Install to Workspace**. The button may show your
+   workspace's name instead.
+3. Click **Allow**.
+4. You come back to **OAuth & Permissions**. Under **OAuth Tokens**, copy the token
+   that starts with `xoxb-`.
+
+If Slack asks for approval instead of showing **Allow**, your workspace only lets
+approved apps in. Send the request, and a workspace owner has to accept it before you
+go on.
+
+Anyone with the token can post as this app. Don't put it in the repository, in a chat or
+in a ticket.
+
+## 3. Check it, before the scheduler uses it
+
+Do this in a terminal on any computer that has `curl`. First store the token. Paste it
+when the cursor waits, and press Enter. It isn't shown or kept in your history.
+
+```
+read -rs SLACK_BOT_TOKEN
+```
+
+**Is the token right?**
+
+```
+curl -s https://slack.com/api/auth.test -H "Authorization: Bearer $SLACK_BOT_TOKEN"
+```
+
+The answer should start with `{"ok":true` and name your workspace.
+
+**Can it post to a channel?** Use the name of a public channel in place of `your-channel`.
+
+```
+curl -s https://slack.com/api/chat.postMessage \
+  -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+  --data-urlencode "channel=your-channel" \
+  --data-urlencode "text=Test from the instance scheduler"
+```
+
+The message should appear in the channel.
+
+**Can it find you?** Use the email address that you sign in to the scheduler with.
+
+```
+curl -s -G https://slack.com/api/users.lookupByEmail \
+  -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+  --data-urlencode "email=you@example.com"
+```
+
+The answer has `"id":"U...` near the start. That is your Slack ID.
+
+**Can it send you a direct message?** Run the channel command again with that ID in place
+of `your-channel`. In Slack, the message is under **Apps**, in **Instance scheduler**. Slack's documentation
+also says that it can arrive in your messages from Slackbot, so look there too.
+
+If an answer starts with `{"ok":false`, look up its `error` in [the table below](#if-something-goes-wrong).
+
+## 4. Give the token to the scheduler
+
+Set it where the scheduler's other settings are, and restart the scheduler:
+
+```
+SLACK_BOT_TOKEN=xoxb-...
+```
+
+With the setup in the [live-check guide](live-check.md), that is the file
+`/etc/cloud_scheduler.env`. Without a token the scheduler sends no warnings.
+
+The development version (`mix phx.server`) never sends anything to Slack, even with a
+token. It writes its warnings to its log.
+
+## 5. Choose who gets the warnings
+
+The scheduler tries these in order, and stops at the first that works:
+
+1. A direct message to the person who last started the instance or changed its stop time.
+   Their email in the scheduler must be the same as in Slack. Someone who connects
+   straight from an admin network has no email, so this one is skipped.
+2. The channel named in a tag on the instance.
+3. The default channel of its AWS account.
+
+You set the last two in the scheduler, on the **Accounts** page. Click **Edit** next to
+the account:
+
+- **Tag that names a Slack channel** is the *key* of an EC2 tag, such as `slack_channel`.
+  Then add that tag to an instance in AWS, with a channel as its value, such as `ops`.
+- **Default Slack channel** is a channel, such as `ops`.
+
+Set a default channel, so that there is always somewhere to send a warning.
+
+**Private channels** need two more things:
+
+1. In the channel, send `/invite @Instance scheduler` and choose the app.
+2. Use the channel's ID instead of its name. To find it, right-click the channel in
+   Slack, choose **Copy**, then **Copy link**. The ID is the last part of the link and
+   starts with `C`. It also survives a renamed channel, so it is a good choice for public
+   ones too.
+
+## 6. See a real warning
+
+The scheduler only sends warnings when `POWER_ACTIONS=live`. In a dry run nothing will
+stop, so it only writes "Dry run: would warn" to its log. The
+[live-check guide](live-check.md) goes through a real warning on a throwaway instance.
+
+A stop that is set less than 15 minutes ahead has no warning, because whoever set it
+already knows.
+
+## If something goes wrong
+
+When nobody could be warned, the scheduler shows why with the instance.
+
+| Slack's error | What to do |
+|---|---|
+| `invalid_auth`, `not_authed` or `token_revoked` | Copy the token again, as in part 2 |
+| `missing_scope` | Under **OAuth & Permissions**, scroll to **Scopes** and compare with part 1. After adding one, click **Reinstall to Workspace** at the top |
+| `channel_not_found` | Check the spelling. For a private channel, see part 5 |
+| `not_in_channel` | Invite the app to the channel, as in part 5 |
+| `is_archived` | The channel is archived. Choose another |
+| `users_not_found` | Nobody in this workspace has that email. The scheduler shows this as "isn't on Slack", uses the channel instead, and looks again after a day |
+
+## Slack's own pages
+
+- [App manifests](https://docs.slack.dev/app-manifests)
+- [Installing an app and its token](https://docs.slack.dev/app-management/quickstart-app-settings)
+- [App approval](https://slack.com/help/articles/222386767-Manage-app-approval-for-your-workspace)
+- [Sending a message, with all its errors](https://docs.slack.dev/reference/methods/chat.postMessage)

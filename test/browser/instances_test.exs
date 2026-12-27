@@ -1,0 +1,134 @@
+defmodule CloudSchedulerWeb.Browser.InstancesTest do
+  use CloudSchedulerWeb.BrowserCase
+
+  alias CloudScheduler.{FakeEventSource, FakeProvider, Inventory, Tick}
+  alias CloudScheduler.Inventory.Events
+
+  @moduletag :capture_log
+
+  defp open(conn, path \\ "/") do
+    conn |> visit(path) |> assert_has("[data-phx-main].phx-connected")
+  end
+
+  defp group(labels), do: ~s([data-group="#{Enum.join(labels, ", ")}"])
+  defp row(id), do: ~s([data-instance="#{id}"])
+
+  test "S4 not managed: hidden until asked for, then shown without actions", %{conn: conn} do
+    account()
+    cloud_instance("i-on", state: :running)
+    cloud_instance("i-none", state: :running, tags: %{"InstanceScheduler" => nil})
+    cloud_instance("i-false", state: :running, tags: %{"InstanceScheduler" => "false"})
+    Tick.start()
+
+    conn
+    |> open()
+    |> assert_has(row("i-on"))
+    |> refute_has(row("i-none"))
+    |> refute_has(row("i-false"))
+    |> check("Show unmanaged")
+    |> assert_has(row("i-none"), text: "Not managed: no tag")
+    |> assert_has(row("i-false"), text: "Not managed: InstanceScheduler is false")
+    |> assert_has("#{row("i-on")} a", text: "Manage")
+    |> refute_has("#{row("i-none")} a", text: "Manage")
+    |> refute_has("#{row("i-false")} a", text: "Manage")
+    |> screenshot("s4_not_managed.png")
+    |> uncheck("Show unmanaged")
+    |> refute_has(row("i-none"))
+  end
+
+  test "S25 grouping: by environment then client, then by client alone", %{conn: conn} do
+    account = account()
+    cloud_instance("i-acme", tags: %{"environment" => "prod", "client" => "acme"})
+    cloud_instance("i-globex", tags: %{"environment" => "prod", "client" => "globex"})
+    cloud_instance("i-bastion", tags: %{"environment" => "prod"})
+    cloud_instance("i-upper", tags: %{"environment" => "Prod", "client" => "acme"})
+    cloud_instance("i-dev", tags: %{"environment" => "dev"})
+    cloud_instance("i-bare")
+    Tick.start()
+
+    conn =
+      conn
+      |> open()
+      |> assert_has("#{group(["prod", "acme"])} #{row("i-acme")}")
+      |> assert_has("#{group(["prod", "acme"])} #{row("i-upper")}")
+      |> assert_has("#{group(["prod", "globex"])} #{row("i-globex")}")
+      |> assert_has("#{group(["prod", "No client"])} #{row("i-bastion")}")
+      |> assert_has("#{group(["dev"])} > ul > #{row("i-dev")}")
+      |> assert_has("#instances > section:last-child > h2", text: "No environment")
+      |> assert_has("#instances > section", count: 5)
+      |> screenshot("s25_grouped_by_environment.png")
+      |> select("Client", option: "acme")
+      |> refute_has(row("i-globex"))
+      |> assert_has(row("i-upper"))
+      |> select("Client", option: "All")
+
+    conn
+    |> visit("/accounts/#{account.id}/edit")
+    |> assert_has("[data-phx-main].phx-connected")
+    |> fill_in("Group by these tags, in order, with commas between", with: "client, Cost Centre")
+    |> click_button("Save")
+    |> assert_has("dd", text: "client, Cost Centre")
+    |> click_link("Instances")
+    |> assert_has("#{group(["acme"])} > ul > #{row("i-upper")}")
+    |> assert_has("#instances > section:last-child > h2", text: "No client")
+    |> assert_has("#{group(["No client"])} #{row("i-dev")}")
+    |> refute_has(group(["prod"]))
+    |> screenshot("s25_grouped_by_client.png")
+  end
+
+  test "S27 events arrive: the page updates without a poll", %{conn: conn} do
+    account()
+    account(name: "Lab", account_ref: "222222222222")
+    cloud_instance("i-1")
+    cloud_instance("i-lab", account_ref: "222222222222")
+    Tick.start()
+
+    conn =
+      conn |> open() |> assert_has("#{group(["Lab"])} #{row("i-lab")}", text: "Stopped")
+
+    polls = length(FakeProvider.calls(:list_instances))
+    FakeProvider.change_instance("i-lab", state: :running)
+    event = FakeEventSource.event("222222222222", "eu-west-1", "i-lab")
+    FakeEventSource.send_events("queue", [event])
+    {:ok, 1} = Events.handle_batch("queue")
+
+    conn
+    |> assert_has(row("i-lab"), text: "Running")
+    |> assert_has(row("i-1"), text: "Stopped")
+    |> screenshot("s27_event_arrived.png")
+
+    assert length(FakeProvider.calls(:list_instances)) == polls
+  end
+
+  test "S31 can't be controlled: greyed out with no controls", %{conn: conn} do
+    account()
+    cloud_instance("i-spot", state: :running, spot?: true)
+    cloud_instance("i-plain", state: :running)
+    Tick.start()
+
+    conn
+    |> open()
+    |> assert_has("#{row("i-spot")}[aria-disabled=true].opacity-40")
+    |> assert_has("#{row("i-plain")} a", text: "Manage")
+    |> refute_has("#{row("i-spot")} a", text: "Manage")
+    |> refute_has("#{row("i-plain")}[aria-disabled]")
+    |> screenshot("s31_cant_be_controlled.png")
+  end
+
+  test "S12 failed poll: the error shows in the app", %{conn: conn} do
+    account()
+    cloud_instance("i-1", state: :running)
+    Tick.start()
+    conn = open(conn)
+
+    FakeProvider.fail([], "RequestLimitExceeded: slow down")
+    Inventory.Poller.poll_all()
+
+    conn
+    |> assert_has("#problems", text: "Can't read Main eu-west-1")
+    |> assert_has(row("i-1"), text: "Running")
+    |> screenshot("s12_failed_poll.png")
+    |> click_link("See what went wrong")
+    |> assert_has("[data-region=eu-west-1]", text: "RequestLimitExceeded: slow down")
+  end
+end

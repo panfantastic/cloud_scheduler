@@ -153,4 +153,11 @@ defmodule CloudScheduler.AWS.EC2ProviderTest do
     assert %{action: "StartInstances", key: "ROLE", input: %{"InstanceId.1" => "i-1"}} = start
     assert %{action: "StopInstances", key: "ROLE", input: %{"InstanceId.1" => "i-1"}} = stop
   end
+
+  test "credentials that take too long to come are an error a person can act on" do
+    put_setting(:aws_credentials, fn -> exit({:timeout, {:gen_server, :call, []}}) end)
+
+    assert CloudScheduler.AWS.Session.for_app("eu-west-1") ==
+             {:error, "The app has no AWS credentials of its own"}
+  end
 end

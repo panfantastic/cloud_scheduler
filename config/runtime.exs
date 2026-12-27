@@ -105,6 +105,12 @@ if config_env() == :prod do
   config :cloud_scheduler, CloudScheduler.Repo,
     database: required.("DATABASE_PATH", "For example: /var/lib/cloud_scheduler/app.db")
 
+  # Whoever names a profile means that one, and nothing else is tried. Outside AWS, the
+  # search for an EC2 role would only take time. docs/test-account.md
+  if System.get_env("AWS_PROFILE") do
+    config :aws_credentials, credential_providers: [:aws_credentials_file]
+  end
+
   # An empty value means none, as a missing one does.
   if (token = String.trim(System.get_env("SLACK_BOT_TOKEN", ""))) != "" do
     config :cloud_scheduler, slack_bot_token: token

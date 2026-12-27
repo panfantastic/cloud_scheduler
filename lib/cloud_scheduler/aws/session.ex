@@ -48,9 +48,14 @@ defmodule CloudScheduler.AWS.Session do
         {:ok, client(credentials, region)}
 
       _ ->
-        {:error, "The app has no AWS credentials of its own"}
+        no_credentials()
     end
+  catch
+    # The library is still looking for some, and doesn't answer meanwhile.
+    :exit, _reason -> no_credentials()
   end
+
+  defp no_credentials, do: {:error, "The app has no AWS credentials of its own"}
 
   # Loaded only in production. See mix.exs.
   defp own_credentials, do: apply(:aws_credentials, :get_credentials, [])

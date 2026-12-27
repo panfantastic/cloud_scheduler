@@ -45,6 +45,10 @@ EOF
 chmod 600 ~/.aws/credentials
 ```
 
+Run that block only once, because the file may not have the same section twice. If you
+already had files in `~/.aws`, take out any lines that start with `#` and any setting with
+an empty value, such as `s3 =`. The scheduler can't read a file that has them.
+
 ## 2. Make the role
 
 The scheduler never uses your own permissions on instances. It takes on this role, which
@@ -148,17 +152,21 @@ show.
 
 ## 6. Start it, in a dry run
 
-In the folder where you built it:
+Closing the terminal stops the scheduler, so use `tmux` if you have it. In the folder where
+you built it:
 
 ```
 (
   set -a; . ~/scheduler-test/settings.env; set +a
-  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
   _build/prod/rel/cloud_scheduler/bin/cloud_scheduler start
 )
 ```
 
-To stop it, press Ctrl+C twice. Open `PUBLIC_URL`.
+To stop it, press Ctrl+C twice.
+
+Open `PUBLIC_URL`. Don't use `localhost` or an SSH tunnel, because connections from the
+machine itself count as the sign-in proxy's. For a browser on the same machine, use the
+machine's network address in both settings.
 
 - [ ] The page says "Dry run: starts and stops are only written to the log. Nothing is
       sent to AWS." **If it doesn't, stop here.** The scheduler is live.
@@ -179,9 +187,12 @@ Leave the rest as it is.
 - [ ] Click **Manage**, then **Turn on for 3 hours**. The log says "Dry run: would have
       sent a start to", and the instance is still stopped in the EC2 console.
 
+After you fix something, wait up to 7 minutes for the next poll, or restart the scheduler
+to check at once.
+
 | Last error says | What to do |
 |---|---|
-| The app has no AWS credentials of its own | The scheduler couldn't get any. Sign in again, as in step 1. Then look for "aws_credentials" in the log, which says why |
+| The app has no AWS credentials of its own | Run only the sign-in command of step 1 again. If that doesn't help, look for "aws_credentials" in the log. `badmatch` or `syntax_error` there means that it can't read a file in `~/.aws`. See the end of step 1 |
 | Can't assume ... ExpiredToken | Your sign-in has run out. See below |
 | Can't assume ... AccessDenied | Check the role ARN, and repeat the last command of step 2 |
 | UnauthorizedOperation | `policy.json` isn't on the role |
@@ -200,14 +211,15 @@ Leave the rest as it is.
 ## When your sign-in runs out
 
 A sign-in lasts up to 12 hours with `aws login`. With SSO, your organization decides. The
-scheduler renews its credentials by itself until then. Up to an hour after that, it can't
-reach AWS any more, and **Last error** on the Accounts page says so.
+scheduler renews its credentials by itself until then. It can go on working for about an
+hour more, and longer with SSO. To cut it off sooner, stop it. After that it can't reach
+AWS any more, and **Last error** on the Accounts page says so.
 
-**While it can't reach AWS, it can't stop anything.** It keeps trying a stop for 15
+**While it can't reach AWS, or isn't running, it can't stop anything.** Without AWS, it keeps trying a stop for 15
 minutes, then shows an error on the instance and leaves it running. So before you leave it
 for the day, check in the EC2 console that the test instance is stopped.
 
-To carry on, sign in again. You don't have to restart the scheduler:
+To carry on, sign in again. The scheduler notices within about 7 minutes, without a restart:
 
 ```
 aws login --remote --profile scheduler-login
@@ -222,7 +234,7 @@ role, as in the [live-check guide](live-check.md). Its credentials never run out
 
 ## Tidy up
 
-Terminate the instance in the EC2 console. Then:
+Stop the scheduler, and terminate the instance in the EC2 console. Then:
 
 ```
 export AWS_PROFILE=scheduler-login

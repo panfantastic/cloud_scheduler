@@ -81,7 +81,21 @@ defmodule CloudSchedulerWeb.AccountsLive do
   defp regions(account) do
     for region <- account.regions do
       status = Enum.find(account.region_statuses, &(&1.region == region)) || %{}
-      {region, Map.take(status, [:last_event_at, :last_polled_at, :last_error])}
+      {at, source} = last_update(status)
+      %{region: region, at: at, source: source, error: Map.get(status, :last_error)}
+    end
+  end
+
+  # When the app last heard from AWS, and how.
+  defp last_update(status) do
+    case {Map.get(status, :last_event_at), Map.get(status, :last_polled_at)} do
+      {nil, nil} ->
+        {nil, nil}
+
+      {event, polled} ->
+        if polled == nil or (event != nil and not DateTime.before?(event, polled)),
+          do: {event, "EventBridge"},
+          else: {polled, if(status.last_error, do: "Polling failed", else: "Polling")}
     end
   end
 
@@ -133,25 +147,23 @@ defmodule CloudSchedulerWeb.AccountsLive do
             <thead>
               <tr>
                 <th>Region</th>
-                <th>Last event</th>
-                <th>Last poll</th>
+                <th>Last update</th>
+                <th>How</th>
                 <th>Last error</th>
               </tr>
             </thead>
             <tbody>
               <tr
-                :for={{region, status} <- regions(account)}
-                data-region={region}
+                :for={region <- regions(account)}
+                data-region={region.region}
               >
-                <td>{region}</td>
-                <td>
-                  <.time id={"event-#{account.id}-#{region}"} at={status[:last_event_at]} />
+                <td>{region.region}</td>
+                <td data-role="update">
+                  <.time id={"update-#{account.id}-#{region.region}"} at={region.at} />
                 </td>
-                <td>
-                  <.time id={"poll-#{account.id}-#{region}"} at={status[:last_polled_at]} />
-                </td>
+                <td data-role="source">{region.source}</td>
                 <td data-role="error" class="text-error whitespace-normal break-words">
-                  {status[:last_error]}
+                  {region.error}
                 </td>
               </tr>
             </tbody>

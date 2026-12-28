@@ -93,7 +93,12 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
     else
       {date, time} = Times.to_fields(schedule.start_at, schedule.timezone)
       # The fields can't show seconds, or which of two equal times it is.
-      %{form | date: date, time: time, exact: {date, time, form.timezone, schedule.start_at}}
+      %{
+        form
+        | date: date,
+          time: time,
+          exact: {date, Times.read_time(time), form.timezone, schedule.start_at}
+      }
     end
   end
 
@@ -193,8 +198,10 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
     days = Enum.filter(Cron.days(), &(&1 in form.days))
 
     cron =
-      case parse_time(form.day_time) do
+      case Times.read_time(form.day_time) do
         {:ok, time} when days != [] -> Cron.line(days, time)
+        # Half typed: the line stays, so that it doesn't flicker. It isn't saved.
+        :error when days != [] and form.day_time != "" -> form.cron
         _missing -> ""
       end
 
@@ -215,8 +222,6 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
     end
   end
 
-  defp parse_time(text), do: Time.from_iso8601(String.slice(text, 0, 5) <> ":00")
-
   # What would be saved, or why nothing can be.
   defp attrs(%{kind: "once"} = form, now) do
     with {:ok, start_at} <- start_at(form) do
@@ -235,29 +240,39 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
         {:error, "Choose a day and a start time."}
 
       :error ->
-        {:error, "That day is too far away."}
-    end
-  end
-
-  defp attrs(%{kind: "repeating", cron: ""} = form, _now) do
-    cond do
-      form.days == [] -> {:error, "Choose at least one day, or type a cron line."}
-      form.day_time == "" -> {:error, "Choose a start time."}
-      true -> {:error, "Type a cron line, or press a day."}
+        wrong_time? = Times.read_time(form.time) == :error
+        {:error, if(wrong_time?, do: Times.not_a_time(), else: "That day is too far away.")}
     end
   end
 
   defp attrs(%{kind: "repeating"} = form, _now) do
-    with {:error, message} <- Cron.parse(form.cron) do
-      {:error, "The cron line #{message}."}
-    else
-      {:ok, cron} -> {:ok, Map.put(shared(form), :cron, cron.text)}
+    cond do
+      form.day_time != "" and Times.read_time(form.day_time) == :error ->
+        {:error, Times.not_a_time()}
+
+      form.cron != "" ->
+        with {:error, message} <- Cron.parse(form.cron) do
+          {:error, "The cron line #{message}."}
+        else
+          {:ok, cron} -> {:ok, Map.put(shared(form), :cron, cron.text)}
+        end
+
+      form.days == [] ->
+        {:error, "Choose at least one day, or type a cron line."}
+
+      form.day_time == "" ->
+        {:error, "Choose a start time."}
+
+      true ->
+        {:error, "Type a cron line, or press a day."}
     end
   end
 
   defp start_at(%{date: date, time: time, timezone: zone} = form) do
+    typed = Times.read_time(time)
+
     case form.exact do
-      {^date, ^time, ^zone, start_at} -> {:ok, start_at}
+      {^date, ^typed, ^zone, start_at} -> {:ok, start_at}
       _changed -> Times.from_fields(date, time, zone)
     end
   end
@@ -362,7 +377,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
                 <input id="once-date" type="date" name="date" value={@form.date} class="input w-42" />
               </.labelled>
               <.labelled for="once-time" label="Start time">
-                <input id="once-time" type="time" name="time" value={@form.time} class="input w-34" />
+                <.time_field id="once-time" name="time" value={@form.time} />
               </.labelled>
             </div>
           </.kind>
@@ -377,13 +392,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-2">
               <.labelled for="day-time" label="Start time">
-                <input
-                  id="day-time"
-                  type="time"
-                  name="day_time"
-                  value={@form.day_time}
-                  class="input w-34"
-                />
+                <.time_field id="day-time" name="day_time" value={@form.day_time} />
               </.labelled>
               <.labelled for="cron" label="Or type a cron line">
                 <input

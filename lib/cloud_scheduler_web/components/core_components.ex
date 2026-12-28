@@ -576,7 +576,7 @@ defmodule CloudSchedulerWeb.CoreComponents do
   end
 
   @doc """
-  A time, shown in the viewer's own time zone. "Never" when there isn't one.
+  A time, shown in the viewer's own time zone on a 24-hour clock. "Never" when there isn't one.
   """
   attr :id, :string, required: true
   attr :at, :any, required: true
@@ -594,7 +594,7 @@ defmodule CloudSchedulerWeb.CoreComponents do
         updated() { this.show() },
         show() {
           this.el.textContent = new Date(this.el.dateTime)
-            .toLocaleString([], {dateStyle: "medium", timeStyle: "short"})
+            .toLocaleString([], {dateStyle: "medium", timeStyle: "short", hourCycle: "h23"})
         }
       }
     </script>

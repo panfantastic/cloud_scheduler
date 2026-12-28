@@ -124,6 +124,28 @@ defmodule CloudScheduler.Scheduling.ReconcileTest do
     assert stop_at == utc("12:00")
   end
 
+  test "S45 starting and stopping: read each minute until they settle", %{user: user} do
+    cloud_instance("i-1")
+    Tick.start()
+    FakeProvider.lag(:start, 1)
+    Scheduling.start_run!(seen("i-1").id, %{}, actor: user)
+    assert %{status: :starting} = open_run("i-1")
+    tick_until("08:01")
+    assert seen("i-1").observed_state == :running
+    assert %{status: :running} = open_run("i-1")
+
+    # Longer than the first retry, after which the next one is minutes away.
+    FakeProvider.lag(:stop, 3)
+    Scheduling.stop_run!(seen("i-1").id, actor: user)
+    tick_until("08:03")
+    assert %{status: :stopping} = open_run("i-1")
+    tick_until("08:04")
+    assert seen("i-1").observed_state == :stopped
+    assert [%{status: :ended, end_reason: :user_stop}] = runs("i-1")
+    assert sent(:start) == ["08:00"]
+    assert sent(:stop) == ["08:01", "08:03"]
+  end
+
   test "S21 dry run: nothing is sent, and the log shows what would have been", %{user: user} do
     put_setting(:power_actions, :dry_run)
     # Tests log only warnings otherwise.

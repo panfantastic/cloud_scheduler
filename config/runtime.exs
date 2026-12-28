@@ -69,6 +69,11 @@ if config_env() != :test do
     config :cloud_scheduler, [{key, String.to_integer(value)}]
   end
 
+  if value = System.get_env("MINUTES_FOR_TESTING") do
+    config :cloud_scheduler,
+      minutes_for_testing: Map.get(%{"true" => true, "false" => false}, value, value)
+  end
+
   # Anything but these two stops the app from starting. See CloudScheduler.Settings.
   if value = System.get_env("POWER_ACTIONS") do
     power_actions = Map.get(%{"live" => :live, "dry_run" => :dry_run}, value, value)

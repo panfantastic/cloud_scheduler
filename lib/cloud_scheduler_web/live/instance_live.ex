@@ -29,12 +29,7 @@ defmodule CloudSchedulerWeb.InstanceLive do
 
   defp load(socket) do
     instance =
-      Inventory.get_instance!(socket.assigns.id,
-        load: [
-          :open_run,
-          schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
-        ]
-      )
+      Inventory.get_instance!(socket.assigns.id, load: details())
 
     runs =
       Scheduling.list_runs!(instance.id,

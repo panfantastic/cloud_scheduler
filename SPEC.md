@@ -229,7 +229,7 @@ All state lives in the database, so a restart loses nothing.
 
 Failures are part of keeping an instance's state up to date. A start or stop has failed only if AWS doesn't report the new state in time, whether or not the request was accepted.
 
-- After sending, the app waits for the event. If none comes, it reads the instance from AWS. If the state still hasn't changed, it sends the request again and waits longer.
+- After AWS accepts a start or stop, the app waits for the event, and also reads the instance each minute until it has settled. If the state still hasn't changed, it sends the request again and waits longer.
 - **[P]** The first wait is 2 minutes, by the same Nyquist rule on an expected change of about 4 minutes. It doubles each time. Counting from the original request, the retries go out after 2, 6 and 14 minutes, and none is sent straight away. A request isn't repeated while AWS reports `pending` or `stopping`.
 - **After 15 minutes the app stops trying.** The instance gets an error symbol in the app, with AWS's error message if there was one. **[P]** Role ARNs and account numbers in it are hidden, because everyone can see it (section 7). The server's log has the full message. No Slack message is sent.
 - A failed start ends the run as `failed`. A failed stop leaves the run open as `stop_failed`, because the instance is still on.
@@ -275,7 +275,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 1. **Instances** (home): grouped by tags as described below, with search and a filter for each grouping tag. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, and one Manage button. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
-3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, with the last event, last poll and last error per region.
+3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed".
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
@@ -287,10 +287,21 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   3. **Until a time:** a day and a time.
   4. **Keep on:** ∞, no stop time.
 - A sentence that says what will happen, such as "It will stop today at 13:00."
-- The main button, below the choices because it comes after choosing: **Save stop time** when on. When stopped it says what it does, such as **Turn on for 3 hours**. Nothing changes until it is pressed. Afterwards the choice that matches the new stop is selected, so a second click changes nothing. While the instance is stopping, this button is disabled. If the instance goes on or off while someone is choosing, the sentence says so, and nothing is sent until they choose again. Turning an instance on by hand never changes its schedules.
+- The main button, below the choices because it comes after choosing: **Save stop time** when on. When stopped it says what it does, such as **Turn on for 3 hours**. Nothing changes until it is pressed. While the instance is stopping, this button is disabled. If the instance goes on or off while someone is choosing, the sentence says so, and nothing is sent until they choose again. Turning an instance on by hand never changes its schedules.
 - The schedules, soonest first: when each runs and its time zone, and the next start and cron line if it repeats, with buttons to edit it or add one.
 
 Opening an instance selects the choice that matches its current stop. Using a control selects its choice.
+
+**After an action is accepted**, whether a start, a new stop time or a stop, everything below the name and state is replaced by what happened, such as "Turning on db-1." and "It will stop today at 13:00." It keeps up with the instance, such as "db-1 is on." It takes the same space, so nothing around it moves.
+
+- It stays until the user presses **Back to the choices** or, in the panel, **Close**, or presses Manage again. Then the choice that matches the new stop is selected.
+- In a dry run, a start or stop says that nothing was sent to AWS, and going back shows the choice as the user left it.
+- If AWS refuses for now, it says why, and that the app will try again. If the app itself refuses, the choices stay as they are, with the reason below them.
+- A second click does nothing.
+
+**The state** is what AWS last reported, with one exception. From when AWS accepts a start until it reports a change, the state is "Starting", and in the same way "Stopping" after a stop, here and in the list. A dry run never shows either.
+
+**Minutes for testing:** with `MINUTES_FOR_TESTING` set to `true`, the second choice is **Add minutes** or **For some minutes**. It starts at 5 minutes and goes up and down by 1. It is off by default.
 
 **The schedule editor** shows, always in this order:
 
@@ -306,7 +317,7 @@ Opening an instance selects the choice that matches its current stop. Using a co
 - Text is at least 18 pixels, with line height 1.5 and slightly wider spacing, left-aligned, on an off-white background, without italics or all capitals. Contrast is at least 4.5 to 1, except where an instance is greyed out.
 - State is always a word as well as a colour. Times are "today at 12:00" and not a full date, where they are near.
 
-Pages update by themselves whenever something changes. Times show in the viewer's time zone. Unmanaged instances are hidden by default. "Show unmanaged" lists them without actions, with their tag value or "no tag".
+Pages update by themselves whenever something changes. Times show in the viewer's time zone. They are always shown and typed on a 24-hour clock, such as 14:30, whatever language the browser uses. When typing, `9:30`, `09.30` and `0930` are understood too. Anything else, such as `2:30 PM`, is explained and never saved as a different time. Unmanaged instances are hidden by default. "Show unmanaged" lists them without actions, with their tag value or "no tag".
 
 ### Grouping
 
@@ -381,6 +392,7 @@ Tests use a fake of each (section 11).
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
 | `DEFAULT_TIMEZONE` | `Europe/London` |
+| `MINUTES_FOR_TESTING` | `false`. `true` offers minutes in place of hours in the Manage panel |
 | `DATABASE_PATH`, `SLACK_BOT_TOKEN`, `PUBLIC_URL` | None |
 
 ## 11. Definition of done and build order
@@ -464,6 +476,11 @@ Database tests run one at a time, because SQLite allows one writer.
 | S40 other networks | The same | Someone connects from any other address, with or without an email header, or claims a listed address in a header | They get a 403 that names their address | A |
 | S41 behind a proxy | A proxy whose address is in a listed network | Someone comes through it | They are who the email header says, and no admin. If the proxy isn't in `TRUSTED_PROXIES`, they are refused | A |
 | S42 other websites | Someone in an admin network visits a hostile website | It sends a request to the app, or points its own name at the app's address | It is refused | A |
+| S43 24-hour clock | A browser set to US English | A user types a time in the schedule editor or after "Until a time", such as `14:30`, `0930`, `25:00` or `2:30 PM` | The first two are taken as 14:30 and 09:30. The others are refused with a clear message, and nothing is saved | D, U |
+| S44 says what happened | An instance open in the panel | A user starts it, changes its stop or stops it, live or in a dry run, and AWS accepts or refuses | The panel says what happened, without anything around it moving, until the user goes back or closes it. The choice they made never jumps to another | U |
+| S45 starting and stopping | AWS accepts a start or stop, but still reports the old state | The user looks at the list or the panel | They say "Starting" or "Stopping". After a refusal, or in a dry run, they don't. With no events, the new state shows within about a minute of AWS reporting it | D, U |
+| S46 minutes for testing | `MINUTES_FOR_TESTING` is `true`, or not set | A user opens an instance | It offers minutes in steps of 1, or hours | U |
+| S47 last update | An account that is only polled, and one with events | Someone opens the Accounts page | Each region shows when the app last heard from AWS, and whether that was by polling or from EventBridge | U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -481,7 +498,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S47 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from another region: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

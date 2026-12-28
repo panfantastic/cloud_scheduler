@@ -182,7 +182,7 @@ Open **Accounts**, click **Add account**, fill these in, and click **Save**:
 
 Leave the rest as it is.
 
-- [ ] Within a minute or two, **Last poll** has a time and **Last error** is empty.
+- [ ] Within a minute or two, **Last update** has a time and **Last error** is empty.
 - [ ] **Instances** lists your test instance as Stopped.
 - [ ] Click **Manage**, then **Turn on for 3 hours**. The log says "Dry run: would have
       sent a start to", and the instance is still stopped in the EC2 console.
@@ -206,7 +206,7 @@ to check at once.
 
 - [ ] The "Dry run" notice is gone.
 - [ ] The instance starts, here and in the EC2 console, and stops within a minute or two
-      of the time you chose. The scheduler can take up to about 4 minutes to show it.
+      of the time you chose. The scheduler can take about a minute longer to show it.
 
 ## When your sign-in runs out
 

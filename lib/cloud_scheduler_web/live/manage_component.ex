@@ -9,12 +9,15 @@ defmodule CloudSchedulerWeb.ManageComponent do
   While `edit` is nil the choices follow the instance. Once the user touches one,
   `edit` holds what they chose, and live updates leave it alone. When it can no longer
   be done, nothing is picked, so that the next click can't do something else.
+
+  Once an action is accepted, `done` holds it, and what happened takes the place of the
+  choices until the user goes back to them.
   """
   use CloudSchedulerWeb, :live_component
 
   import CloudSchedulerWeb.InstanceComponents
 
-  alias CloudScheduler.{Scheduling, Settings}
+  alias CloudScheduler.{Inventory, Scheduling, Settings}
   alias CloudScheduler.Scheduling.{Commands, Transitions}
   alias CloudSchedulerWeb.Times
 
@@ -22,7 +25,16 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, edit: nil, sent: nil, busy?: false, message: nil)}
+    {:ok,
+     assign(socket,
+       edit: nil,
+       sent: nil,
+       busy?: false,
+       message: nil,
+       done: nil,
+       visits: 0,
+       close: nil
+     )}
   end
 
   @impl true
@@ -39,8 +51,17 @@ defmodule CloudSchedulerWeb.ManageComponent do
      })}
   end
 
-  def handle_event("fewer_hours", _params, socket), do: {:noreply, step(socket, -60)}
-  def handle_event("more_hours", _params, socket), do: {:noreply, step(socket, 60)}
+  def handle_event("fewer_hours", _params, socket), do: {:noreply, step(socket, -step_minutes())}
+  def handle_event("more_hours", _params, socket), do: {:noreply, step(socket, step_minutes())}
+
+  def handle_event("back", _params, socket),
+    do: {:noreply, assign(socket, done: nil, visits: socket.assigns.visits + 1)}
+
+  # A second click, when the first one has been dealt with. A stop that someone
+  # confirms after another change is no second click.
+  def handle_event(command, _params, %{assigns: %{done: %{action: action}}} = socket)
+      when command != "stop" or action == :stop,
+      do: {:noreply, socket}
 
   # The button sends the mode it was drawn in. A click meant for "Save stop time"
   # must not turn the instance on, and the other way round.
@@ -72,9 +93,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
       changes?(target, form, assigns) ->
         send_command(socket, :save, command(form, target, assigns.instance))
 
-      match?({:saved, _}, assigns.message) ->
-        socket
-
       true ->
         assign(socket, :message, :unchanged)
     end
@@ -87,9 +105,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   defp step(socket, minutes) do
     form = choices(socket.assigns)
-    changed = max(form.minutes + minutes, min(form.minutes, 60))
+    changed = max(form.minutes + minutes, min(form.minutes, step_minutes()))
     edit(socket, %{form | choice: "hours", minutes: changed})
   end
+
+  defp step_minutes, do: if(Settings.minutes_for_testing?(), do: 1, else: 60)
 
   defp text(value) when is_binary(value), do: value
   defp text(_value), do: ""
@@ -98,9 +118,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
   # process ends with its page, so the command runs in one that doesn't.
   defp send_command(socket, name, command) do
     %{instance: %{id: id}, current_user: user} = socket.assigns
+    # What was chosen is kept, so that it can't change before the answer comes.
+    form = choices(socket.assigns)
 
     socket
-    |> assign(busy?: true, sent: socket.assigns.edit, message: nil)
+    |> assign(busy?: true, edit: form, sent: form, message: nil)
     |> start_async(name, fn ->
       CloudScheduler.TaskSupervisor
       |> Task.Supervisor.async_nolink(fn -> command.(id, actor: user) end)
@@ -132,19 +154,33 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   @impl true
   def handle_async(name, result, socket) do
-    %{edit: edit, sent: sent, instance: instance} = socket.assigns
+    %{edit: edit, sent: sent} = socket.assigns
     socket = assign(socket, busy?: false, sent: nil)
 
     case result do
-      # The choices follow the new stop. If "Add hours" stayed picked, a double click
-      # would add them twice.
-      {:ok, {:ok, run}} when edit == sent ->
-        message = if name == :save, do: {:saved, Transitions.stop_of(run)}
-        {:noreply, assign(socket, edit: nil, message: message)}
+      {:ok, {:ok, run}} ->
+        # The page hears of the change a moment later, and this must be right at once.
+        instance = Inventory.get_instance!(run.instance_id, load: details())
 
-      # The user has chosen something else meanwhile.
-      {:ok, {:ok, _run}} ->
-        {:noreply, edit(socket, %{edit | mode: mode(instance)})}
+        action =
+          cond do
+            name == :stop -> :stop
+            sent.mode == :off -> :start
+            true -> :save
+          end
+
+        edit =
+          cond do
+            # Nothing has changed, so the choice is as good as it was.
+            run.end_reason == :dry_run -> edit
+            # The choices follow the new stop.
+            edit == sent -> nil
+            # The user has chosen something else meanwhile.
+            true -> %{edit | mode: mode(instance)}
+          end
+
+        done = %{action: action, dry_run?: run.end_reason == :dry_run}
+        {:noreply, assign(socket, instance: instance, edit: edit, done: done)}
 
       {:ok, {:error, error}} ->
         {:noreply, socket |> drop_impossible_edit() |> assign(:message, {:error, explain(error)})}
@@ -192,7 +228,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
       end
 
     {date, time} = Times.to_fields(until, zone)
-    minutes = if mode == :on, do: 60, else: length
+
+    minutes =
+      cond do
+        Settings.minutes_for_testing?() -> 5
+        mode == :on -> 60
+        true -> length
+      end
+
     %{mode: mode, choice: choice, minutes: minutes, date: date, time: time}
   end
 
@@ -243,7 +286,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
     stop = current_stop(instance)
 
     # The fields have no seconds, and don't say which 01:30 when the clocks go back.
-    if match?({:at, _}, stop) and Times.to_fields(elem(stop, 1), zone) == {form.date, form.time} do
+    if match?({:at, _}, stop) and same_fields?(elem(stop, 1), form, zone) do
       stop
     else
       with {:ok, at} <- Times.from_fields(form.date, form.time, zone) do
@@ -251,9 +294,21 @@ defmodule CloudSchedulerWeb.ManageComponent do
           do: {:at, at},
           else: {:wrong, "That time has passed. Choose a later time."}
       else
-        :error -> {:wrong, "Choose a day and a time."}
+        :error when form.date == "" or form.time == "" -> {:wrong, "Choose a day and a time."}
+        :error -> {:wrong, wrong_field(form)}
       end
     end
+  end
+
+  defp same_fields?(at, form, zone) do
+    {date, time} = Times.to_fields(at, zone)
+    form.date == date and Times.read_time(form.time) == Times.read_time(time)
+  end
+
+  defp wrong_field(form) do
+    if Times.read_time(form.time) == :error,
+      do: Times.not_a_time(),
+      else: "That day is too far away."
   end
 
   defp changes?(target, form, %{instance: instance}),
@@ -280,7 +335,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
     cond do
       match?({:wrong, _}, target) or changes?(target, form, assigns) -> words
-      assigns.message == {:saved, target} -> "Saved. #{words}"
       assigns.message == :unchanged -> "Nothing was changed. #{words}"
       true -> "#{words} No change."
     end
@@ -297,6 +351,63 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   defp stop_words({:at, at}, now, zone), do: ", and stops #{Times.phrase(at, now, zone)}"
   defp stop_words(_none, _now, _zone), do: ""
+
+  # What happened, and what that means, in the instance's state now.
+  defp outcome(%{done: %{dry_run?: true}}, name), do: dry_run(name)
+
+  defp outcome(%{instance: %{open_run: nil} = instance, done: %{action: action}}, name) do
+    cond do
+      # It can end a little later than the answer.
+      action != :save and not Settings.power_actions_live?() -> dry_run(name)
+      instance.power_error -> {"#{name} didn't start.", instance.power_error}
+      action == :stop -> {"#{name} has stopped.", nil}
+      true -> {"#{name} isn't running any more.", nil}
+    end
+  end
+
+  defp outcome(%{instance: %{open_run: run} = instance} = assigns, name) do
+    # A start isn't tried again once a stop has been asked for.
+    wanted = if run.status == :stopping, do: :stop, else: :start
+
+    waiting =
+      Enum.find(
+        run.power_actions,
+        &(&1.action == wanted && &1.error && &1.status in [:pending, :sent])
+      )
+
+    cond do
+      waiting != nil and (wanted == :stop or assigns.done.action != :save) ->
+        {"The #{wanted} hasn't worked yet.",
+         "The app will try again in a few minutes. #{waiting.error}"}
+
+      run.status == :stopping ->
+        {"Stopping #{name}.", "You can turn it on again when it has stopped."}
+
+      run.status == :stop_failed ->
+        {"#{name} didn't stop.", instance.power_error}
+
+      assigns.done.action == :save ->
+        {"Saved.", stop_sentence(run, assigns)}
+
+      run.status == :starting ->
+        {"Turning on #{name}.", stop_sentence(run, assigns)}
+
+      true ->
+        {"#{name} is on.", stop_sentence(run, assigns)}
+    end
+  end
+
+  defp dry_run(name) do
+    {"This is a dry run, so nothing was sent to AWS.",
+     "#{name} was left as it is. The log says what would have been sent."}
+  end
+
+  defp stop_sentence(run, assigns) do
+    case Transitions.stop_of(run) do
+      :indefinite -> "No stop time. It will stay on until someone stops it."
+      {:at, at} -> "It will stop #{Times.phrase(at, assigns.now, assigns.timezone)}."
+    end
+  end
 
   # The main button says what it does.
   defp button_words(%{mode: :on}, _assigns), do: "Save stop time"
@@ -332,7 +443,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
         on?: mode(assigns.instance) == :on,
         stopping?: stopping?(assigns.instance),
         under_way?: Commands.scheduled_end(assigns.instance.schedules) != nil,
-        name: assigns.instance.name || assigns.instance.external_id
+        name: assigns.instance.name || assigns.instance.external_id,
+        unit: if(Settings.minutes_for_testing?(), do: "minutes", else: "hours")
       )
 
     ~H"""
@@ -349,33 +461,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
         </span>
       </div>
 
-      <div id="notice" aria-live="polite" class="h-14 mt-1 mb-2 overflow-y-auto">
-        <%= cond do %>
-          <% @instance.power_error -> %>
-            <p class="text-error wrap-anywhere">
-              {Times.capitalize(Times.phrase(@instance.power_error_at, @now, @timezone))}: {@instance.power_error}
-            </p>
-          <% @instance.open_run && @instance.open_run.warn_error -> %>
-            <p class="text-error wrap-anywhere">
-              Nobody could be warned on Slack about this stop. {@instance.open_run.warn_error}.
-            </p>
-          <% @instance.schedules != [] -> %>
-            <p class="text-base-content/70">
-              {if @on?, do: "Changing the stop time", else: "Turning it on now"} does not change the schedule.
-            </p>
-          <% true -> %>
-        <% end %>
-      </div>
-
-      <button
-        id="stop-now"
-        type="button"
-        phx-click={ask("stop-modal-#{@instance.id}")}
-        disabled={!@on?}
-        class="btn btn-plain w-44 mb-6"
-      >
-        Stop now
-      </button>
       <.confirm_modal
         id={"stop-modal-#{@instance.id}"}
         title={"Stop #{@name} now?"}
@@ -385,93 +470,185 @@ defmodule CloudSchedulerWeb.ManageComponent do
         Anyone using it will lose their connection.
       </.confirm_modal>
 
-      <form
-        id="choices"
-        phx-change="change"
-        phx-target={@myself}
-        phx-auto-recover="ignore"
-      >
-        <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
-        <button type="submit" disabled hidden></button>
-        <fieldset class="min-w-0 space-y-2">
-          <legend class="text-lg font-bold mb-3">
-            {if @form.mode == :on, do: "Change the stop time", else: "Choose how long it stays on"}
-          </legend>
-
-          <.choice value="follow" picked={@form.choice} disabled={!@under_way?}>
-            <:title>Follow the schedule</:title>
-            <span class={!@under_way? && "text-base-content/70"}>{schedule_words(assigns)}</span>
-          </.choice>
-
-          <.choice value="hours" picked={@form.choice}>
-            <:title>{if @form.mode == :on, do: "Add hours", else: "For some hours"}</:title>
-            <.length_stepper minutes={@form.minutes} target={@myself} />
-          </.choice>
-
-          <.choice value="until" picked={@form.choice}>
-            <:title>Until a time</:title>
-            <input
-              id="until-date"
-              type="date"
-              name="date"
-              aria-label="Day"
-              value={@form.date}
-              class="input w-42"
-            />
-            <input
-              id="until-time"
-              type="time"
-              name="time"
-              aria-label="Time"
-              value={@form.time}
-              class="input w-34"
-            />
-          </.choice>
-
-          <.choice value="keep" picked={@form.choice}>
-            <:title>Keep on</:title>
-            <span><.no_stop_time /></span>
-          </.choice>
-        </fieldset>
-
-        <p
-          id="sentence"
-          role={if match?({:error, _}, @message), do: "alert"}
-          aria-live="polite"
-          class={[
-            "h-20 pt-3 font-bold overflow-y-auto",
-            match?({:error, _}, @message) && "text-error"
-          ]}
+      <div class="grid">
+        <%!-- Out of sight they still take their space, so that nothing around them moves. --%>
+        <div
+          class={["[grid-area:1/1] min-w-0", if(@done, do: "invisible", else: "settle")]}
+          inert={@done != nil}
         >
-          {sentence(assigns, @form)}
-        </p>
-        <button
-          id="save"
-          type="button"
-          phx-click="save"
-          phx-value-mode={@form.mode}
-          phx-target={@myself}
-          class="btn btn-primary settle w-full max-w-88"
-          disabled={@stopping? and @form.mode == :off}
-        >
-          {button_words(@form, assigns)}
-        </button>
-      </form>
+          <div id="notice" aria-live="polite" class="h-14 mt-1 mb-2 overflow-y-auto">
+            <%= cond do %>
+              <% @instance.power_error -> %>
+                <p class="text-error wrap-anywhere">
+                  {Times.capitalize(Times.phrase(@instance.power_error_at, @now, @timezone))}: {@instance.power_error}
+                </p>
+              <% @instance.open_run && @instance.open_run.warn_error -> %>
+                <p class="text-error wrap-anywhere">
+                  Nobody could be warned on Slack about this stop. {@instance.open_run.warn_error}.
+                </p>
+              <% @instance.schedules != [] -> %>
+                <p class="text-base-content/70">
+                  {if @on?, do: "Changing the stop time", else: "Turning it on now"} does not change the schedule.
+                </p>
+              <% true -> %>
+            <% end %>
+          </div>
 
-      <hr class="my-6 border-base-content/30" />
-      <.schedule_details
-        instance={@instance}
-        now={@now}
-        timezone={@timezone}
-        level={@level + 1}
-        address={@schedule_address}
-      />
-      <p :if={@level == 2} class="mt-4">
-        <.link id="more-about" navigate={~p"/instances/#{@instance.id}"} class="link">
-          History and tags
-        </.link>
-      </p>
+          <button
+            id="stop-now"
+            type="button"
+            phx-click={ask("stop-modal-#{@instance.id}")}
+            disabled={!@on? or @busy?}
+            class="btn btn-plain w-44 mb-6"
+          >
+            Stop now
+          </button>
+          <form
+            id="choices"
+            phx-change="change"
+            phx-target={@myself}
+            phx-auto-recover="ignore"
+          >
+            <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
+            <button type="submit" disabled hidden></button>
+            <fieldset class="min-w-0 space-y-2">
+              <%!-- A new ID each time that the user comes back, which gives it the focus. --%>
+              <legend
+                id={"choices-heading-#{@visits}"}
+                tabindex="-1"
+                phx-mounted={@visits > 0 && JS.focus()}
+                class="text-lg font-bold mb-3 outline-none"
+              >
+                {if @form.mode == :on, do: "Change the stop time", else: "Choose how long it stays on"}
+              </legend>
+
+              <.choice value="follow" picked={@form.choice} disabled={!@under_way?}>
+                <:title>Follow the schedule</:title>
+                <span class={!@under_way? && "text-base-content/70"}>{schedule_words(assigns)}</span>
+              </.choice>
+
+              <.choice value="hours" picked={@form.choice}>
+                <:title>{if @form.mode == :on, do: "Add #{@unit}", else: "For some #{@unit}"}</:title>
+                <.length_stepper minutes={@form.minutes} target={@myself} unit={@unit} />
+              </.choice>
+
+              <.choice value="until" picked={@form.choice}>
+                <:title>Until a time</:title>
+                <input
+                  id="until-date"
+                  type="date"
+                  name="date"
+                  aria-label="Day"
+                  value={@form.date}
+                  class="input w-42"
+                />
+                <.time_field id="until-time" name="time" aria-label="Time" value={@form.time} />
+              </.choice>
+
+              <.choice value="keep" picked={@form.choice}>
+                <:title>Keep on</:title>
+                <span><.no_stop_time /></span>
+              </.choice>
+            </fieldset>
+
+            <p
+              id="sentence"
+              role={if match?({:error, _}, @message), do: "alert"}
+              aria-live="polite"
+              class={[
+                "h-20 pt-3 font-bold overflow-y-auto",
+                match?({:error, _}, @message) && "text-error"
+              ]}
+            >
+              {sentence(assigns, @form)}
+            </p>
+            <button
+              id="save"
+              type="button"
+              phx-click="save"
+              phx-value-mode={@form.mode}
+              phx-target={@myself}
+              class="btn btn-primary settle w-full max-w-88"
+              disabled={@stopping? and @form.mode == :off}
+            >
+              {button_words(@form, assigns)}
+            </button>
+          </form>
+
+          <hr class="my-6 border-base-content/30" />
+          <.schedule_details
+            instance={@instance}
+            now={@now}
+            timezone={@timezone}
+            level={@level + 1}
+            address={@schedule_address}
+          />
+          <p :if={@level == 2} class="mt-4">
+            <.link id="more-about" navigate={~p"/instances/#{@instance.id}"} class="link">
+              History and tags
+            </.link>
+          </p>
+        </div>
+        <.outcome
+          :if={@done}
+          said={outcome(assigns, @name)}
+          close={@close}
+          level={@level + 1}
+          target={@myself}
+        />
+      </div>
     </div>
+    """
+  end
+
+  attr :said, :any, required: true, doc: "what happened, and what that means"
+  attr :close, :string, required: true
+  attr :level, :integer, required: true
+  attr :target, :any, required: true
+
+  defp outcome(assigns) do
+    ~H"""
+    <section id="outcome" class="[grid-area:1/1] min-w-0 pt-6">
+      <div aria-live="polite" class="h-52 overflow-y-auto wrap-anywhere">
+        <.dynamic_tag
+          tag_name={"h#{@level}"}
+          id="outcome-heading"
+          tabindex="-1"
+          phx-hook=".TakeFocus"
+          class="text-xl font-bold outline-none"
+        >
+          {elem(@said, 0)}
+        </.dynamic_tag>
+        <p class="mt-3">{elem(@said, 1)}</p>
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <button
+          id="back-to-choices"
+          type="button"
+          phx-click="back"
+          phx-target={@target}
+          class="btn btn-plain settle"
+        >
+          Back to the choices
+        </button>
+        <.link :if={@close} id="close-panel" patch={@close} class="btn btn-plain settle">Close</.link>
+      </div>
+    </section>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".TakeFocus">
+      // Not from someone who is typing somewhere else by now.
+      export default {
+        mounted() {
+          const now = document.activeElement
+          if (now && now !== document.body && !now.closest("[data-controls]")) return
+          this.el.focus({preventScroll: true})
+          // Up to the name and the state, which say what the instance is doing now.
+          const controls = this.el.closest("[data-controls]")
+          const panel = this.el.closest("aside")
+          if (panel) panel.scrollTop = 0
+          if (controls.getBoundingClientRect().top < 0) controls.scrollIntoView()
+        }
+      }
+    </script>
     """
   end
 

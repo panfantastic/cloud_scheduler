@@ -17,9 +17,18 @@ defmodule CloudScheduler.Operations.Delivery do
   # Ticks are a minute apart but never exactly.
   @slack 5
 
-  @doc "Tries every action that is due. Accounts that are slow don't hold up the others."
+  @doc """
+  Tries every action that is due, and reads the instances of those that AWS has accepted,
+  to see whether they have settled. Accounts that are slow don't hold up the others.
+  """
   def send_due do
-    send_all(for action <- Operations.list_open_actions!(), due?(action), do: action.id)
+    Batch.each(Operations.list_open_actions!(), fn action ->
+      cond do
+        due?(action) -> try_action(action.id)
+        action.status == :sent -> Observer.read(load(action.id).run.instance)
+        true -> :ok
+      end
+    end)
   end
 
   @doc "Tries whatever is due for one instance."

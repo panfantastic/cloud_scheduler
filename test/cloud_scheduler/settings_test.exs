@@ -90,4 +90,14 @@ defmodule CloudScheduler.SettingsTest do
           do: assert(:ok = Settings.validate!(Keyword.put(@valid, key, [good]), :prod))
     end
   end
+
+  test "MINUTES_FOR_TESTING is true or false" do
+    settings = Keyword.put(@valid, :minutes_for_testing, "yes")
+
+    assert_raise RuntimeError, ~r/MINUTES_FOR_TESTING/, fn ->
+      Settings.validate!(settings, :prod)
+    end
+
+    assert :ok = Settings.validate!(Keyword.put(@valid, :minutes_for_testing, true), :prod)
+  end
 end

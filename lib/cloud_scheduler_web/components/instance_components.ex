@@ -6,6 +6,14 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   alias CloudScheduler.Settings
   alias CloudSchedulerWeb.Times
 
+  @doc "What the list and the controls need to know about an instance."
+  def details do
+    [
+      open_run: [:power_actions],
+      schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
+    ]
+  end
+
   @doc "A reminder that nothing is really started or stopped, while that is so."
   def dry_run_note(assigns) do
     ~H"""
@@ -18,17 +26,19 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   attr :instance, :map, required: true
 
   def state(assigns) do
+    assigns = assign(assigns, :state, shown_state(assigns.instance))
+
     ~H"""
     <span data-role="state" class="flex items-center gap-2">
       <span class={[
         "size-3 shrink-0 rounded-full",
-        case @instance.observed_state do
+        case @state do
           :running -> "bg-success"
           state when state in [:pending, :stopping, :shutting_down] -> "bg-warning"
           _ -> "border-2 border-base-content/70"
         end
       ]} />
-      {state_word(@instance.observed_state)}
+      {state_word(@state)}
       <span
         :if={@instance.power_error}
         data-role="power-error"
@@ -42,6 +52,23 @@ defmodule CloudSchedulerWeb.InstanceComponents do
     </span>
     """
   end
+
+  # AWS can accept a start or stop and still report the old state for a while.
+  defp shown_state(%{open_run: run, observed_state: observed}) do
+    cond do
+      observed == :stopped and run != nil and run.status == :starting and accepted?(run, :start) ->
+        :pending
+
+      observed == :running and run != nil and run.status == :stopping and accepted?(run, :stop) ->
+        :stopping
+
+      true ->
+        observed
+    end
+  end
+
+  defp accepted?(run, action),
+    do: Enum.any?(run.power_actions, &(&1.action == action and &1.status == :sent and !&1.error))
 
   defp state_word(:pending), do: "Starting"
 
@@ -82,8 +109,31 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   @doc "Whether the instance gets any controls."
   def controls?(instance), do: Commands.can_control(instance) == :ok
 
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :rest, :global
+
+  @doc "Not the browser's own time field, which shows AM and PM in some languages."
+  def time_field(assigns) do
+    ~H"""
+    <input
+      id={@id}
+      type="text"
+      name={@name}
+      value={@value}
+      phx-debounce="300"
+      autocomplete="off"
+      spellcheck="false"
+      class="input w-34"
+      {@rest}
+    />
+    """
+  end
+
   attr :minutes, :integer, required: true
   attr :target, :any, required: true
+  attr :unit, :string, default: "hours"
 
   @doc "A length with a button on each side, which send `fewer_hours` and `more_hours`."
   def length_stepper(assigns) do
@@ -93,7 +143,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       type="button"
       phx-click="fewer_hours"
       phx-target={@target}
-      aria-label="Fewer hours"
+      aria-label={"Fewer #{@unit}"}
       class="btn btn-plain btn-square text-xl"
     >
       −
@@ -106,7 +156,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       type="button"
       phx-click="more_hours"
       phx-target={@target}
-      aria-label="More hours"
+      aria-label={"More #{@unit}"}
       class="btn btn-plain btn-square text-xl"
     >
       +

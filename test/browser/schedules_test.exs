@@ -51,6 +51,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       |> within("#manage", &click_button(&1, "Turn on"))
       |> assert_has("#{@row} [data-role=stop]", text: "today at 18:00")
       |> assert_has("#{@row} [data-role=schedule]", text: "Scheduled: weekdays, 09:00 to 12:00")
+      |> click_button("Back to the choices")
       |> assert_has("#schedules", text: "Weekdays, 09:00 to 12:00")
       |> assert_has("#schedules", text: "Tomorrow at 09:00")
       |> assert_has("#schedules", text: "Europe/London")
@@ -86,6 +87,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       |> screenshot("s34_follow_the_schedule.png")
       |> click_button("Save stop time")
       |> assert_has("#{@row} [data-role=stop]", text: "today at 12:00")
+      |> click_button("Back to the choices")
       |> assert_has("#choice-follow:checked")
 
     later.(~U[2026-01-06 15:00:00Z])
@@ -245,6 +247,44 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> assert_has("#schedules", text: "At cron times 0 9 1 * * for 3 hours")
 
     assert [%{cron: "0 9 1 * *", start_at: nil, timezone: "Europe/London"}] = saved()
+  end
+
+  @tag browser_context_opts: [
+         timezone_id: "Europe/London",
+         locale: "en-US",
+         extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+       ]
+  test "S43 24-hour clock: in the schedule editor, in a US browser", %{conn: conn} do
+    conn
+    |> adding()
+    # The browser would show a time field of its own with AM and PM.
+    |> refute_has("input[type=time]")
+    |> put("#once-time", "Start time", "14:30")
+    |> assert_has("#schedule-sentence", text: "It will run once: tomorrow, 14:30 to 17:30.")
+    |> put("#once-time", "Start time", "2:30 PM")
+    |> assert_has("#schedule-sentence", text: "Type the time on a 24-hour clock, such as 14:30.")
+    |> screenshot("s43_mistake.png")
+    |> click_button("Add schedule")
+    |> assert_has("#schedule-sentence[role=alert]", text: "24-hour clock")
+    |> assert_has("#once-time", value: "2:30 PM")
+    |> put("#day-time", "Start time", "25:00")
+    |> assert_has("#kind-repeating:checked")
+    |> assert_has("#schedule-sentence", text: "Type the time on a 24-hour clock, such as 14:30.")
+    # Half typed: the cron line stays, but isn't saved.
+    |> assert_has("#cron[value='0 9 * * 1-5']")
+    |> click_button("Add schedule")
+    |> assert_has("#schedule-sentence[role=alert]", text: "24-hour clock")
+    |> tap(fn _conn -> assert saved() == [] end)
+    |> put("#day-time", "Start time", "")
+    |> assert_has("#schedule-sentence", text: "Choose a start time.")
+    |> put("#day-time", "Start time", "0930")
+    |> assert_has("#cron[value='30 9 * * 1-5']")
+    |> assert_has("#schedule-sentence", text: "It will run weekdays, 09:30 to 12:30.")
+    |> screenshot("s43_schedule.png")
+    |> click_button("Add schedule")
+    |> assert_has("#schedules", text: "Weekdays, 09:30 to 12:30")
+
+    assert [%{cron: "30 9 * * 1-5"}] = saved()
   end
 
   test "no days, and another time zone", %{conn: conn} do

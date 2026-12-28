@@ -6,12 +6,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
 
   alias CloudScheduler.{Clock, Inventory, Settings}
   alias CloudScheduler.Inventory.Grouping
-  alias CloudSchedulerWeb.{Times, Viewer}
-
-  @details [
-    :open_run,
-    schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
-  ]
+  alias CloudSchedulerWeb.{ManageComponent, Times, Viewer}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -33,9 +28,15 @@ defmodule CloudSchedulerWeb.InstancesLive do
       tags: tags(params["tags"])
     }
 
+    # Pressing Manage again brings the choices back.
+    if params == socket.assigns[:params] and params["manage"] do
+      send_update(ManageComponent, id: params["manage"], done: nil)
+    end
+
     {:noreply,
      socket
      |> assign(
+       params: params,
        filters: filters,
        manage: Viewer.id(params["manage"]),
        schedule: Viewer.id(params["schedule"])
@@ -79,7 +80,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
     %{filters: filters} = socket.assigns
     accounts = Inventory.list_accounts!()
 
-    shown = Inventory.list_instances!(filters, load: @details)
+    shown = Inventory.list_instances!(filters, load: details())
 
     # The choices don't shrink as filters are picked.
     all = Inventory.list_instances!(%{show_unmanaged: filters.show_unmanaged})
@@ -106,7 +107,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   defp managed(nil), do: nil
 
   defp managed(id) do
-    with {:ok, instance} <- Inventory.get_instance(id, load: @details),
+    with {:ok, instance} <- Inventory.get_instance(id, load: details()),
          true <- controls?(instance) do
       instance
     else
@@ -250,7 +251,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
           />
           <.live_component
             :if={@managed && !@schedule}
-            module={CloudSchedulerWeb.ManageComponent}
+            module={ManageComponent}
             id={@managed.id}
             instance={@managed}
             current_user={@current_user}
@@ -258,6 +259,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
             timezone={@timezone}
             level={2}
             schedule_address={&address(@filters, @managed.id, &1)}
+            close={address(@filters, nil)}
           />
         </aside>
       </div>

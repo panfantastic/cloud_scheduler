@@ -23,6 +23,10 @@ defmodule CloudScheduler.Settings do
 
   def default_run_minutes, do: fetch!(:default_run_minutes)
   def default_timezone, do: fetch!(:default_timezone)
+
+  @doc "Whether the Manage panel offers minutes in place of hours."
+  def minutes_for_testing?, do: fetch!(:minutes_for_testing)
+
   def action_first_wait_minutes, do: fetch!(:action_first_wait_minutes)
   def action_give_up_minutes, do: fetch!(:action_give_up_minutes)
 
@@ -72,6 +76,10 @@ defmodule CloudScheduler.Settings do
 
     for {:power_actions, value} <- settings, value not in [:live, :dry_run] do
       raise "POWER_ACTIONS must be live or dry_run. Got: #{inspect(value)}"
+    end
+
+    for {:minutes_for_testing, value} <- settings, not is_boolean(value) do
+      raise "MINUTES_FOR_TESTING must be true or false. Got: #{inspect(value)}"
     end
 
     token = settings[:slack_bot_token]

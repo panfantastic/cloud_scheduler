@@ -269,8 +269,8 @@ Open **Accounts**, then **Add account**:
 
 Click **Save**.
 
-- [ ] Within a minute or two, **Last poll** on the Accounts page has a time, and **Last
-      error** is empty.
+- [ ] Within a minute or two, **Last update** on the Accounts page has a time and says
+      "Polling", and **Last error** is empty.
 - [ ] **Instances** lists `check-tagged` as stopped, and doesn't list `check-untagged`.
 - [ ] After you tick **Show unmanaged**, `check-untagged` is there too.
 
@@ -347,18 +347,18 @@ get a warning.
 5. Wait about 5 minutes.
    - [ ] A second warning arrives, with the new time.
 6. Wait for the stop.
-   - [ ] It stops within a minute or two of its time in the EC2 console. The scheduler can
-         take up to about 4 minutes to show it.
+   - [ ] It stops within a minute or two of its time in the EC2 console. The scheduler shows
+         it as Stopping, and as Stopped about a minute after the console does.
    - [ ] The history shows the start, the new stop time and the stop, and who did them.
 
 ### Stop now
 
 1. Turn `check-tagged` on again, for any length.
-2. When it is Running, click **Stop now**.
+2. When it is Running, click **Back to the choices**, then **Stop now**.
    - [ ] It asks first, and nothing happens until you confirm.
    - [ ] After you confirm, it stops.
-3. Wait until the scheduler itself shows it as Stopped, which can take a few minutes longer
-   than the EC2 console. If you start it before that, the scheduler stops it again.
+3. Wait until the scheduler itself shows it as Stopped, which can take about a minute
+   longer than the EC2 console. If you start it before that, the scheduler stops it again.
 
 ### Started somewhere else
 
@@ -488,7 +488,7 @@ EVENT_QUEUE_URLS=https://sqs.REGION.amazonaws.com/APP_ACCOUNT/instance-scheduler
       seconds.
 - [ ] Repeat "Start, warn, extend, stop" from part 6. Everything shows within seconds.
 - [ ] Change one of its tags. That shows within seconds too.
-- [ ] On the Accounts page, **Last event** has a time for that region.
+- [ ] On the Accounts page, **Last update** says "EventBridge" for that region.
 
 To add another target account to the queue, add its number to `account` in `pattern.json`, and run
 `put-permission` and `put-rule` again for it.
@@ -502,10 +502,10 @@ To add another target account to the queue, add its number to `account` in `patt
 2. In each target account, change `InstanceScheduler_Check` to `InstanceScheduler` in the role's
    policy: set `TAG=InstanceScheduler`, then run the part 2 commands that make
    `target-policy.json` and `put-role-policy` again.
-3. Restart the scheduler, and wait for a **Last poll** on every region.
+3. Restart the scheduler, and wait for a **Last update** on every region.
 4. On the **Accounts** page, add every other real account and region. Each account needs
    its own role from part 2, and has to be in the app role's `Resource` list. Wait for a
-   **Last poll** on each region, with no **Last error**.
+   **Last update** on each region, with no **Last error**.
 5. If another scheduler does this job now, add its schedules here, on each instance's page under **Add a
    schedule**. Leave the dry run going until at least one has come round, and check that
    the log says "Dry run: would have sent a start to" for it.

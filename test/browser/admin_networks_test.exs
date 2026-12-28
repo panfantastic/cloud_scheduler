@@ -22,6 +22,7 @@ defmodule CloudSchedulerWeb.Browser.AdminNetworksTest do
     |> click_link("Manage i-1")
     |> within("#manage", &click_button(&1, "Turn on"))
     |> assert_has("[data-instance='i-1'] [data-role=state]", text: "Running")
+    |> click_button("Back to the choices")
     |> click_link("History and tags")
     |> assert_has("#history", text: "direct-admin@127.0.0.1")
     |> screenshot("s39_history.png")

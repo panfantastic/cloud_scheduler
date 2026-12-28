@@ -24,6 +24,40 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     |> assert_has(~s([data-instance="i-2"]), text: "Running")
   end
 
+  @tag browser_context_opts: [
+         locale: "en-US",
+         timezone_id: "Europe/London",
+         extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+       ]
+  test "S47 last update: from polling or EventBridge, on a 24-hour clock", %{conn: conn} do
+    account()
+    account(name: "Broken", account_ref: "222222222222")
+    cloud_instance("i-1")
+    FakeProvider.fail([account_ref: "222222222222"], "AccessDenied")
+    at("14:30")
+    Tick.start()
+
+    conn =
+      conn
+      |> visit("/accounts")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("[data-account='111111111111'] [data-role=update]", text: "14:30")
+      |> assert_has("[data-account='111111111111'] [data-role=source]",
+        text: "Polling",
+        exact: true
+      )
+      |> assert_has("[data-account='222222222222'] [data-role=source]", text: "Polling failed")
+      |> refute_has("time", text: "PM")
+
+    at("14:31")
+    event_arrives("i-1")
+
+    conn
+    |> assert_has("[data-account='111111111111'] [data-role=update]", text: "14:31")
+    |> assert_has("[data-account='111111111111'] [data-role=source]", text: "EventBridge")
+    |> screenshot("s47_last_update.png")
+  end
+
   test "S32 accounts are restricted: others get no link and an explanation", %{conn: conn} do
     account()
     put_setting(:account_admin_emails, ["boss@example.com"])

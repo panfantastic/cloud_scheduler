@@ -5,7 +5,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
   """
   use CloudSchedulerWeb, :live_view
 
-  on_mount {CloudSchedulerWeb.SignIn, :account_admin}
+  on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/accounts"}}
 
   alias CloudScheduler.{Clock, Inventory}
   alias CloudScheduler.Inventory.{Checks, CloudAccount}

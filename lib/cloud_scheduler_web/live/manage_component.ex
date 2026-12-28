@@ -65,7 +65,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   # The button sends the mode it was drawn in. A click meant for "Save stop time"
   # must not turn the instance on, and the other way round.
-  def handle_event("save", %{"mode" => drawn}, socket) do
+  def handle_event("save", %{"mode" => drawn} = params, socket) do
     assigns = socket.assigns
     form = choices(assigns)
 
@@ -75,6 +75,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
       form.mode != mode(assigns.instance) ->
         {:noreply, socket |> pick_nothing() |> assign(:message, {:error, changed_words(assigns)})}
+
+      # It was set to keep on a moment ago, so the question wasn't asked.
+      ends_keep_on?(form, assigns.instance) and params["asked"] != true ->
+        message = "Someone has just set it to keep on. Press Save stop time again."
+        {:noreply, assign(socket, :message, {:error, message})}
 
       true ->
         {:noreply, save(socket, form, target(form, assigns))}
@@ -414,13 +419,12 @@ defmodule CloudSchedulerWeb.ManageComponent do
     do: form.mode == :on and form.choice == "hours" and current_stop(instance) == :indefinite
 
   defp from_now_words(%{form: form, instance: instance, name: name} = assigns) do
-    kept = if current_stop(instance) == :indefinite, do: "#{name} is set to keep on. "
+    {:at, at} = target(%{form | choice: "hours"}, assigns)
+    stop = "It will now stop #{Times.phrase(at, assigns.now, assigns.timezone)}"
 
-    case target(%{form | choice: "hours"}, assigns) do
-      {:at, at} ->
-        "#{kept}It will now stop #{Times.phrase(at, assigns.now, assigns.timezone)}, " <>
-          "#{Times.length_words(form.minutes)} from now."
-    end
+    if current_stop(instance) == :indefinite,
+      do: "#{name} is set to keep on. #{stop}, #{Times.length_words(form.minutes)} from now.",
+      else: "Someone has given #{name} a stop time. #{stop}."
   end
 
   # The main button says what it does.
@@ -489,7 +493,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
         title={"Give #{@name} a stop time?"}
         confirm="Save stop time"
         kind="btn-primary"
-        on_confirm={JS.push("save", value: %{mode: @form.mode}, target: @myself)}
+        on_confirm={JS.push("save", value: %{mode: @form.mode, asked: true}, target: @myself)}
       >
         {from_now_words(assigns)}
       </.confirm_modal>

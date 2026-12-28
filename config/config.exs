@@ -10,6 +10,7 @@ import Config
 config :cloud_scheduler,
   ash_domains: [
     CloudScheduler.Accounts,
+    CloudScheduler.Configuration,
     CloudScheduler.Inventory,
     CloudScheduler.Scheduling,
     CloudScheduler.Operations

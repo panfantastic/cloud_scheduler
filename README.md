@@ -15,7 +15,7 @@ Amazon EC2, across several AWS accounts.
 - **It starts in a dry run**, which only logs what it would do.
 - **The pages stay calm.** Nothing moves by itself, and turning on, extending and stopping
   each take two deliberate steps. That helps people with dyslexia, and anyone in a hurry.
-- **A JSON API** can do what the pages do, except manage accounts.
+- **A JSON API** can do what the pages do, except manage accounts and settings.
 
 It is written in Elixir, with Phoenix LiveView, Ash and SQLite. It has no login of its own:
 it sits behind [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), or is open to
@@ -95,17 +95,20 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
 | `MANAGED_TAG_VALUES` | Default `true,yes`. Case doesn't matter |
 | `EVENT_QUEUE_URLS` | SQS queue URLs, with commas between. None means polling only |
-| `QUIET_POLL_MINUTES` | Default 7 |
-| `FULL_POLL_MINUTES` | Default 60 |
+| `QUIET_POLL_MINUTES` * | Default 7. How long to hear nothing from a region before asking AWS |
+| `FULL_POLL_MINUTES` * | Default 60. How often to ask AWS even so |
 | `POWER_ACTIONS` | Default `dry_run`, which only logs what would be started and stopped. Set `live` to really do it |
-| `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts, with commas between. None means nobody |
-| `DEFAULT_RUN_MINUTES` | Default 180 |
+| `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts and settings, with commas between. None means nobody |
+| `DEFAULT_RUN_MINUTES` * | Default 180 |
 | `SLACK_BOT_TOKEN` | For warnings before a stop. None means no warnings. See [Set up Slack](docs/slack.md) |
-| `WARN_MINUTES` | Default 15. How long before a stop to warn |
-| `DEFAULT_TIMEZONE` | Default `Europe/London`. What a new schedule starts out with |
+| `WARN_MINUTES` * | Default 15. How long before a stop to warn |
+| `DEFAULT_TIMEZONE` * | Default `Europe/London`. What a new schedule starts out with |
 | `MINUTES_FOR_TESTING` | Default `false`. `true` offers minutes in place of hours in the Manage panel, for short tests |
-| `ACTION_FIRST_WAIT_MINUTES` | Default 2. How long after a start or stop to try it again. The wait then doubles |
-| `ACTION_GIVE_UP_MINUTES` | Default 15 |
+| `ACTION_FIRST_WAIT_MINUTES` * | Default 2. How long after a start or stop to try it again. The wait then doubles |
+| `ACTION_GIVE_UP_MINUTES` * | Default 15 |
+
+Those marked * can also be changed on the app's Settings page, by the people in
+`ACCOUNT_ADMIN_EMAILS`. Once one has been saved there, the variable no longer counts.
 
 AWS credentials come from the role of the EC2 instance the app runs on. Elsewhere, they
 can come from [your own sign-in](docs/test-account.md#1-sign-in-to-aws). Accounts are

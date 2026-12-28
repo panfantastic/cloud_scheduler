@@ -2,7 +2,7 @@ defmodule CloudSchedulerWeb.ErrorHTML do
   @moduledoc "The pages shown for errors. Most are only the status, as plain text."
   use CloudSchedulerWeb, :html
 
-  # Only the accounts pages answer with a 403.
+  # Only the accounts and settings pages answer with a 403.
   def render("403.html", assigns) do
     ~H"""
     <!DOCTYPE html>
@@ -10,12 +10,12 @@ defmodule CloudSchedulerWeb.ErrorHTML do
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>No access to accounts · Instance scheduler</title>
+        <title>No access · Instance scheduler</title>
         <link rel="stylesheet" href={~p"/assets/css/app.css"} />
       </head>
       <body>
         <main class="max-w-xl mx-auto px-4 py-16 space-y-4">
-          <h1 class="text-2xl font-semibold">Only some people can see accounts</h1>
+          <h1 class="text-2xl font-semibold">Only some people can see accounts and settings</h1>
           <p>
             Your email address isn't on the list. Whoever runs the app can add it to the
             <code>ACCOUNT_ADMIN_EMAILS</code> setting. You can still start, extend and stop instances.

@@ -44,6 +44,13 @@ defmodule CloudSchedulerWeb.Layouts do
           >
             Accounts
           </.link>
+          <.link
+            :if={CloudScheduler.Settings.account_admin?(@current_user.email)}
+            navigate={~p"/settings"}
+            class="link link-hover"
+          >
+            Settings
+          </.link>
         </nav>
       </div>
       <div class="flex-none flex items-center gap-4">

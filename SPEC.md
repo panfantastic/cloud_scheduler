@@ -125,6 +125,10 @@ An instance has **at most one open run** (`starting`, `running`, `stopping` or `
 
 `start` and `stop` are `done` only when AWS reports the new state. `adjust` is done at once.
 
+### Configuration
+
+**SettingChange** (append only): `name`, `old_value`, `value`, `changed_by` (user), `changed_at`. The latest row for a name is its value, and the rows together are the history. A name with no row has the value from the environment, or its default.
+
 ### Accounts
 
 **User [P]** (new): `email` (unique, lower case), `slack_user_id`, `slack_checked_at`, `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
@@ -277,6 +281,13 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
 3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
+4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
+   - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, and the default time zone. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
+   - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
+   - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times.
+   - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
+   - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when.
+
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
 - The name, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
@@ -376,24 +387,26 @@ Tests use a fake of each (section 11).
 
 ## 10. Configuration [P]
 
+Those marked * are only where a setting starts from. Once it is saved on the Settings page, that value counts.
+
 | Setting | Default |
 |---|---|
 | `MANAGED_TAG_KEY` | `InstanceScheduler` |
 | `MANAGED_TAG_VALUES` | `true,yes` |
-| `DEFAULT_RUN_MINUTES` | 180 |
-| `WARN_MINUTES` | 15 |
+| `DEFAULT_RUN_MINUTES` * | 180 |
+| `WARN_MINUTES` * | 15 |
 | `EVENT_QUEUE_URLS` | None. Normally one, the central queue. Empty means polling only |
-| `QUIET_POLL_MINUTES` | 7 |
-| `FULL_POLL_MINUTES` | 60 |
-| `ACTION_FIRST_WAIT_MINUTES` | 2 |
-| `ACTION_GIVE_UP_MINUTES` | 15 |
+| `QUIET_POLL_MINUTES` * | 7 |
+| `FULL_POLL_MINUTES` * | 60 |
+| `ACTION_FIRST_WAIT_MINUTES` * | 2 |
+| `ACTION_GIVE_UP_MINUTES` * | 15 |
 | `POWER_ACTIONS` | `dry_run` |
 | `ACCOUNT_ADMIN_EMAILS` | None, so nobody can open the accounts. Email addresses with commas between |
 | `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
 | `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
-| `DEFAULT_TIMEZONE` | `Europe/London` |
+| `DEFAULT_TIMEZONE` * | `Europe/London` |
 | `MINUTES_FOR_TESTING` | `false`. `true` offers minutes in place of hours in the Manage panel |
 | `DATABASE_PATH`, `SLACK_BOT_TOKEN`, `PUBLIC_URL` | None |
 
@@ -486,6 +499,8 @@ Database tests run one at a time, because SQLite allows one writer.
 | S48 check now | Two accounts, one with a role that can't be assumed | Someone presses Check on one, or Check all, more than once | Each account checked gets new credentials and one poll of every region, and shows how it went. The others aren't touched, and nothing on the page moves | D, U |
 | S49 can't be read | A region that can't be read, and one that can | Someone who can't open the accounts looks at the list and the panel | Only the instances in the first have the warning symbol, with the time they were last read and no account details. It clears when reading works again, and no row moves | U |
 | S50 adding to ∞ | An instance that is kept on | A user adds hours or minutes and saves | They are asked first, with the time it will stop, counted from now. Nothing changes until they confirm, and Cancel leaves it kept on | U |
+| S51 settings | The settings from the environment | An account admin changes some, with and without a mistake, and the app restarts | They count at once and after the restart, and the page says who changed what. A mistake is explained and nothing is saved | D, U |
+| S52 settings are restricted | Someone who can't open the accounts | They open the settings page, or hold a live connection to it, or try to change a setting in any other way | They are refused with a 403, see no link, and nothing changes | D, A |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -503,7 +518,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S50 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S52 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from another region: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

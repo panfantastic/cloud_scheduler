@@ -1,0 +1,102 @@
+defmodule CloudScheduler.Configuration do
+  @moduledoc """
+  The settings that can be changed while the app runs, by the people who can open the
+  accounts. The database keeps every change, and `CloudScheduler.Settings` has the values.
+  """
+
+  use Ash.Domain, otp_app: :cloud_scheduler
+
+  alias CloudScheduler.{Clock, Inventory, Repo, Settings}
+  alias CloudScheduler.Configuration.{Rules, SettingChange}
+
+  resources do
+    resource SettingChange do
+      define :list_changes, action: :latest_first
+      define :create_change, action: :create
+    end
+  end
+
+  defdelegate names, to: Rules
+
+  def child_spec(_opts),
+    do: %{id: __MODULE__, start: {__MODULE__, :start_link, []}}
+
+  @doc "Loads what was saved, before anything that uses a setting starts."
+  def start_link do
+    :ok = load()
+    :ignore
+  end
+
+  @doc "Puts the saved values in the place of those from the environment."
+  def load do
+    latest = Enum.uniq_by(list_changes!(), & &1.name)
+    for %{name: name, value: value} <- latest, do: put(name, value)
+    :ok
+  end
+
+  defp put(:default_timezone, value),
+    do: Application.put_env(:cloud_scheduler, :default_timezone, value)
+
+  defp put(name, value),
+    do: Application.put_env(:cloud_scheduler, name, String.to_integer(value))
+
+  @doc "Every setting as text, by name."
+  def current do
+    Map.new(names(), &{&1, to_string(Application.fetch_env!(:cloud_scheduler, &1))})
+  end
+
+  @doc "What is wrong with each of these, by name, together with the settings as they are."
+  def errors(changes) do
+    case Rules.read(Map.merge(current(), changes)) do
+      {:ok, _values} -> %{}
+      {:error, errors} -> errors
+    end
+  end
+
+  @doc """
+  Saves all of these or none. `changes` has text by name. Returns `:ok`,
+  `{:error, :forbidden}` or `{:error, errors}` with a message by name.
+  """
+  def change(changes, user) do
+    if unknown = Enum.find(Map.keys(changes), &(&1 not in names())) do
+      raise ArgumentError, "#{inspect(unknown)} can't be changed in the app"
+    end
+
+    if user != nil and Settings.account_admin?(user.email),
+      do: save(changes, user),
+      else: {:error, :forbidden}
+  end
+
+  # The database has one connection, so two of these never overlap.
+  defp save(changes, user) do
+    saved =
+      Repo.transact(fn ->
+        :ok = load()
+        current = current()
+
+        with {:ok, values} <- Rules.read(Map.merge(current, changes)) do
+          for {name, value} <- values, to_string(value) != current[name] do
+            create_change!(%{
+              name: name,
+              old_value: current[name],
+              value: to_string(value),
+              changed_by_id: user.id,
+              changed_at: Clock.now()
+            })
+          end
+
+          # In here, so that two who save at once can't put an older value in use.
+          :ok = load()
+          {:ok, :saved}
+        end
+      end)
+
+    with {:ok, :saved} <- saved do
+      Inventory.broadcast_change()
+      :ok
+    end
+  end
+
+  @doc "The latest changes first."
+  def history, do: list_changes!(query: [limit: 50])
+end

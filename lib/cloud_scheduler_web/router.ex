@@ -22,6 +22,7 @@ defmodule CloudSchedulerWeb.Router do
     live "/accounts", AccountsLive, :index
     live "/accounts/new", AccountsLive, :new
     live "/accounts/:id/edit", AccountsLive, :edit
+    live "/settings", SettingsLive
   end
 
   scope "/api" do

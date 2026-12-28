@@ -1,0 +1,141 @@
+defmodule CloudSchedulerWeb.Browser.SettingsTest do
+  use CloudSchedulerWeb.BrowserCase
+
+  alias CloudScheduler.{Configuration, Settings}
+
+  setup do
+    for name <- Configuration.names(),
+        do: put_setting(name, Application.fetch_env!(:cloud_scheduler, name))
+
+    put_setting(:account_admin_emails, ["sam@example.com", "kim@example.com"])
+    at("15:00")
+  end
+
+  defp open(conn) do
+    conn
+    |> visit("/")
+    |> click_link("Settings")
+    |> assert_has("h1", text: "Settings")
+    |> assert_has("[data-phx-main].phx-connected")
+  end
+
+  test "S51 settings: changed, with who did it", %{conn: conn} do
+    conn = conn |> open() |> assert_has("#warn_minutes", value: "15")
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Warn this long before a stop", with: "10")
+      |> assert_has("#error-quiet_poll_minutes", text: "at most 5")
+      |> click_button("Save settings")
+      |> assert_has("#saved", text: "Nothing was saved. Put right what is marked.")
+      |> screenshot("s51_mistake.png")
+
+    assert places(conn) == before
+    assert Settings.warn_minutes() == 15
+
+    conn =
+      conn
+      |> fill_in("Ask AWS after hearing nothing for", with: "5")
+      |> refute_has("#error-quiet_poll_minutes", text: "at most")
+      |> press("#quiet_poll_minutes", "Enter")
+
+    Process.sleep(300)
+    assert Settings.warn_minutes() == 15
+
+    conn =
+      conn
+      |> select("Time zone for new schedules", option: "Asia/Tokyo")
+      |> click_button("Save settings")
+      |> assert_has("#saved", text: "Saved. This counts from now.")
+      |> assert_has("#changes li", count: 3)
+      |> assert_has("#changes", text: "15 to 10 minutes")
+      |> assert_has("#changes", text: "sam@example.com")
+      |> screenshot("s51_saved.png")
+
+    assert Settings.warn_minutes() == 10
+    assert Settings.quiet_poll_minutes() == 5
+    assert Settings.default_timezone() == "Asia/Tokyo"
+
+    conn
+    |> click_button("Save settings")
+    |> assert_has("#saved", text: "Nothing was changed.")
+    |> assert_has("#changes li", count: 3)
+  end
+
+  test "S51 settings: two people change different ones, and both stay", %{conn: conn} do
+    conn = conn |> open() |> fill_in("How long a start lasts", with: "60")
+    :ok = Configuration.change(%{warn_minutes: "30"}, user("kim@example.com"))
+
+    conn
+    |> assert_has("#changes", text: "kim@example.com")
+    |> assert_has("#warn_minutes", value: "30")
+    |> assert_has("#default_run_minutes", value: "60")
+    |> click_button("Save settings")
+    |> assert_has("#saved", text: "Saved.")
+    |> screenshot("s51_two_people.png")
+
+    assert {Settings.warn_minutes(), Settings.default_run_minutes()} == {30, 60}
+  end
+
+  test "S51 settings: a lost connection doesn't undo what someone else saved", %{conn: conn} do
+    conn =
+      conn
+      |> open()
+      |> fill_in("How long a start lasts", with: "60")
+      |> assert_has("#default_run_minutes", value: "60")
+      # The cursor is in a field that Kim changes meanwhile.
+      |> evaluate(~s|document.querySelector("#warn_minutes").focus()|)
+
+    evaluate(conn, "window.liveSocket.disconnect()")
+    :ok = Configuration.change(%{warn_minutes: "30"}, user("kim@example.com"))
+
+    conn
+    |> evaluate("window.liveSocket.connect()")
+    |> assert_has("#changes", text: "kim@example.com")
+    |> assert_has("#default_run_minutes", value: "60")
+    |> fill_in("Give up on a start or stop after", with: "20")
+    |> click_button("Save settings")
+    |> assert_has("#saved", text: "Saved.")
+
+    assert {Settings.warn_minutes(), Settings.default_run_minutes()} == {30, 60}
+    assert Settings.action_give_up_minutes() == 20
+  end
+
+  @tag browser_context_opts: [
+         viewport: %{width: 400, height: 800},
+         extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+       ]
+  test "S51 settings: nothing moves on a narrow screen", %{conn: conn} do
+    conn = conn |> visit("/settings") |> assert_has("[data-phx-main].phx-connected")
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Warn this long before a stop", with: "ten")
+      |> click_button("Save settings")
+      |> assert_has("#saved", text: "Nothing was saved.")
+      |> assert_has("#error-warn_minutes", text: "Type a whole number from 2 to 1440.")
+      |> screenshot("s51_narrow.png")
+
+    assert places(conn) == before
+  end
+
+  defp places(conn) do
+    test = self()
+
+    evaluate(
+      conn,
+      """
+      [...document.querySelectorAll("main button:not([hidden]), main input:not([type=hidden]), main select, main label, main h2")]
+        .map(el => el.getBoundingClientRect())
+        .map(r => [r.x, r.y + window.scrollY, r.width, r.height].map(Math.round))
+      """,
+      &send(test, {:places, &1})
+    )
+
+    assert_receive {:places, places}
+    assert length(places) >= 15
+    places
+  end
+end

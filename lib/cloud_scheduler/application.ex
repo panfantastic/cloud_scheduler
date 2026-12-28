@@ -13,6 +13,7 @@ defmodule CloudScheduler.Application do
         CloudScheduler.Repo,
         {Ecto.Migrator,
          repos: Application.fetch_env!(:cloud_scheduler, :ecto_repos), skip: skip_migrations?()},
+        CloudScheduler.Configuration,
         {Phoenix.PubSub, name: CloudScheduler.PubSub},
         {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
         {Finch, name: CloudScheduler.Finch},

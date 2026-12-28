@@ -559,6 +559,26 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     assert open_run("i-1").stop_at == utc("17:00")
   end
 
+  test "S50 adding to ∞: someone else changes the stop meanwhile", %{conn: conn} do
+    start(%{stop_mode: :indefinite})
+
+    conn =
+      conn
+      |> manage()
+      |> in_panel(&click_button(&1, "More hours"))
+      |> save()
+      |> assert_has("dialog[open]", text: "2 hours from now")
+
+    Scheduling.set_stop_time!(seen("i-1").id, %{stop_at: utc("23:00")}, actor: user())
+
+    conn
+    |> assert_has("dialog[open]", text: "Someone has given i-1 a stop time.")
+    |> assert_has("dialog[open]", text: "It will now stop today at 20:00.")
+    |> refute_has("dialog[open]", text: "from now")
+    |> within("dialog[open]", &click_button(&1, "Cancel"))
+    |> screenshot("s50_meanwhile.png")
+  end
+
   test "S46 minutes for testing: only when the setting is on", %{conn: conn} do
     conn
     |> manage()

@@ -1,0 +1,219 @@
+defmodule CloudSchedulerWeb.SettingsLive do
+  @moduledoc """
+  The settings that can be changed while the app runs. Only for the people in
+  `ACCOUNT_ADMIN_EMAILS`. SPEC.md, section 8.
+  """
+  use CloudSchedulerWeb, :live_view
+
+  on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings"}}
+
+  alias CloudScheduler.{Clock, Configuration, Inventory}
+  alias CloudSchedulerWeb.{Times, Viewer, Zones}
+
+  # In the order of the page: a label, and what it is for.
+  @fields [
+    default_run_minutes:
+      {"How long a start lasts",
+       "When nobody chooses. Also for instances that are started outside the app."},
+    warn_minutes: {"Warn this long before a stop", "On Slack, if that is set up."},
+    quiet_poll_minutes:
+      {"Ask AWS after hearing nothing for",
+       "Shorter shows changes made in AWS sooner. At most half the warning time."},
+    full_poll_minutes:
+      {"Ask AWS at least every", "Even when events arrive, in case one was missed."},
+    action_first_wait_minutes:
+      {"Try a start or stop again after", "Each wait after that is twice as long."},
+    action_give_up_minutes:
+      {"Give up on a start or stop after", "Then the instance shows an error."}
+  ]
+
+  @zone_label "Time zone for new schedules"
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket) do
+      Inventory.subscribe()
+      Viewer.every_minute()
+    end
+
+    current = Configuration.current()
+
+    {:ok,
+     assign(socket,
+       page_title: "Settings",
+       fields: @fields,
+       zone_label: @zone_label,
+       # As they were when they were last looked at, and with what is typed.
+       current: current,
+       form: current,
+       message: nil,
+       history: Configuration.history()
+     )}
+  end
+
+  @impl true
+  def handle_event("change", %{"_target" => [field | _]} = params, socket) do
+    # Only the field that was changed: the browser can still show an old value in others.
+    form =
+      Map.new(socket.assigns.form, fn {name, text} ->
+        {name, if(to_string(name) == field, do: text(params[field]), else: text)}
+      end)
+
+    {:noreply, assign(socket, form: form, message: nil)}
+  end
+
+  # After a lost connection the browser sends everything that it still shows. Someone
+  # typed only what differs from the value that was in use then.
+  def handle_event("recover", params, socket) do
+    form =
+      Map.new(socket.assigns.form, fn {name, now} ->
+        shown = text(params[to_string(name)])
+        {name, if(shown == text(params["then"][to_string(name)]), do: now, else: shown)}
+      end)
+
+    {:noreply, assign(socket, form: form)}
+  end
+
+  def handle_event("save", _params, socket) do
+    case changes(socket.assigns) do
+      changes when changes == %{} ->
+        {:noreply, assign(socket, :message, "Nothing was changed.")}
+
+      changes ->
+        case Configuration.change(changes, socket.assigns.current_user) do
+          :ok ->
+            current = Configuration.current()
+
+            {:noreply,
+             assign(socket,
+               current: current,
+               form: current,
+               history: Configuration.history(),
+               message: "Saved. This counts from now."
+             )}
+
+          {:error, :forbidden} ->
+            {:noreply, redirect(socket, to: ~p"/settings")}
+
+          {:error, _errors} ->
+            {:noreply, assign(socket, :message, "Nothing was saved. Put right what is marked.")}
+        end
+    end
+  end
+
+  @impl true
+  def handle_info(news, socket) when news in [:inventory_changed, :minute] do
+    current = Configuration.current()
+
+    # What someone has typed stays, and the rest follows what others save.
+    form = Map.merge(current, changes(socket.assigns))
+
+    {:noreply,
+     assign(socket,
+       current: current,
+       form: form,
+       history: Configuration.history(),
+       now: Clock.now()
+     )}
+  end
+
+  defp text(value) when is_binary(value), do: value
+  defp text(_value), do: ""
+
+  defp changes(%{form: form, current: current}),
+    do: Map.filter(form, fn {name, text} -> String.trim(text) != current[name] end)
+
+  defp label(:default_timezone), do: @zone_label
+  defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
+
+  defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
+  defp from_to(change), do: "#{change.old_value} to #{change.value} minutes"
+
+  defp zones(form), do: Enum.uniq([form.default_timezone, "Etc/UTC" | Zones.all()])
+
+  @impl true
+  def render(assigns) do
+    assigns = assign(assigns, :errors, Configuration.errors(changes(assigns)))
+
+    ~H"""
+    <Layouts.app flash={@flash} current_user={@current_user}>
+      <h1 class="text-2xl font-bold">Settings</h1>
+      <p>Runs and schedules that are already there keep their times.</p>
+
+      <form id="settings" phx-change="change" phx-auto-recover="recover" class="max-w-3xl">
+        <input
+          :for={{name, value} <- @current}
+          type="hidden"
+          name={"then[#{name}]"}
+          value={value}
+        />
+        <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
+        <button type="submit" disabled hidden></button>
+        <div :for={{name, {label, help}} <- @fields} class="mt-4">
+          <label for={name} class="font-bold">{label}</label>
+          <p id={"help-#{name}"}>{help}</p>
+          <div class="flex flex-wrap items-center gap-x-3 mt-1">
+            <input
+              id={name}
+              type="text"
+              inputmode="numeric"
+              name={name}
+              value={@form[name]}
+              phx-debounce="300"
+              autocomplete="off"
+              aria-describedby={"help-#{name} error-#{name}"}
+              class="input w-28"
+            />
+            <span>minutes</span>
+          </div>
+          <.wrong name={name} error={@errors[name]} />
+        </div>
+        <div class="mt-4">
+          <label for="default_timezone" class="font-bold">{@zone_label}</label>
+          <p>Each schedule can have another one.</p>
+          <select id="default_timezone" name="default_timezone" class="select w-72 mt-1">
+            <option
+              :for={zone <- zones(@form)}
+              value={zone}
+              selected={zone == @form.default_timezone}
+            >
+              {zone}
+            </option>
+          </select>
+          <.wrong name={:default_timezone} error={@errors[:default_timezone]} />
+        </div>
+      </form>
+
+      <div>
+        <button id="save-settings" type="button" phx-click="save" class="btn btn-primary w-44">
+          Save settings
+        </button>
+        <p id="saved" aria-live="polite" class="min-h-7 max-sm:min-h-14 mt-2 font-bold">{@message}</p>
+      </div>
+
+      <section class="pt-6">
+        <h2 class="text-lg font-bold">Changes</h2>
+        <p :if={@history == []}>Nobody has changed anything here yet.</p>
+        <ul id="changes" class="mt-2 space-y-3">
+          <li :for={change <- @history} class="border-l-2 border-base-300 pl-4">
+            <p class="font-bold">{label(change.name)}: {from_to(change)}</p>
+            <p>{change.changed_by.email}, {Times.phrase(change.changed_at, @now, @timezone)}</p>
+          </li>
+        </ul>
+      </section>
+    </Layouts.app>
+    """
+  end
+
+  attr :name, :atom, required: true
+  attr :error, :string, default: nil
+
+  # Room for a mistake, so that nothing moves when there is one.
+  defp wrong(assigns) do
+    ~H"""
+    <p id={"error-#{@name}"} aria-live="polite" class="min-h-7 max-sm:min-h-14 text-error">
+      {@error}
+    </p>
+    """
+  end
+end

@@ -42,11 +42,11 @@ defmodule CloudSchedulerWeb.SignIn do
   end
 
   # Runs after `:default`, and stops anyone who may not see the accounts.
-  def on_mount(:account_admin, _params, _session, socket) do
+  def on_mount({:account_admin, path}, _params, _session, socket) do
     cond do
       Settings.account_admin?(socket.assigns.current_user.email) -> {:cont, socket}
       # Loading the page again shows the 403.
-      LiveView.connected?(socket) -> {:halt, LiveView.redirect(socket, to: "/accounts")}
+      LiveView.connected?(socket) -> {:halt, LiveView.redirect(socket, to: path)}
       true -> raise CloudSchedulerWeb.AccountsForbidden
     end
   end
@@ -102,6 +102,6 @@ defmodule CloudSchedulerWeb.SignIn do
 end
 
 defmodule CloudSchedulerWeb.AccountsForbidden do
-  @moduledoc "Someone who isn't in `ACCOUNT_ADMIN_EMAILS` opened the accounts."
-  defexception message: "Only some people can see accounts.", plug_status: 403
+  @moduledoc "Someone who isn't in `ACCOUNT_ADMIN_EMAILS` opened the accounts or the settings."
+  defexception message: "Only some people can see accounts and settings.", plug_status: 403
 end

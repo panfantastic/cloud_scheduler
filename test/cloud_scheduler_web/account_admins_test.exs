@@ -34,6 +34,28 @@ defmodule CloudSchedulerWeb.AccountAdminsTest do
         do: assert_error_sent(403, fn -> ctx.conn |> signed_in() |> get(path) end)
   end
 
+  test "S52 settings are restricted: only listed people can open them", ctx do
+    put_setting(:account_admin_emails, ["boss@example.com"])
+
+    {403, _headers, body} =
+      assert_error_sent(403, fn -> ctx.conn |> signed_in() |> get("/settings") end)
+
+    assert body =~ "Only some people can see accounts and settings"
+    refute ctx.conn |> signed_in() |> get("/") |> html_response(200) =~ ~s(href="/settings")
+    page = ctx.conn |> signed_in("boss@example.com") |> get("/settings")
+    assert html_response(page, 200) =~ ~s(href="/settings")
+
+    json =
+      ctx.conn
+      |> signed_in("boss@example.com")
+      |> put_req_header("accept", "application/vnd.api+json")
+
+    assert get(json, "/api/settings").status == 404
+
+    put_setting(:account_admin_emails, [])
+    assert {:error, {:redirect, %{to: "/settings"}}} = live(page)
+  end
+
   test "S32 accounts are restricted: a live connection is checked too", ctx do
     page = ctx.conn |> signed_in("sam@example.com") |> get("/accounts")
     assert html_response(page, 200)

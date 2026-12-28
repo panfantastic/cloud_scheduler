@@ -24,6 +24,7 @@ defmodule CloudScheduler.Inventory.EventQueues do
 
   @doc "An account's own queues. It can be one that isn't saved yet."
   def of_account(%{event_queue_name: nil}), do: []
+  def of_account(%{status: status}) when status != :on, do: []
 
   def of_account(account) do
     # The role's ARN has the partition, such as "aws" or "aws-us-gov".

@@ -20,10 +20,13 @@ defmodule CloudScheduler.Inventory do
   resources do
     resource CloudAccount do
       define :list_accounts, action: :list
+      define :list_kept_accounts, action: :list_kept
       define :get_account, action: :read, get_by: [:id]
       define :get_account_by_ref, action: :read, get_by: [:account_ref], not_found_error?: false
       define :create_account, action: :create
       define :update_account, action: :update
+      define :restore_account, action: :restore
+      define :set_account_status, action: :set_status, args: [:status]
     end
 
     resource AccountRegion do

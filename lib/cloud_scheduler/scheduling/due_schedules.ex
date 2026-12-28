@@ -4,7 +4,8 @@ defmodule CloudScheduler.Scheduling.DueSchedules do
 
   Only the latest time counts, so after downtime one start is made up and not
   several, and only if its own stop time is still ahead. A schedule that starts once
-  is removed when that is over.
+  is removed when that is over. One in an account that is switched off waits, and what
+  it missed counts as downtime.
   """
 
   alias CloudScheduler.{Batch, Inventory, Repo, Scheduling}
@@ -13,13 +14,17 @@ defmodule CloudScheduler.Scheduling.DueSchedules do
 
   def run(now) do
     {over, schedules} =
-      Enum.split_with(Scheduling.list_all_schedules!(), &Occurrence.over?(&1, now))
+      Enum.split_with(
+        Scheduling.list_all_schedules!(load: [instance: :account]),
+        &Occurrence.over?(&1, now)
+      )
 
     # One that was edited a moment ago stays, and that is a refusal here.
     Enum.each(over, &Scheduling.expire_schedule(&1, &1.last_fired_for))
 
     due =
       for schedule <- schedules,
+          schedule.instance.account.status == :on,
           time = due_time(schedule, now),
           do: {schedule, time}
 
@@ -27,6 +32,15 @@ defmodule CloudScheduler.Scheduling.DueSchedules do
     due
     |> Enum.group_by(fn {schedule, _time} -> schedule.instance_id end)
     |> Batch.each(fn {instance_id, due} -> fire_all(instance_id, due, now) end)
+  end
+
+  @doc "When the next one is due after `now`, or nil."
+  def next(now) do
+    Scheduling.list_all_schedules!(load: [instance: :account])
+    |> Enum.filter(&(&1.instance.account.status == :on))
+    |> Enum.map(&Occurrence.next(&1, now))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(DateTime, fn -> nil end)
   end
 
   defp due_time(schedule, now) do

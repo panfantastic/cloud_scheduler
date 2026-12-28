@@ -87,6 +87,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
 
     assign(socket,
       accounts: accounts,
+      all_off?: accounts == [] and Inventory.list_kept_accounts!() != [],
       now: Clock.now(),
       groups: shown |> Grouping.group(length(accounts)) |> flatten([]),
       managed: managed(socket.assigns.manage),
@@ -228,8 +229,8 @@ defmodule CloudSchedulerWeb.InstancesLive do
       </form>
 
       <p :if={@accounts == []} class="text-base-content/70">
-        No accounts yet.
-        <span :if={Settings.account_admin?(@current_user.email)}>
+        {if @all_off?, do: "Every account is switched off.", else: "No accounts yet."}
+        <span :if={!@all_off? and Settings.account_admin?(@current_user.email)}>
           <.link navigate={~p"/accounts/new"} class="link">Add one</.link> to see its instances.
         </span>
       </p>

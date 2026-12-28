@@ -1,15 +1,21 @@
 defmodule CloudScheduler.Tick do
   @moduledoc """
-  The work done every minute, in order. `CloudScheduler.Ticker` runs it in the
-  app. Tests call `run/0` themselves.
+  The work done every minute, in two parts that don't wait for each other in the app:
+  `watch/0` polls and warns, and `look/0` starts and stops what is due. `look/0` also runs
+  in between, just when something is due. `CloudScheduler.Ticker` runs them.
+
+  Tests call them, or `run/0`, which does all of it in order.
   """
 
   require Logger
 
-  alias CloudScheduler.Clock
+  alias CloudScheduler.{Clock, Operations, Scheduling}
   alias CloudScheduler.Inventory.Poller
   alias CloudScheduler.Operations.Delivery
   alias CloudScheduler.Scheduling.{DueSchedules, DueStops, Warnings}
+
+  # Seconds until the next look at what is still starting or stopping.
+  @settling 10
 
   @type step :: {name :: atom(), (-> any())}
 
@@ -31,6 +37,36 @@ defmodule CloudScheduler.Tick do
   @doc "Done once, when the app starts: events may have been missed while it was off."
   @spec start() :: :ok
   def start, do: run(poll_all: &Poller.poll_all/0)
+
+  @doc "Starts and stops what is due, and checks on what is on its way."
+  @spec look() :: :ok
+  def look, do: Clock.now() |> steps() |> Keyword.take([:fire, :stop, :send]) |> run()
+
+  @doc "Polls the regions that are due, and warns about stops that are near."
+  @spec watch() :: :ok
+  def watch, do: Clock.now() |> steps() |> Keyword.take([:poll, :warn]) |> run()
+
+  @doc """
+  When `look/0` next has something to do, or nil. It last did at `looked_at`, so what came
+  due since then is still to be done. The looks a minute apart find the rest.
+  """
+  @spec next_look(DateTime.t(), DateTime.t()) :: DateTime.t() | nil
+  def next_look(looked_at, now) do
+    stop = Scheduling.next_run_to_stop!(looked_at)
+
+    # A stop from before that couldn't be begun is tried again.
+    unsettled? =
+      Scheduling.list_due_runs!(looked_at) != [] or
+        Enum.any?(Operations.list_open_actions!(), &(&1.status == :sent or &1.attempts == 0))
+
+    [
+      unsettled? && DateTime.add(now, @settling),
+      stop && stop.stop_at,
+      DueSchedules.next(looked_at)
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.min(DateTime, fn -> nil end)
+  end
 
   @doc "Runs every step. A step that fails is logged and doesn't hold up the next."
   @spec run([step()]) :: :ok

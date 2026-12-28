@@ -66,8 +66,10 @@ defmodule CloudScheduler.Inventory.Checks do
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    {id, state} = ended(state, ref)
-    {:noreply, %{state | broken: [id | state.broken]}}
+    # Before the next one starts, which clears it.
+    state = %{state | broken: [state.running[ref] | state.broken]}
+    {_id, state} = ended(state, ref)
+    {:noreply, state}
   end
 
   # Whoever hears the news and asks what is running is answered after this.
@@ -76,8 +78,12 @@ defmodule CloudScheduler.Inventory.Checks do
     {id, running} = Map.pop(state.running, ref)
     state = %{state | running: running}
 
-    if id in state.again,
-      do: {id, begin([Inventory.get_account!(id)], %{state | again: state.again -- [id]})},
-      else: {id, state}
+    if id in state.again do
+      # It can have been switched off meanwhile.
+      accounts = Enum.filter([Inventory.get_account!(id)], &(&1.status == :on))
+      {id, begin(accounts, %{state | again: state.again -- [id]})}
+    else
+      {id, state}
+    end
   end
 end

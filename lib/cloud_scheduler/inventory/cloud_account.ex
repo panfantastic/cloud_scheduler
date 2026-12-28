@@ -7,6 +7,7 @@ defmodule CloudScheduler.Inventory.CloudAccount do
     data_layer: AshSqlite.DataLayer,
     notifiers: [CloudScheduler.Inventory.ChangeNotifier]
 
+  alias CloudScheduler.Clock
   alias CloudScheduler.Inventory.{AccountRegion, Instance}
 
   @region ~r/^[a-z]{2,}(-[a-z]+)+-[0-9]+$/
@@ -14,6 +15,8 @@ defmodule CloudScheduler.Inventory.CloudAccount do
   sqlite do
     table "cloud_accounts"
     repo CloudScheduler.Repo
+    # For the accounts that are there already.
+    migration_defaults status: "\"on\""
   end
 
   actions do
@@ -32,6 +35,14 @@ defmodule CloudScheduler.Inventory.CloudAccount do
     ]
 
     read :list do
+      description "Those the app looks after now."
+      filter expr(status == :on)
+      prepare build(sort: [name: :asc], load: [:region_statuses])
+    end
+
+    read :list_kept do
+      description "Those that haven't been removed."
+      filter expr(status != :removed)
       prepare build(sort: [name: :asc], load: [:region_statuses])
     end
 
@@ -39,6 +50,19 @@ defmodule CloudScheduler.Inventory.CloudAccount do
 
     update :update do
       require_atomic? false
+    end
+
+    update :set_status do
+      accept [:status]
+      require_atomic? false
+      change set_attribute(:status_changed_at, &Clock.now/0)
+    end
+
+    update :restore do
+      description "Adds an account again that was removed."
+      require_atomic? false
+      change set_attribute(:status, :on)
+      change set_attribute(:status_changed_at, &Clock.now/0)
     end
   end
 
@@ -60,6 +84,15 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       default :aws
       constraints one_of: [:aws]
     end
+
+    attribute :status, :atom do
+      description "The app does nothing in an account that isn't on. See `AccountSwitch`."
+      allow_nil? false
+      default :on
+      constraints one_of: [:on, :off, :removed]
+    end
+
+    attribute :status_changed_at, :utc_datetime_usec
 
     attribute :account_ref, :string do
       allow_nil? false

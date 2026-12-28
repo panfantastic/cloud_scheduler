@@ -72,7 +72,9 @@ defmodule CloudSchedulerWeb.InstanceComponents do
 
   @doc "Whether the last try to read the instance's region failed."
   def unreachable?(%{account: account, region: region}),
-    do: Enum.any?(account.region_statuses, &(&1.region == region and &1.last_error != nil))
+    do:
+      account.status == :on and
+        Enum.any?(account.region_statuses, &(&1.region == region and &1.last_error != nil))
 
   # AWS can accept a start or stop and still report the old state for a while.
   defp shown_state(%{open_run: run, observed_state: observed}) do
@@ -109,12 +111,16 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       <% run -> %>
         <span data-role="stop">
           <%= cond do %>
+            <% run.status == :stopping and not accepted?(run, :stop) -> %>
+              Stop is due
             <% run.status == :stopping -> %>
               Stop sent
             <% run.status == :stop_failed -> %>
               <span class="text-error">Stop failed</span>
             <% run.stop_mode == :indefinite -> %>
               <.no_stop_time />
+            <% not DateTime.after?(run.stop_at, @now) -> %>
+              Stop is due
             <% true -> %>
               Stops {Times.phrase(run.stop_at, @now, @timezone)}
           <% end %>

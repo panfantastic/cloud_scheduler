@@ -61,6 +61,7 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | Field | Notes |
 |---|---|
 | `name`, `provider` | `provider` is `aws` in v1 |
+| `status` | `on`, `off` or `removed`. See "Switching an account off" in section 5 |
 | `account_ref` | AWS account number |
 | `role_arn` | Required. The role the app assumes in that account |
 | `sts_external_id` | Optional, for roles that ask for one |
@@ -110,7 +111,7 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `last_touched_by` | User who last started or extended it. Empty for `cron` and `external` until someone does |
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
 | `warned_at`, `warn_error` | When someone was warned, or why nobody could be. Cleared whenever the stop time changes |
-| `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `dry_run` |
+| `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
 
 An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Finished runs are kept as history.
 
@@ -193,13 +194,13 @@ If reading a region fails, nothing in it is marked `gone` or `external_stop`.
 
 ### The one-minute tick
 
-One supervised process runs these steps every minute, never two at once. They work from the database, and call AWS only when there is something to do:
+These steps run every minute, never two of the same step at once. Steps 2 to 4 also run in between, as soon as a stop or a scheduled start is due, and every 10 seconds while AWS is still starting or stopping something. One supervised process runs those, and another polls and warns, so that polling never delays a stop. An account that is slow to answer a start or stop can still hold up others that are due just then, until AWS calls time out. They work from the database, and call AWS only when there is something to do:
 
 1. **Poll** regions whose quiet period has passed.
 2. **Fire** schedules that are due.
 3. **Stop** runs whose time has come.
 4. **Send** pending power actions, and check on unconfirmed ones.
-5. **Warn** about stops that are near. **[P]** This comes last and gets at most 30 seconds, so that a slow Slack never delays a stop.
+5. **Warn** about stops that are near. **[P]** This gets at most 30 seconds.
 
 All state lives in the database, so a restart loses nothing.
 
@@ -241,11 +242,22 @@ All state lives in the database, so a restart loses nothing.
 - An event normally shows these changes within seconds. Without one, a poll finds them within the quiet period.
 - **[P]** Managed instances already on when the app first sees them count as started outside the app. The first live run would therefore stop every tagged running instance after 3 hours, unless someone extends it.
 
+### Switching an account off
+
+An account can be switched off and on again, or removed, by the people who can edit it. **[P]** For an account that is off:
+
+- The app does nothing there: no polling, events, schedules, starts, stops or warnings. Its instances aren't in the list, and a start or stop asked for in any other way is refused.
+- Its open runs end at once with `account_off`. The instances themselves are left as they are, so one that is running stays on until someone stops it in AWS.
+- Its schedules and history are kept. Scheduled times that pass meanwhile count as downtime.
+- It is only switched on after AWS has answered for every region, as when it was added. It is polled at once, and what is running there then counts as started outside the app at that moment, even if an older event says when it came on.
+
+Removing an account does the same, and also takes it off the Accounts page. Nothing is deleted: adding the same account number again brings its schedules and history back.
+
 ### Failures
 
 Failures are part of keeping an instance's state up to date. A start or stop has failed only if AWS doesn't report the new state in time, whether or not the request was accepted.
 
-- After AWS accepts a start or stop, the app waits for the event, and also reads the instance each minute until it has settled. If the state still hasn't changed, it sends the request again and waits longer.
+- After AWS accepts a start or stop, the app waits for the event, and also reads the instance every 10 seconds or so until it has settled. If the state still hasn't changed, it sends the request again and waits longer.
 - **[P]** The first wait is 2 minutes, by the same Nyquist rule on an expected change of about 4 minutes. It doubles each time. Counting from the original request, the retries go out after 2, 6 and 14 minutes, and none is sent straight away. A request isn't repeated while AWS reports `pending` or `stopping`.
 - **After 15 minutes the app stops trying.** The instance gets an error symbol in the app, with AWS's error message if there was one. **[P]** Role ARNs and account numbers in it are hidden, because everyone can see it (section 7). The server's log has the full message. No Slack message is sent.
 - A failed start ends the run as `failed`. A failed stop leaves the run open as `stop_failed`, because the instance is still on.
@@ -261,7 +273,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 - **[P]** If none works, try again each minute until the stop. If there is nobody to send to, the app says so.
 - **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
 - **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
-- The message names the instance, its stop time in the schedule's time zone (otherwise the app's default zone), and a link that opens it in the app, where it can be extended. Opening the link changes nothing.
+- The message names the instance, its stop time in the schedule's time zone (otherwise the fallback time zone), and a link that opens it in the app, where it can be extended. Opening the link changes nothing.
 - A Slack failure is logged. When nobody could be warned, the app shows why with the instance. It never delays a stop.
 - **[P]** In `dry_run` the warning is only logged, because nothing will be stopped. Without `SLACK_BOT_TOKEN` there are no warnings.
 
@@ -293,8 +305,10 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
 3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
+   **Switch off** and **Remove** are on the page where an account is edited. Each asks first, and names the instances that nothing will stop any more. An account that is off stays on the page, says so, and has **Switch on** in place of Check. If AWS refuses then, it stays off, and the reason is shown in space kept for it.
+
 4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
-   - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, and the default time zone. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
+   - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, and the fallback time zone, with a line that says when it is used. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
    - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
    - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
@@ -322,7 +336,7 @@ Opening an instance selects the choice that matches its current stop. Using a co
 - If AWS refuses for now, it says why, and that the app will try again. If the app itself refuses, the choices stay as they are, with the reason below them.
 - A second click does nothing.
 
-**The state** is what AWS last reported, with one exception. From when AWS accepts a start until it reports a change, the state is "Starting", and in the same way "Stopping" after a stop, here and in the list. A dry run never shows either.
+**The state** is what AWS last reported, with one exception. From when AWS accepts a start until it reports a change, the state is "Starting", and in the same way "Stopping" after a stop, here and in the list. A dry run never shows either. This is so whoever asked: a user, a stop time or a schedule. If a stop time has passed and the stop hasn't been sent yet, the page says "Stop is due" instead of a time in the past.
 
 **When AWS can't be read** for an account or a region, whatever the reason, every instance in it has a warning symbol next to its state in the list, unlike the one for a failed start or stop. The panel has it too, and says "Can't reach AWS, state is out of date, contact support. Last known state: today at 22:05." and the list says so once at the top, for the whole region. Everyone sees this, without the details of the account. It goes away when reading works again.
 
@@ -332,7 +346,7 @@ Opening an instance selects the choice that matches its current stop. Using a co
 
 - **Once**, with a day and a start time, and **Repeating**, with a button for each weekday, a start time and the cron line. Both are always in view, and using a control selects its kind. A new schedule begins as Once, tomorrow at 09:00.
 - The weekdays with the start time and the cron line are two views of the same thing, and changing one updates the other. If the cron line can't be shown as weekdays and one time, those are empty.
-- How long it stays on, in steps of 30 minutes, and the time zone. Both kinds use these.
+- How long it stays on, in steps of 30 minutes, and the time zone. Both kinds use these. A new schedule starts out with the local time zone of the instance's AWS region, or with the fallback time zone from the settings if the app doesn't know that region, and a line says why. The API does the same if it is given no time zone. A schedule that is saved keeps its own.
 - Two lines that say what will happen, such as "It will run weekdays, 09:00 to 12:00." and "Next start: tomorrow at 09:00." Mistakes are explained there, and nothing is saved until they are put right. If someone else changed the schedule meanwhile, that is said there too, and their change stays.
 - **Add schedule** or **Save schedule**, **Cancel**, and for a saved one **Remove schedule**, which asks first. The instance keeps running if it is on.
 
@@ -507,7 +521,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S42 other websites | Someone in an admin network visits a hostile website | It sends a request to the app, or points its own name at the app's address | It is refused | A |
 | S43 24-hour clock | A browser set to US English | A user types a time in the schedule editor or after "Until a time", such as `14:30`, `0930`, `25:00` or `2:30 PM` | The first two are taken as 14:30 and 09:30. The others are refused with a clear message, and nothing is saved | D, U |
 | S44 says what happened | An instance open in the panel | A user starts it, changes its stop or stops it, live or in a dry run, and AWS accepts or refuses | The panel says what happened, without anything around it moving, until the user goes back or closes it. The choice they made never jumps to another | U |
-| S45 starting and stopping | AWS accepts a start or stop, but still reports the old state | The user looks at the list or the panel | They say "Starting" or "Stopping". After a refusal, or in a dry run, they don't. With no events, the new state shows within about a minute of AWS reporting it | D, U |
+| S45 starting and stopping | AWS accepts a start or stop, but still reports the old state | The user looks at the list or the panel | They say "Starting" or "Stopping". After a refusal, or in a dry run, they don't. With no events, the new state shows within about 10 seconds of AWS reporting it | D, U |
 | S46 minutes for testing | `MINUTES_FOR_TESTING` is `true`, or not set | A user opens an instance | It offers minutes in steps of 1, or hours | U |
 | S47 last update | An account that is only polled, and one with events | Someone opens the Accounts page | Each region shows when the app last heard from AWS, and whether that was by polling or from EventBridge | U |
 | S48 check now | Two accounts, one with a role that can't be assumed | Someone presses Check on one, or Check all, more than once | Each account checked gets new credentials and one poll of every region, and shows how it went. The others aren't touched, and nothing on the page moves | D, U |
@@ -519,6 +533,10 @@ Database tests run one at a time, because SQLite allows one writer.
 | S54 a queue can't be read | A queue name that is wrong in one region | The app reads the queues and polls | The Accounts page says so for that region only, polling carries on, and no instance has the warning symbol. It clears when the queue can be read | D, U |
 | S55 upgraded meanwhile | A tab that was opened before an upgrade | It connects to the new version | It loads the same page again, once, and with the new styling | A |
 | S56 checked before it is saved | A new account, or an edit that changes what the app reaches | Someone saves it, and AWS accepts or refuses, or they leave meanwhile | It is stored only after AWS has accepted, and then polled. Otherwise nothing is stored, and the form says why without moving. A broken account can still be renamed | D, U |
+| S57 switched off | Two accounts, one with a running instance and a schedule | An admin switches that one off, and later on again | They are asked first, and told what nothing will stop. Nothing is read, started, stopped or warned about there, and the other account carries on. It is only switched on if AWS accepts, and then running instances get a stop time | D, U |
+| S58 removed | An account with schedules and history | An admin removes it, and later adds the same number again | They are asked first. It is gone from every list, and comes back with its schedules and history | D, U |
+| S59 a region's own time | Instances in regions the app knows, and one it doesn't | Someone adds a schedule | The time zone starts out as the region's own, or as the fallback, and the editor says why. Another can be chosen, nothing moves, and saved schedules keep theirs | D, U |
+| S60 on time | A stop and a scheduled start that are due between two ticks, and another account that is slow | Their time comes | They are sent then and not at the next tick. The page says "Stopping" or "Starting" as soon as AWS accepts, and until then that the stop is due | D, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -536,7 +554,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S56 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S60 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

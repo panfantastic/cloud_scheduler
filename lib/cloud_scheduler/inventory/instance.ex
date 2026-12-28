@@ -43,7 +43,7 @@ defmodule CloudScheduler.Inventory.Instance do
         default: %{},
         description: "Tag values to match, such as `tags[environment]=prod`. Ignores case."
 
-      filter expr(observed_state != :gone)
+      filter expr(observed_state != :gone and account.status == :on)
       filter expr(managed == true or ^arg(:show_unmanaged) == true)
       prepare ListFilter
     end

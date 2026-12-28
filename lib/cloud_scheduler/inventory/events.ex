@@ -47,7 +47,7 @@ defmodule CloudScheduler.Inventory.Events do
   defp handle(_queue, event) do
     account = Inventory.get_account_by_ref!(event.account_ref)
 
-    if account && event.region in account.regions do
+    if account && account.status == :on && event.region in account.regions do
       look(account, event)
     else
       Logger.info("Ignored an event from #{event.account_ref} #{event.region}")

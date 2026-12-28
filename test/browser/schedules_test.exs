@@ -15,9 +15,9 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
   setup do
     # Nobody here has a special role.
     put_setting(:account_admin_emails, [])
-    account()
+    account(regions: ["eu-west-2"])
     at("15:00")
-    cloud_instance("i-1")
+    cloud_instance("i-1", region: "eu-west-2")
     Tick.start()
   end
 
@@ -92,7 +92,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     later.(~U[2026-01-06 15:00:00Z])
     FakeClock.set(~U[2026-01-06 12:00:00Z])
-    event_arrives("i-1")
+    event_arrives("i-1", region: "eu-west-2")
 
     conn
     |> assert_has("#choice-follow[disabled]")
@@ -187,7 +187,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     FakeClock.set(~U[2026-01-06 13:00:00Z])
     Tick.run()
-    event_arrives("i-1")
+    event_arrives("i-1", region: "eu-west-2")
 
     conn
     |> assert_has("#{@row} [data-role=state]", text: "Stopped")
@@ -368,7 +368,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
           &select(&1, "Time zone", option: "America/Argentina/Buenos_Aires"),
           fn conn ->
             FakeProvider.change_instance("i-1", state: :running)
-            event_arrives("i-1")
+            event_arrives("i-1", region: "eu-west-2")
             assert_has(conn, "#{@row} [data-role=state]", text: "Running")
           end
         ] do
@@ -471,6 +471,61 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     assert_receive {:places, places}
     places
+  end
+
+  test "S59 a region's own time: a new schedule starts out with it, and says why", %{conn: conn} do
+    put_setting(:default_timezone, "Asia/Tokyo")
+    other = "222222222222"
+    account(name: "Other", account_ref: other, regions: ["ap-southeast-2", "xx-moon-1"])
+    cloud_instance("i-2", account_ref: other, region: "ap-southeast-2")
+    cloud_instance("i-3", account_ref: other, region: "xx-moon-1")
+    Tick.run()
+    add = &open(&1, "/?manage=#{seen(&2).id}&schedule=new")
+
+    conn =
+      conn
+      |> add.("i-1")
+      |> assert_has("#timezone:has(option[value='Europe/London']:checked)")
+      |> assert_has("#timezone-why",
+        text: "Europe/London is suggested because this instance is in eu-west-2."
+      )
+      |> add.("i-2")
+      |> assert_has("#timezone:has(option[value='Australia/Sydney']:checked)")
+      |> assert_has("#timezone-why",
+        text: "Australia/Sydney is suggested because this instance is in ap-southeast-2."
+      )
+      |> screenshot("s59_sydney.png")
+      |> add.("i-3")
+      |> assert_has("#timezone:has(option[value='Asia/Tokyo']:checked)")
+      |> assert_has("#timezone-why", text: "The app doesn't know the local time in xx-moon-1.")
+      |> add.("i-2")
+
+    before = places(conn)
+
+    conn =
+      conn
+      |> select("Time zone", option: "Europe/London")
+      |> assert_has("#timezone:has(option[value='Europe/London']:checked)")
+
+    assert places(conn) == before
+
+    conn
+    |> select("Time zone", option: "Australia/Sydney")
+    |> click_button("Add schedule")
+    |> assert_has("#schedules", text: "Australia/Sydney")
+
+    # 09:00 in Sydney in the summer.
+    assert [%{timezone: "Australia/Sydney", start_at: ~U[2026-01-06 22:00:00.000000Z]} = schedule] =
+             Scheduling.list_schedules!(seen("i-2").id)
+
+    # A saved one keeps its own.
+    Scheduling.update_schedule!(schedule, %{timezone: "America/New_York"}, actor: user())
+
+    conn
+    |> open("/?manage=#{seen("i-2").id}&schedule=#{schedule.id}")
+    |> ready()
+    |> assert_has("#timezone:has(option[value='America/New_York']:checked)")
+    |> refute_has("#timezone-why")
   end
 
   test "saving a schedule that someone just removed says so", %{conn: conn} do

@@ -88,6 +88,11 @@ defmodule CloudSchedulerWeb.InstanceLive do
           <h1 class="text-2xl font-bold">{@instance.name || @instance.external_id}</h1>
           <.state instance={@instance} />
           <p><.unmanaged instance={@instance} tag_key={@tag_key} /></p>
+          <p :if={@instance.account.status != :on}>
+            Its account {if @instance.account.status == :removed,
+              do: "has been removed",
+              else: "is switched off"}, so the scheduler does nothing here.
+          </p>
         </div>
         <.schedule_details
           instance={@instance}
@@ -152,6 +157,7 @@ defmodule CloudSchedulerWeb.InstanceLive do
   defp ending(:user_stop), do: "Stopped by a user"
   defp ending(:external_stop), do: "Stopped outside the app"
   defp ending(:unmanaged), do: "Taken off the scheduler"
+  defp ending(:account_off), do: "The account was switched off or removed"
   defp ending(:gone), do: "The instance no longer exists"
   defp ending(:start_failed), do: "Didn't start"
   defp ending(:dry_run), do: "Dry run, so nothing was sent"

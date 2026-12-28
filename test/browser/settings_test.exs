@@ -45,7 +45,8 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
 
     conn =
       conn
-      |> select("Time zone for new schedules", option: "Asia/Tokyo")
+      |> assert_has("#help-default_timezone", text: "the local time of its instance's AWS region")
+      |> select("Fallback time zone", option: "Asia/Tokyo")
       |> click_button("Save settings")
       |> assert_has("#saved", text: "Saved. This counts from now.")
       |> assert_has("#changes li", count: 3)

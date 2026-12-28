@@ -149,10 +149,21 @@ defmodule CloudScheduler.Scheduling.Commands do
   end
 
   @doc "`:ok`, or why the app may not touch an instance."
-  def can_control(%{observed_state: state}) when state in [:shutting_down, :terminated, :gone],
-    do: refuse("This instance no longer exists in AWS. Choose another.")
+  def can_control(instance) do
+    if Ash.load!(instance, :account, lazy?: true).account.status == :on,
+      do: check_instance(instance),
+      else:
+        refuse(
+          "This instance's account is switched off, so the scheduler does nothing there. " <>
+            "Ask support to switch it on."
+        )
+  end
 
-  def can_control(%{managed: false}) do
+  defp check_instance(%{observed_state: state})
+       when state in [:shutting_down, :terminated, :gone],
+       do: refuse("This instance no longer exists in AWS. Choose another.")
+
+  defp check_instance(%{managed: false}) do
     refuse(
       "This instance isn't managed by the scheduler: its " <>
         "#{Settings.managed_tag_key()} tag is missing or turned off. " <>
@@ -160,14 +171,14 @@ defmodule CloudScheduler.Scheduling.Commands do
     )
   end
 
-  def can_control(%{controllable: false}),
+  defp check_instance(%{controllable: false}),
     do:
       refuse(
         "The scheduler can't start or stop this instance, because it is a Spot instance, in an " <>
           "Auto Scaling group or without an EBS root disk. Manage it in AWS."
       )
 
-  def can_control(_instance), do: :ok
+  defp check_instance(_instance), do: :ok
 
   defp can_adjust(nil), do: refuse(@not_running)
   defp can_adjust(%{status: :stopping}), do: refuse(@stop_sent)

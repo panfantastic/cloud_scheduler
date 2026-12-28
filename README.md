@@ -102,7 +102,7 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `DEFAULT_RUN_MINUTES` * | Default 180 |
 | `SLACK_BOT_TOKEN` | For warnings before a stop. None means no warnings. See [Set up Slack](docs/slack.md) |
 | `WARN_MINUTES` * | Default 15. How long before a stop to warn |
-| `DEFAULT_TIMEZONE` * | Default `Europe/London`. What a new schedule starts out with |
+| `DEFAULT_TIMEZONE` * | Default `Europe/London`. The fallback time zone. A new schedule starts out with the local time of its instance's AWS region, and with this one only if the app doesn't know that region. Warnings about instances without a schedule use it too |
 | `MINUTES_FOR_TESTING` | Default `false`. `true` offers minutes in place of hours in the Manage panel, for short tests |
 | `ACTION_FIRST_WAIT_MINUTES` * | Default 2. How long after a start or stop to try it again. The wait then doubles |
 | `ACTION_GIVE_UP_MINUTES` * | Default 15 |

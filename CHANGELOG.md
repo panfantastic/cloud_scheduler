@@ -2,6 +2,21 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.5.0 (build 5, 28 December 2026)
+
+- **Stops and scheduled starts go out on time.** They used to wait for the next look, up to
+  a minute later, and the page showed a stop time in the past meanwhile. The page now says
+  Stopping or Starting as soon as AWS accepts, also when nobody clicked anything. The app
+  then checks every 10 seconds until it has settled.
+- "Stop is due" shows if a stop time has passed and the stop hasn't been sent yet.
+- **Schedules:** a new schedule starts out in the local time zone of the instance's AWS
+  region, and the editor says why. You can choose another. Saved schedules keep theirs.
+- **Settings:** the time zone there is now the fallback, for a region the app doesn't know,
+  and the page says so.
+- **Accounts:** an account can be switched off and on again, or removed. The app asks first and
+  names the instances that nothing will stop any more. Schedules and history are kept, and
+  they come back if the same account number is added again.
+
 ## 0.4.0 (build 4, 28 December 2026)
 
 - **Event queues:** each account can have an SQS queue name on the Accounts page. The app

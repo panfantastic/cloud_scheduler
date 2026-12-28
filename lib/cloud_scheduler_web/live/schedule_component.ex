@@ -11,7 +11,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   import CloudSchedulerWeb.InstanceComponents
 
   alias CloudScheduler.{Clock, Scheduling, Settings}
-  alias CloudScheduler.Scheduling.{Cron, Occurrence}
+  alias CloudScheduler.Scheduling.{Cron, Occurrence, RegionZone}
   alias CloudSchedulerWeb.{Times, Zones}
 
   @removed "Someone has removed this schedule. Press Cancel to go back."
@@ -31,20 +31,32 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   end
 
   defp open(%{assigns: %{schedule_id: "new"}} = socket),
-    do: assign(socket, schedule: nil, form: blank(socket.assigns.now))
+    do: assign(socket, schedule: nil, form: blank(socket.assigns))
 
-  defp open(%{assigns: %{schedule_id: id, instance: instance, now: now}} = socket) do
+  defp open(%{assigns: %{schedule_id: id, instance: instance} = assigns} = socket) do
     case Scheduling.get_schedule(id, load: :description) do
       {:ok, schedule} when schedule.instance_id == instance.id ->
-        assign(socket, schedule: schedule, form: filled(schedule, now))
+        assign(socket, schedule: schedule, form: filled(schedule, blank(assigns)))
 
       _gone ->
-        assign(socket, schedule: nil, form: blank(now), message: @removed, done?: true)
+        assign(socket, schedule: nil, form: blank(assigns), message: @removed, done?: true)
     end
   end
 
-  defp blank(now) do
-    zone = Settings.default_timezone()
+  # The local time where the instance is.
+  defp suggested(%{region: region}) do
+    case RegionZone.fetch(region) do
+      {:ok, zone} ->
+        {zone, "#{zone} is suggested because this instance is in #{region}."}
+
+      :error ->
+        zone = Settings.default_timezone()
+        {zone, "The app doesn't know the local time in #{region}. Check that #{zone} is right."}
+    end
+  end
+
+  defp blank(%{now: now, instance: instance}) do
+    {zone, why} = suggested(instance)
     tomorrow = now |> DateTime.shift_zone!(zone) |> DateTime.to_date() |> Date.add(1)
 
     %{
@@ -56,12 +68,13 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
       cron: "0 9 * * 1-5",
       minutes: Settings.default_run_minutes(),
       timezone: zone,
+      why: why,
       exact: nil
     }
   end
 
-  defp filled(schedule, now) do
-    form = %{blank(now) | minutes: schedule.run_minutes, timezone: schedule.timezone}
+  defp filled(schedule, blank) do
+    form = %{blank | minutes: schedule.run_minutes, timezone: schedule.timezone}
 
     if schedule.cron do
       from_cron(%{form | kind: "repeating"}, schedule.cron)
@@ -398,7 +411,12 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
             </div>
           </div>
           <.labelled for="timezone" label="Time zone">
-            <select id="timezone" name="timezone" class="select w-52">
+            <select
+              id="timezone"
+              name="timezone"
+              aria-describedby={@new? && "timezone-why"}
+              class="select w-52"
+            >
               <option
                 :for={zone <- zones(@form, @schedule)}
                 value={zone}
@@ -409,6 +427,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
             </select>
           </.labelled>
         </div>
+        <p :if={@new?} id="timezone-why" class="mt-2 wrap-anywhere">{@form.why}</p>
       </form>
 
       <div

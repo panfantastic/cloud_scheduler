@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.Browser.RunsTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{FakeClock, FakeNotifier, FakeProvider, Scheduling, Tick}
+  alias CloudScheduler.{FakeClock, FakeNotifier, FakeProvider, Inventory, Scheduling, Tick}
 
   @moduletag :capture_log
 
@@ -530,6 +530,69 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn
     |> assert_has("#{@row} [data-role=state]", text: "Stopped")
     |> assert_has("#outcome", text: "i-1 has stopped.")
+  end
+
+  test "S60 on time: a stop that AWS refuses is still due", %{conn: conn} do
+    start(%{minutes: 60})
+    FakeProvider.fail([call: :stop], "UnauthorizedOperation")
+    at("16:00")
+    Tick.look()
+
+    conn
+    |> open()
+    |> assert_has("#{@row} [data-role=state]", text: "Running")
+    |> assert_has("#{@row} [data-role=stop]", text: "Stop is due")
+  end
+
+  test "S60 on time: a stop and a start by the app itself show at once", %{conn: conn} do
+    slow = "222222222222"
+    account(name: "Slow", account_ref: slow)
+    cloud_instance("i-slow", account_ref: slow, state: :running)
+    FakeProvider.change_instance("i-1", state: :running)
+    event_arrives("i-1")
+    Tick.run()
+    schedule("i-1", cron: "0 20 * * *", timezone: "Etc/UTC")
+
+    conn =
+      conn
+      |> visit("/?manage=#{seen("i-1").id}")
+      |> assert_has("[data-phx-main].phx-connected")
+
+    # Late, as when the app was busy: no stop time in the past without a word.
+    at("18:00")
+    Inventory.broadcast_change()
+
+    conn =
+      conn
+      |> assert_has("#{@row} [data-role=stop]", text: "Stop is due")
+      |> assert_has("#manage", text: "Stop is due")
+      |> screenshot("s60_due.png")
+
+    # Another account that is slow to answer doesn't hold up what is shown here.
+    FakeProvider.lag(:stop, 1)
+    FakeProvider.hold(:stop, slow)
+    looking = Task.async(&Tick.look/0)
+
+    conn =
+      conn
+      |> assert_has("#{@row} [data-role=state]", text: "Stopping")
+      |> assert_has("#manage [data-role=state]", text: "Stopping")
+      |> assert_has("#{@row} [data-role=stop]", text: "Stop sent")
+      |> screenshot("s60_stopping.png")
+
+    FakeProvider.release()
+    Task.await(looking)
+    at("18:01")
+    event_arrives("i-1")
+    conn = assert_has(conn, "#{@row} [data-role=state]", text: "Stopped")
+
+    FakeProvider.lag(:start, 1)
+    at("20:00")
+    Tick.look()
+
+    conn
+    |> assert_has("#{@row} [data-role=state]", text: "Starting")
+    |> assert_has("#manage [data-role=state]", text: "Starting")
   end
 
   test "S50 adding to ∞: it asks first, and says when it will stop", %{conn: conn} do

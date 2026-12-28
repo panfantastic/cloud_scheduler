@@ -2,7 +2,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
   use CloudSchedulerWeb.BrowserCase
 
   alias CloudScheduler.{FakeEventSource, FakeProvider, Inventory, Tick}
-  alias CloudScheduler.Inventory.{EventListener, EventQueues}
+  alias CloudScheduler.Inventory.{AccountSwitch, EventListener, EventQueues}
 
   @moduletag :capture_log
 
@@ -340,6 +340,141 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     FakeProvider.release()
     conn |> click_link("Edit Broken") |> refute_has("#account-check p")
     assert [%{name: "Broken", regions: ["eu-west-1"]}] = Inventory.list_accounts!()
+  end
+
+  test "S57 switched off and on: asks first, and says what nothing will stop", %{conn: conn} do
+    account()
+    cloud_instance("i-1", state: :running)
+    cloud_instance("i-2")
+    at("15:00")
+    Tick.start()
+
+    conn =
+      conn
+      |> visit("/accounts")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> click_link("Edit Main")
+      |> click_button("Switch off")
+      |> assert_has("#off-modal[open]", text: "Nothing will stop these any more: i-1.")
+      |> screenshot("s57_ask.png")
+      |> within("#off-modal", &click_button(&1, "Cancel"))
+      |> refute_has("#off-modal[open]")
+
+    assert [%{status: :on}] = Inventory.list_kept_accounts!()
+
+    conn =
+      conn
+      |> click_button("Switch off")
+      |> click_button("Switch off Main")
+      |> assert_has("[data-role=off]", text: "Switched off")
+      |> refute_has("[data-region]")
+      |> refute_has("button", text: "Check Main")
+      |> screenshot("s57_off.png")
+
+    assert open_run("i-1") == nil
+
+    conn =
+      conn
+      |> click_link("Instances")
+      |> assert_has("main", text: "Every account is switched off.")
+      |> refute_has("[data-instance]")
+
+    # A broken role is noticed before anything counts on it.
+    FakeProvider.fail([], "AccessDenied")
+
+    conn =
+      conn
+      |> click_link("Accounts")
+      |> click_button("Switch on Main")
+      |> assert_has("[data-role=off]", text: "It is still switched off.")
+      |> assert_has("[data-role=off]", text: "Can't read eu-west-1: AccessDenied.")
+      |> assert_has("[data-role=off]", text: "and try again.")
+      |> screenshot("s57_refused.png")
+
+    FakeProvider.recover()
+
+    conn
+    |> click_button("Switch on Main")
+    |> assert_has("[data-region=eu-west-1] [data-role=source]", text: "Polling")
+    |> click_link("Instances")
+    |> assert_has(~s([data-instance="i-1"]), text: "Stops today at 18:00")
+  end
+
+  test "S58 removed: asks first, and comes back with its history", %{conn: conn} do
+    account = account()
+    cloud_instance("i-1", state: :running)
+    Tick.start()
+
+    conn =
+      conn
+      |> visit("/accounts/#{account.id}/edit")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> click_button("Remove")
+      |> assert_has("#remove-modal[open]", text: "Nothing will stop these any more: i-1.")
+      |> screenshot("s58_ask.png")
+      |> click_button("Remove Main")
+      |> assert_has("p", text: "No accounts yet.")
+
+    conn
+    |> visit("/accounts/#{account.id}/edit")
+    |> assert_has("h1", text: "Accounts", exact: true)
+    |> click_link("Add account")
+    |> fill_in("Name", with: "Again")
+    |> fill_in("AWS account number", with: "111111111111")
+    |> fill_in("Role ARN", with: "arn:aws:iam::111111111111:role/scheduler")
+    |> fill_in("Regions, with commas between", with: "eu-west-1")
+    |> click_button("Save")
+    |> assert_has("h2", text: "Again")
+    |> assert_has("#flash-info", text: "with the schedules and history it had before")
+
+    assert [%{id: id}] = Inventory.list_kept_accounts!()
+    assert id == account.id
+  end
+
+  test "S58 removed: another number after a refusal is another account", %{conn: conn} do
+    removed = account(name: "Old")
+    AccountSwitch.remove(removed)
+    FakeProvider.fail([account_ref: "111111111111"], "AccessDenied")
+
+    conn
+    |> visit("/accounts/new")
+    |> assert_has("[data-phx-main].phx-connected")
+    |> fill_in("Name", with: "New")
+    |> fill_in("AWS account number", with: "111111111111")
+    |> fill_in("Role ARN", with: "arn:aws:iam::111111111111:role/scheduler")
+    |> fill_in("Regions, with commas between", with: "eu-west-1")
+    |> click_button("Save")
+    |> assert_has("#account-check", text: "AccessDenied")
+    |> fill_in("AWS account number", with: "222222222222")
+    |> fill_in("Role ARN", with: "arn:aws:iam::222222222222:role/scheduler")
+    |> click_button("Save")
+    |> assert_has("h2", text: "New")
+
+    assert [%{id: id, account_ref: "222222222222"}] = Inventory.list_kept_accounts!()
+    assert id != removed.id
+    assert %{status: :removed, account_ref: "111111111111"} = Inventory.get_account!(removed.id)
+  end
+
+  test "S58 removed: two people who add it again don't overwrite each other", %{conn: conn} do
+    removed = account(name: "Old")
+    AccountSwitch.remove(removed)
+    FakeProvider.hold(:list_instances)
+
+    conn =
+      conn
+      |> visit("/accounts/new")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> fill_in("Name", with: "Second")
+      |> fill_in("AWS account number", with: "111111111111")
+      |> fill_in("Role ARN", with: "arn:aws:iam::111111111111:role/scheduler")
+      |> fill_in("Regions, with commas between", with: "eu-west-1")
+      |> click_button("Save")
+      |> assert_has("#account-check", text: "Checking this with AWS")
+
+    Inventory.restore_account!(Inventory.get_account!(removed.id), %{name: "First"})
+    FakeProvider.release()
+    assert_has(conn, "#account-check", text: "Someone else has changed this account.")
+    assert [%{name: "First"}] = Inventory.list_kept_accounts!()
   end
 
   test "S56 checked before it is saved: not over someone else's change", %{conn: conn} do

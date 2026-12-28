@@ -27,7 +27,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
       {"Give up on a start or stop after", "Then the instance shows an error."}
   ]
 
-  @zone_label "Time zone for new schedules"
+  @zone_label "Fallback time zone"
 
   @impl true
   def mount(_params, _session, socket) do
@@ -170,8 +170,17 @@ defmodule CloudSchedulerWeb.SettingsLive do
         </div>
         <div class="mt-4">
           <label for="default_timezone" class="font-bold">{@zone_label}</label>
-          <p>Each schedule can have another one.</p>
-          <select id="default_timezone" name="default_timezone" class="select w-72 mt-1">
+          <p id="help-default_timezone">
+            A new schedule starts out with the local time of its instance's AWS region. This one is
+            used if the app doesn't know that region, and in warnings about instances without a
+            schedule.
+          </p>
+          <select
+            id="default_timezone"
+            name="default_timezone"
+            aria-describedby="help-default_timezone error-default_timezone"
+            class="select w-72 mt-1"
+          >
             <option
               :for={zone <- zones(@form)}
               value={zone}

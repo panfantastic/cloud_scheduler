@@ -58,9 +58,11 @@ defmodule CloudScheduler.Scheduling.Schedule do
       """
 
       accept [:cron, :start_at, :timezone, :run_minutes]
+      allow_nil_input [:timezone]
       argument :instance_id, :uuid, allow_nil?: false
       notifiers [ChangeNotifier]
       change set_attribute(:instance_id, arg(:instance_id))
+      change __MODULE__.LocalZone
       change __MODULE__.Saved
     end
 
@@ -108,7 +110,7 @@ defmodule CloudScheduler.Scheduling.Schedule do
     attribute :timezone, :string do
       allow_nil? false
       public? true
-      default &Settings.default_timezone/0
+      description "Without one, a new schedule gets the local time zone of its AWS region."
     end
 
     attribute :run_minutes, :integer do
@@ -153,6 +155,33 @@ defmodule CloudScheduler.Scheduling.Schedule do
 
     # The end of the scheduled time that is under way now, or nil.
     calculate :under_way_until, :utc_datetime_usec, __MODULE__.UnderWayUntil
+  end
+
+  defmodule LocalZone do
+    @moduledoc false
+    use Ash.Resource.Change
+
+    alias Ash.Changeset
+    alias CloudScheduler.Inventory
+    alias CloudScheduler.Scheduling.RegionZone
+
+    @impl true
+    def change(changeset, _opts, _context) do
+      with nil <- Changeset.get_attribute(changeset, :timezone) do
+        zone =
+          with {:ok, instance} <-
+                 Inventory.get_instance(Changeset.get_attribute(changeset, :instance_id)),
+               {:ok, zone} <- RegionZone.fetch(instance.region) do
+            zone
+          else
+            _unknown -> Settings.default_timezone()
+          end
+
+        Changeset.force_change_attribute(changeset, :timezone, zone)
+      else
+        _given -> changeset
+      end
+    end
   end
 
   defmodule Saved do
@@ -301,7 +330,12 @@ defmodule CloudScheduler.Scheduling.Schedule do
 
     @impl true
     def load(_query, _opts, _context),
-      do: [:cron, :start_at, :timezone, instance: [:managed, :controllable, :observed_state]]
+      do: [
+        :cron,
+        :start_at,
+        :timezone,
+        instance: [:managed, :controllable, :observed_state, account: [:status]]
+      ]
 
     @impl true
     def calculate(schedules, _opts, _context) do

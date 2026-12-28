@@ -46,13 +46,13 @@ defmodule CloudScheduler.Inventory.AccessCheck do
   defp advice(error) do
     cond do
       error =~ "no AWS credentials" or error =~ "ExpiredToken" ->
-        "Sign the app in to AWS, or give its machine a role, and save again."
+        "Sign the app in to AWS, or give its machine a role, and try again."
 
       error =~ "too long" or error =~ "Can't reach AWS" ->
-        "Check the region's name and the app's connection, and save again."
+        "Check the region's name and the app's connection, and try again."
 
       true ->
-        "Check the role's ARN, external ID and permissions, and save again."
+        "Check the role's ARN, external ID and permissions, and try again."
     end
   end
 

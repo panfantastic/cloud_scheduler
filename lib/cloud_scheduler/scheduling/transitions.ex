@@ -145,6 +145,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
     error =
       case reason do
         :gone -> "The instance no longer exists."
+        :account_off -> "The account was switched off or removed."
         :unmanaged -> "The instance was taken off the scheduler."
         :external_stop -> "The instance was stopped outside the app."
       end

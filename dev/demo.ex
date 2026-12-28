@@ -21,7 +21,7 @@ defmodule CloudScheduler.Demo do
   end
 
   defp seed do
-    if Inventory.list_accounts!() == [] do
+    if Inventory.get_account_by_ref!(@main) == nil do
       account(%{
         name: "Main",
         account_ref: @main,

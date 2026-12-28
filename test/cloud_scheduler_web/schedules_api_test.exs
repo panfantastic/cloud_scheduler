@@ -48,6 +48,13 @@ defmodule CloudSchedulerWeb.SchedulesApiTest do
     assert %{"cron" => "0 9 * * 1-5", "description" => "Weekdays, 09:00 to 13:00"} = edited
   end
 
+  test "S59 a region's own time: also without a time zone in the request", ctx do
+    {201, %{"data" => %{"attributes" => made}}} =
+      request(ctx.conn, :post, ctx.path <> "/schedules", attributes(%{cron: "0 9 * * *"}))
+
+    assert made["timezone"] == "Europe/Dublin"
+  end
+
   test "S15 scheduled and ad hoc: the instance has its schedule and next start", ctx do
     request(ctx.conn, :post, ctx.path <> "/schedules", attributes(@weekdays))
     {status, _run} = request(ctx.conn, :post, ctx.path <> "/start", %{data: %{attributes: %{}}})

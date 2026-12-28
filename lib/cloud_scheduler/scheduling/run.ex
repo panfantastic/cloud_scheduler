@@ -68,9 +68,22 @@ defmodule CloudScheduler.Scheduling.Run do
       filter expr(instance_id == ^arg(:instance_id) and status in ^@open)
     end
 
+    read :open_in_account do
+      argument :account_id, :uuid, allow_nil?: false
+      filter expr(instance.account_id == ^arg(:account_id) and status in ^@open)
+    end
+
     read :due do
       argument :now, :utc_datetime_usec, allow_nil?: false
       filter expr(status == :running and stop_mode == :at and stop_at <= ^arg(:now))
+    end
+
+    read :next_to_stop do
+      description "The one that stops soonest after `now`."
+      get? true
+      argument :now, :utc_datetime_usec, allow_nil?: false
+      filter expr(status == :running and stop_mode == :at and stop_at > ^arg(:now))
+      prepare build(sort: [stop_at: :asc], limit: 1)
     end
 
     read :to_warn do
@@ -230,6 +243,7 @@ defmodule CloudScheduler.Scheduling.Run do
                     :user_stop,
                     :external_stop,
                     :unmanaged,
+                    :account_off,
                     :gone,
                     :start_failed,
                     :dry_run

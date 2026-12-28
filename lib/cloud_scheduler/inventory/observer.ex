@@ -12,6 +12,9 @@ defmodule CloudScheduler.Inventory.Observer do
   alias CloudScheduler.Scheduling.Reconciler
 
   @doc "Reads one instance, which has its account loaded, from its cloud and saves it."
+  def read(%{account: %{status: status}}) when status != :on,
+    do: {:error, "The account is switched off."}
+
   def read(instance) do
     read_at = Clock.now()
 
@@ -29,7 +32,7 @@ defmodule CloudScheduler.Inventory.Observer do
 
   @doc "Saves a whole region. Instances that weren't returned are gone."
   def region_read(account, region, infos, read_at) do
-    transaction(fn ->
+    transaction(account, fn account ->
       known = known(account, region)
       Enum.each(infos, &save(account, &1, known[&1.external_id], read_at, nil))
 
@@ -43,22 +46,36 @@ defmodule CloudScheduler.Inventory.Observer do
 
   @doc "Saves one instance. `event_at` is the time of the event that led to it, if one did."
   def instance_read(account, info, read_at, event_at \\ nil) do
-    transaction(fn ->
-      save(account, info, known(account, info.region)[info.external_id], read_at, event_at)
+    transaction(account, fn account ->
+      known = known(account, info.region)[info.external_id]
+      save(account, info, known, read_at, since_on(event_at, account))
     end)
   end
 
   @doc "The cloud says that this instance doesn't exist."
   def instance_missing(account, region, external_id, read_at) do
-    transaction(fn ->
+    transaction(account, fn account ->
       if instance = known(account, region)[external_id], do: gone(instance, read_at)
     end)
   end
 
-  defp transaction(fun) do
-    {:ok, _} = Repo.transaction(fun)
+  # What was read just before an account was switched off doesn't count any more.
+  defp transaction(account, fun) do
+    {:ok, _} =
+      Repo.transaction(fn ->
+        account = Inventory.get_account!(account.id)
+        if account.status == :on, do: fun.(account)
+      end)
+
     :ok
   end
+
+  # Events wait in the queue while an account is off. Counting from an old one would stop
+  # an instance as soon as the account is on again.
+  defp since_on(%DateTime{} = event_at, %{status_changed_at: %DateTime{} = on_at}),
+    do: Enum.max([event_at, on_at], DateTime)
+
+  defp since_on(event_at, _account), do: event_at
 
   defp known(account, region) do
     Map.new(Inventory.instances_in_region!(account.id, region), &{&1.external_id, &1})

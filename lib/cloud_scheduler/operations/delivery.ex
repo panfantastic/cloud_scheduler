@@ -10,7 +10,7 @@ defmodule CloudScheduler.Operations.Delivery do
 
   require Logger
 
-  alias CloudScheduler.{Batch, Clock, Operations, Provider, Repo, Settings}
+  alias CloudScheduler.{Batch, Clock, Inventory, Operations, Provider, Repo, Settings}
   alias CloudScheduler.Inventory.Observer
   alias CloudScheduler.Scheduling.Transitions
 
@@ -55,6 +55,8 @@ defmodule CloudScheduler.Operations.Delivery do
          {:ok, {:send, action}} <- decide(id, read) do
       result = apply(Provider, action, [instance])
       record(id, result)
+      # Now it is on its way, which the pages say.
+      Inventory.broadcast_change()
       if result == :ok, do: Observer.read(instance)
     end
 

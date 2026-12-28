@@ -7,13 +7,18 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/accounts"}}
 
-  alias CloudScheduler.{Clock, Inventory}
-  alias CloudScheduler.Inventory.{AccessCheck, Checks, CloudAccount}
+  alias CloudScheduler.{Clock, Inventory, Settings}
+  alias CloudSchedulerWeb.Times
+  alias CloudScheduler.Inventory.{AccessCheck, AccountSwitch, Checks, CloudAccount}
 
+  @unfinished "The check didn't finish. Try again. If this lasts, look in the app's log."
+  @back ", with the schedules and history it had before"
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
   # Typed as text with commas between.
   @lists ["regions", "group_tag_keys"]
+
+  @reached [:name, :account_ref, :role_arn, :sts_external_id, :regions, :event_queue_name]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -22,9 +27,10 @@ defmodule CloudSchedulerWeb.AccountsLive do
     {:ok,
      assign(socket,
        page_title: "Accounts",
-       accounts: Inventory.list_accounts!(),
+       accounts: Inventory.list_kept_accounts!(),
        checking: Checks.running(),
-       checked: %{}
+       checked: %{},
+       still_off: %{}
      )}
   end
 
@@ -37,15 +43,21 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
   defp open(socket, :index, _params), do: assign(socket, account: nil, form: nil)
 
-  defp open(socket, :new, _params) do
-    form = AshPhoenix.Form.for_create(CloudAccount, :create, prepare_params: &split_lists/2)
-    assign(socket, account: nil, form: to_form(form))
-  end
+  defp open(socket, :new, _params), do: assign(socket, account: nil, form: new_form())
 
   defp open(socket, :edit, %{"id" => id}) do
     account = Inventory.get_account!(id)
     form = AshPhoenix.Form.for_update(account, :update, prepare_params: &split_lists/2)
-    assign(socket, account: account, form: to_form(form))
+
+    # Someone may have removed it a moment ago.
+    if account.status == :removed,
+      do: push_patch(assign(socket, account: nil, form: nil), to: ~p"/accounts"),
+      else:
+        assign(socket,
+          account: account,
+          form: to_form(form),
+          due_to_stop: AccountSwitch.due_to_stop(account)
+        )
   end
 
   @impl true
@@ -54,13 +66,15 @@ defmodule CloudSchedulerWeb.AccountsLive do
   end
 
   def handle_event("save", %{"form" => params}, socket) do
-    form = AshPhoenix.Form.validate(socket.assigns.form, params)
+    # For a new account, from the start each time: the number can be another one now.
+    form = if socket.assigns.account, do: socket.assigns.form, else: new_form()
+    form = form |> AshPhoenix.Form.validate(params) |> removed_before(params)
 
     cond do
       socket.assigns.saving ->
         {:noreply, socket}
 
-      changed_meanwhile?(socket.assigns.account) ->
+      changed_meanwhile?(socket.assigns.account || form.source.data) ->
         {:noreply, assign(socket, refused: [@changed])}
 
       form.source.valid? ->
@@ -75,7 +89,28 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
       # Only to show what is wrong.
       true ->
-        {:noreply, socket |> assign(:refused, []) |> submit(params)}
+        {:noreply, socket |> assign(form: form, refused: []) |> submit(params)}
+    end
+  end
+
+  def handle_event("switch_off", _params, socket) do
+    {:noreply, left(socket, AccountSwitch.off(socket.assigns.account))}
+  end
+
+  def handle_event("remove", _params, socket) do
+    {:noreply, left(socket, AccountSwitch.remove(socket.assigns.account))}
+  end
+
+  def handle_event("switch_on", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.accounts, &(&1.id == id and &1.status == :off)) do
+      nil ->
+        {:noreply, socket}
+
+      account ->
+        {:noreply,
+         socket
+         |> update(:still_off, &Map.put(&1, id, :checking))
+         |> start_async({:on, id}, fn -> AccessCheck.run(nil, Map.take(account, @reached)) end)}
     end
   end
 
@@ -86,6 +121,25 @@ defmodule CloudSchedulerWeb.AccountsLive do
     do: {:noreply, check(socket, Enum.filter(socket.assigns.accounts, &(&1.id == id)))}
 
   @impl true
+  def handle_async({:on, id}, result, socket) do
+    account = Inventory.get_account!(id)
+
+    lines =
+      case result do
+        {:ok, :ok} -> []
+        {:ok, {:error, lines}} -> lines
+        {:exit, _logged} -> [@unfinished]
+      end
+
+    # Someone may have removed it, or switched it on, while this was being checked.
+    if lines == [] and account.status == :off, do: AccountSwitch.on(account)
+
+    {:noreply,
+     socket
+     |> update(:still_off, &if(lines == [], do: Map.delete(&1, id), else: Map.put(&1, id, lines)))
+     |> assign(accounts: Inventory.list_kept_accounts!(), checking: Checks.running())}
+  end
+
   def handle_async(:access, {:ok, {this, result, params}}, %{assigns: %{saving: this}} = socket) do
     socket = assign(socket, :saving, nil)
 
@@ -94,7 +148,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
         {:noreply, assign(socket, :refused, lines)}
 
       :ok ->
-        if changed_meanwhile?(socket.assigns.account),
+        if changed_meanwhile?(socket.assigns.account || socket.assigns.form.source.data),
           do: {:noreply, assign(socket, :refused, [@changed])},
           else: {:noreply, submit(socket, params)}
     end
@@ -105,43 +159,76 @@ defmodule CloudSchedulerWeb.AccountsLive do
   def handle_async(:access, {:exit, {:shutdown, :cancel}}, socket), do: {:noreply, socket}
 
   def handle_async(:access, {:exit, _logged}, socket) do
-    lines = ["The check didn't finish. Try again. If this lasts, look in the app's log."]
-    {:noreply, assign(socket, saving: nil, refused: lines)}
+    {:noreply, assign(socket, saving: nil, refused: [@unfinished])}
   end
 
   # Then what was checked wouldn't be what is stored.
   defp changed_meanwhile?(nil), do: false
 
   defp changed_meanwhile?(account) do
-    values = &Map.take(&1, Ash.Resource.Info.action(CloudAccount, :update).accept)
+    values = &Map.take(&1, [:status | Ash.Resource.Info.action(CloudAccount, :update).accept])
     values.(Inventory.get_account!(account.id)) != values.(account)
   end
 
   defp submit(socket, params) do
     case AshPhoenix.Form.submit(socket.assigns.form, params: params) do
       {:ok, account} ->
+        again = if socket.assigns.form.source.source.action.name == :restore, do: @back, else: ""
+
         socket
-        |> put_flash(:info, "#{account.name} is saved.")
+        |> put_flash(:info, "#{account.name} is saved#{again}.")
         |> check([account], :again)
-        |> push_patch(to: ~p"/accounts")
+        |> to_list()
 
       {:error, form} ->
         assign(socket, :form, form)
     end
   end
 
+  defp left(socket, %{name: name, status: status}) do
+    words = if status == :removed, do: "removed", else: "switched off"
+    socket |> put_flash(:info, "#{name} is #{words}.") |> to_list()
+  end
+
+  defp new_form do
+    CloudAccount
+    |> AshPhoenix.Form.for_create(:create, prepare_params: &split_lists/2)
+    |> to_form()
+  end
+
+  defp to_list(socket), do: push_patch(socket, to: ~p"/accounts")
+
+  # An account that was removed is still there, with its history. Adding it takes it up again.
+  defp removed_before(
+         %{source: %{source: %{action: %{name: :create}} = changeset}} = form,
+         params
+       ) do
+    ref = Ash.Changeset.get_attribute(changeset, :account_ref)
+
+    case ref && Inventory.get_account_by_ref!(ref) do
+      %{status: :removed} = account ->
+        account
+        |> AshPhoenix.Form.for_update(:restore, prepare_params: &split_lists/2)
+        |> to_form()
+        |> AshPhoenix.Form.validate(params)
+
+      _other ->
+        form
+    end
+  end
+
+  defp removed_before(form, _params), do: form
+
   # The values as the account would have them.
   defp typed(form) do
     changeset = form.source.source
 
-    Map.new(
-      [:name, :account_ref, :role_arn, :sts_external_id, :regions, :event_queue_name],
-      &{&1, Ash.Changeset.get_attribute(changeset, &1)}
-    )
+    Map.new(@reached, &{&1, Ash.Changeset.get_attribute(changeset, &1)})
   end
 
   # They count as being checked from now, even if one is over before this looks again.
   defp check(socket, accounts, again \\ nil) do
+    accounts = Enum.filter(accounts, &(&1.status == :on))
     if again, do: Checks.start(accounts, again), else: Checks.start(accounts)
     ids = Enum.map(accounts, & &1.id)
 
@@ -155,7 +242,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
     # In this order, so that what a finished check has found is there.
     running = Checks.running()
     broken = Checks.broken()
-    accounts = Inventory.list_accounts!()
+    accounts = Inventory.list_kept_accounts!()
 
     results =
       for account <- accounts,
@@ -166,8 +253,15 @@ defmodule CloudSchedulerWeb.AccountsLive do
     {:noreply,
      socket
      |> assign(accounts: accounts, checking: running)
+     |> count_again()
      |> update(:checked, &(&1 |> Map.merge(results) |> Map.drop(running)))}
   end
+
+  # What the questions say about the account that is open.
+  defp count_again(%{assigns: %{account: nil}} = socket), do: socket
+
+  defp count_again(%{assigns: %{account: account}} = socket),
+    do: assign(socket, :due_to_stop, AccountSwitch.due_to_stop(account))
 
   defp result(_account, true, _timezone),
     do: "The check didn't finish. Try again. If this lasts, look in the app's log."
@@ -234,6 +328,19 @@ defmodule CloudSchedulerWeb.AccountsLive do
     end
   end
 
+  defp left_on([]), do: "Nothing there is due to stop."
+
+  defp left_on(instances) do
+    names = Enum.map(instances, &(&1.name || &1.external_id))
+
+    shown =
+      if length(names) > 6,
+        do: Enum.take(names, 5) ++ ["and #{length(names) - 5} more"],
+        else: names
+
+    "Nothing will stop these any more: #{Enum.join(shown, ", ")}."
+  end
+
   defp joined(value) when is_list(value), do: Enum.join(value, ", ")
   defp joined(value), do: value
 
@@ -245,7 +352,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
         <h1 class="text-2xl font-semibold">Accounts</h1>
         <div class="flex flex-wrap gap-3">
           <button
-            :if={@accounts != []}
+            :if={Enum.any?(@accounts, &(&1.status == :on))}
             id="check-all"
             type="button"
             phx-click="check_all"
@@ -273,6 +380,19 @@ defmodule CloudSchedulerWeb.AccountsLive do
           </div>
           <div class="flex items-center gap-3">
             <button
+              :if={account.status == :off}
+              id={"on-#{account.id}"}
+              type="button"
+              phx-click="switch_on"
+              phx-value-id={account.id}
+              disabled={@still_off[account.id] == :checking}
+              class="btn btn-plain w-36"
+            >
+              {if @still_off[account.id] == :checking, do: "Checking…", else: "Switch on"}
+              <span class="sr-only">{account.name}</span>
+            </button>
+            <button
+              :if={account.status == :on}
               id={"check-#{account.id}"}
               type="button"
               data-role="check"
@@ -292,7 +412,12 @@ defmodule CloudSchedulerWeb.AccountsLive do
           </div>
         </div>
         <%!-- Room for how a check went, and below for a long error, so that nothing moves. --%>
-        <p data-role="checked" aria-live="polite" class="h-7 overflow-y-auto">
+        <p
+          :if={account.status == :on}
+          data-role="checked"
+          aria-live="polite"
+          class="h-7 overflow-y-auto"
+        >
           {@checked[account.id]}
         </p>
 
@@ -308,7 +433,27 @@ defmodule CloudSchedulerWeb.AccountsLive do
           <.detail label="Default Slack channel" value={account.default_slack_channel} />
         </dl>
 
-        <div class="overflow-x-auto">
+        <%!-- Room for why it can't be switched on. --%>
+        <div
+          :if={account.status == :off}
+          data-role="off"
+          aria-live="polite"
+          class="h-36 overflow-y-auto space-y-2"
+        >
+          <p>
+            <b>Switched off.</b>
+            The scheduler does nothing in this account. Once it is switched on, every managed
+            instance that is running there gets a stop time, {Times.length_words(
+              Settings.default_run_minutes()
+            )} from then.
+          </p>
+          <div :if={is_list(@still_off[account.id])} class="text-error">
+            <p class="font-bold">It is still switched off.</p>
+            <p :for={line <- @still_off[account.id]} class="wrap-anywhere">{line}</p>
+          </div>
+        </div>
+
+        <div :if={account.status == :on} class="overflow-x-auto">
           <table class="table table-fixed min-w-4xl [&_tr]:text-base">
             <thead>
               <tr>
@@ -350,9 +495,46 @@ defmodule CloudSchedulerWeb.AccountsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <h1 class="text-2xl font-semibold">
-        {if @account, do: "Edit #{@account.name}", else: "Add account"}
-      </h1>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-2xl font-semibold">
+          {if @account, do: "Edit #{@account.name}", else: "Add account"}
+        </h1>
+        <div :if={@account} class="flex gap-3">
+          <button
+            :if={@account.status == :on}
+            type="button"
+            phx-click={ask("off-modal")}
+            class="btn btn-plain"
+          >
+            Switch off
+          </button>
+          <button type="button" phx-click={ask("remove-modal")} class="btn btn-plain">
+            Remove
+          </button>
+        </div>
+      </div>
+
+      <.confirm_modal
+        :if={@account && @account.status == :on}
+        id="off-modal"
+        title={"Switch off #{@account.name} now?"}
+        confirm={"Switch off #{@account.name}"}
+        on_confirm={JS.push("switch_off")}
+      >
+        The scheduler will do nothing in this account until it is switched on again. {left_on(
+          @due_to_stop
+        )} Its schedules and history are kept.
+      </.confirm_modal>
+      <.confirm_modal
+        :if={@account}
+        id="remove-modal"
+        title={"Remove #{@account.name} now?"}
+        confirm={"Remove #{@account.name}"}
+        on_confirm={JS.push("remove")}
+      >
+        The scheduler will do nothing more in this account. {left_on(@due_to_stop)} Its schedules and
+        history come back if you add the same account number again.
+      </.confirm_modal>
 
       <.form
         for={@form}

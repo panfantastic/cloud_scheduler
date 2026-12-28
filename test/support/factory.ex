@@ -87,7 +87,8 @@ defmodule CloudScheduler.Factory do
 
   @doc "An event arrives for an instance in the main account, and is handled."
   def event_arrives(id, opts \\ []) do
-    event = CloudScheduler.FakeEventSource.event(@main, "eu-west-1", id, opts)
+    {region, opts} = Keyword.pop(opts, :region, "eu-west-1")
+    event = CloudScheduler.FakeEventSource.event(@main, region, id, opts)
     CloudScheduler.FakeEventSource.send_events("queue", [event])
     {:ok, _count} = CloudScheduler.Inventory.Events.handle_batch(queue())
   end

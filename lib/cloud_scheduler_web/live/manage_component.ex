@@ -416,8 +416,13 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   defp stop_sentence(run, assigns) do
     case Transitions.stop_of(run) do
-      :indefinite -> "No stop time. It will stay on until someone stops it."
-      {:at, at} -> "It will stop #{Times.phrase(at, assigns.now, assigns.timezone)}."
+      :indefinite ->
+        "No stop time. It will stay on until someone stops it."
+
+      {:at, at} ->
+        if DateTime.after?(at, assigns.now),
+          do: "It will stop #{Times.phrase(at, assigns.now, assigns.timezone)}.",
+          else: "Its stop is due."
     end
   end
 

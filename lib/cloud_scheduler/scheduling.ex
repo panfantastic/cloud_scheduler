@@ -62,7 +62,15 @@ defmodule CloudScheduler.Scheduling do
         get?: true,
         not_found_error?: false
 
+      define :list_open_runs_in_account, action: :open_in_account, args: [:account_id]
       define :list_due_runs, action: :due, args: [:now]
+
+      define :next_run_to_stop,
+        action: :next_to_stop,
+        args: [:now],
+        get?: true,
+        not_found_error?: false
+
       define :list_runs_to_warn, action: :to_warn, args: [:now, :until]
       define :record_warning, args: [:seen_stop_at]
       define :create_run, action: :create

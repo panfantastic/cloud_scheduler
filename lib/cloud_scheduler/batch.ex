@@ -1,7 +1,8 @@
 defmodule CloudScheduler.Batch do
   @moduledoc """
   Does work that calls the cloud for several instances side by side, so that one
-  slow account doesn't hold up the others. One that goes wrong is logged.
+  slow account doesn't hold up the others, nor what the pages show of them. One that
+  goes wrong is logged.
   """
 
   require Logger
@@ -21,12 +22,11 @@ defmodule CloudScheduler.Batch do
       on_timeout: :kill_task
     )
     |> Stream.run()
-
-    Inventory.broadcast_change()
   end
 
   defp safely(item, fun) do
     fun.(item)
+    Inventory.broadcast_change()
   catch
     kind, reason ->
       Logger.error("Work failed: " <> Exception.format(kind, reason, __STACKTRACE__))

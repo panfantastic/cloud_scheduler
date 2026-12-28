@@ -9,6 +9,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   @doc "What the list and the controls need to know about an instance."
   def details do
     [
+      account: [:region_statuses],
       open_run: [:power_actions],
       schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
     ]
@@ -24,6 +25,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   end
 
   attr :instance, :map, required: true
+  attr :mark?, :boolean, default: true, doc: "whether to say here that AWS can't be read"
 
   def state(assigns) do
     assigns = assign(assigns, :state, shown_state(assigns.instance))
@@ -49,9 +51,28 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       >
         <.icon name="hero-exclamation-circle" class="size-5" />
       </span>
+      <.unreachable :if={@mark? and unreachable?(@instance)} />
     </span>
     """
   end
+
+  def unreachable(assigns) do
+    ~H"""
+    <span
+      data-role="unreachable"
+      role="img"
+      aria-label="Can't reach AWS, so this may be out of date"
+      title="Can't reach AWS, so this may be out of date"
+      class="text-amber-700 dark:text-amber-300"
+    >
+      <.icon name="hero-exclamation-triangle" class="size-5" />
+    </span>
+    """
+  end
+
+  @doc "Whether the last try to read the instance's region failed."
+  def unreachable?(%{account: account, region: region}),
+    do: Enum.any?(account.region_statuses, &(&1.region == region and &1.last_error != nil))
 
   # AWS can accept a start or stop and still report the old state for a while.
   defp shown_state(%{open_run: run, observed_state: observed}) do

@@ -532,6 +532,33 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> assert_has("#outcome", text: "i-1 has stopped.")
   end
 
+  test "S50 adding to ∞: it asks first, and says when it will stop", %{conn: conn} do
+    start(%{stop_mode: :indefinite})
+
+    conn =
+      conn
+      |> manage()
+      |> assert_has("#choice-keep:checked")
+      |> in_panel(&click_button(&1, "More hours"))
+      |> save()
+      |> assert_has("dialog[open]", text: "i-1 is set to keep on.")
+      |> assert_has("dialog[open]", text: "It will now stop today at 12:00, 2 hours from now.")
+      |> assert_has("dialog[open] button:focus", text: "Cancel")
+      |> screenshot("s50_asked.png")
+      |> within("dialog[open]", &click_button(&1, "Cancel"))
+      |> refute_has("dialog[open]")
+      |> refute_has("#outcome")
+
+    assert open_run("i-1").stop_mode == :indefinite
+
+    conn
+    |> save()
+    |> within("dialog[open]", &click_button(&1, "Save stop time"))
+    |> assert_has("#outcome", text: "It will stop today at 12:00.")
+
+    assert open_run("i-1").stop_at == utc("17:00")
+  end
+
   test "S46 minutes for testing: only when the setting is on", %{conn: conn} do
     conn
     |> manage()
@@ -650,6 +677,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> choice("Add hours")
     |> assert_has("#sentence", text: "It will stop today at 11:00.")
     |> save()
+    |> within("dialog[open]", &click_button(&1, "Save stop time"))
     |> assert_has("#{@row} [data-role=stop]", text: "today at 11:00")
 
     assert open_run("i-1").stop_at == utc("16:00")

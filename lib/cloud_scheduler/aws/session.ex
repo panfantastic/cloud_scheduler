@@ -27,9 +27,15 @@ defmodule CloudScheduler.AWS.Session do
   @doc "Forgets every role's credentials."
   def reset, do: :ets.delete_all_objects(@table)
 
+  @doc "Forgets the credentials of one account's role, so that the next call gets new ones."
+  def renew(account) do
+    :ets.delete(@table, key(account))
+    :ok
+  end
+
   @doc "A client that acts as the account's role in one region."
   def for_account(account, region) do
-    key = {account.role_arn, account.sts_external_id}
+    key = key(account)
 
     with nil <- cached(key),
          {:ok, credentials, expires_at} <- assume(account, region) do
@@ -59,6 +65,8 @@ defmodule CloudScheduler.AWS.Session do
 
   # Loaded only in production. See mix.exs.
   defp own_credentials, do: apply(:aws_credentials, :get_credentials, [])
+
+  defp key(account), do: {account.role_arn, account.sts_external_id}
 
   defp cached(key) do
     with [{^key, credentials, expires_at}] <- :ets.lookup(@table, key),

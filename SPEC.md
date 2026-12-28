@@ -275,12 +275,12 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 1. **Instances** (home): grouped by tags as described below, with search and a filter for each grouping tag. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, and one Manage button. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
-3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed".
+3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
 - The name, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
-- **Stop now**, always there and disabled while the instance is off. It opens a question over the page, "Stop db-1 now?", with **Stop db-1** and **Cancel**. The question never opens over the Stop now button, so a double click can't answer it. Focus starts on Cancel, Escape cancels, and clicking next to it does nothing. Removing a schedule asks in the same way.
+- **Stop now**, always there and disabled while the instance is off. It opens a question over the page, "Stop db-1 now?", with **Stop db-1** and **Cancel**. The question never opens over the Stop now button, so a double click can't answer it. Focus starts on Cancel, Escape cancels, and clicking next to it does nothing. Removing a schedule asks in the same way, and so does adding hours to an instance that is kept on: "It is set to keep on. It will now stop today at 23:10, 3 hours from now." Cancel leaves it kept on.
 - Four choices, always all shown:
   1. **Follow the schedule.** Disabled when no scheduled time is under way, and then says when the next one starts, or "No schedule".
   2. **Add hours** to the current stop, or counted from now if there is none. When stopped, **For some hours** from now, starting at the default length.
@@ -300,6 +300,8 @@ Opening an instance selects the choice that matches its current stop. Using a co
 - A second click does nothing.
 
 **The state** is what AWS last reported, with one exception. From when AWS accepts a start until it reports a change, the state is "Starting", and in the same way "Stopping" after a stop, here and in the list. A dry run never shows either.
+
+**When AWS can't be read** for an account or a region, whatever the reason, every instance in it has a warning symbol next to its state in the list, unlike the one for a failed start or stop. The panel has it too, and says "Can't reach AWS. This is how it was today at 22:05." and the list says so once at the top, for the whole region. Everyone sees this, without the details of the account. It goes away when reading works again.
 
 **Minutes for testing:** with `MINUTES_FOR_TESTING` set to `true`, the second choice is **Add minutes** or **For some minutes**. It starts at 5 minutes and goes up and down by 1. It is off by default.
 
@@ -481,6 +483,9 @@ Database tests run one at a time, because SQLite allows one writer.
 | S45 starting and stopping | AWS accepts a start or stop, but still reports the old state | The user looks at the list or the panel | They say "Starting" or "Stopping". After a refusal, or in a dry run, they don't. With no events, the new state shows within about a minute of AWS reporting it | D, U |
 | S46 minutes for testing | `MINUTES_FOR_TESTING` is `true`, or not set | A user opens an instance | It offers minutes in steps of 1, or hours | U |
 | S47 last update | An account that is only polled, and one with events | Someone opens the Accounts page | Each region shows when the app last heard from AWS, and whether that was by polling or from EventBridge | U |
+| S48 check now | Two accounts, one with a role that can't be assumed | Someone presses Check on one, or Check all, more than once | Each account checked gets new credentials and one poll of every region, and shows how it went. The others aren't touched, and nothing on the page moves | D, U |
+| S49 can't be read | A region that can't be read, and one that can | Someone who can't open the accounts looks at the list and the panel | Only the instances in the first have the warning symbol, with the time they were last read and no account details. It clears when reading works again, and no row moves | U |
+| S50 adding to ∞ | An instance that is kept on | A user adds hours or minutes and saves | They are asked first, with the time it will stop, counted from now. Nothing changes until they confirm, and Cancel leaves it kept on | U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -498,7 +503,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S47 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S50 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from another region: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

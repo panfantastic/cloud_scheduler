@@ -409,6 +409,20 @@ defmodule CloudSchedulerWeb.ManageComponent do
     end
   end
 
+  # Hours can't be added to no stop time, so they count from now.
+  defp ends_keep_on?(form, instance),
+    do: form.mode == :on and form.choice == "hours" and current_stop(instance) == :indefinite
+
+  defp from_now_words(%{form: form, instance: instance, name: name} = assigns) do
+    kept = if current_stop(instance) == :indefinite, do: "#{name} is set to keep on. "
+
+    case target(%{form | choice: "hours"}, assigns) do
+      {:at, at} ->
+        "#{kept}It will now stop #{Times.phrase(at, assigns.now, assigns.timezone)}, " <>
+          "#{Times.length_words(form.minutes)} from now."
+    end
+  end
+
   # The main button says what it does.
   defp button_words(%{mode: :on}, _assigns), do: "Save stop time"
 
@@ -454,7 +468,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
       </.dynamic_tag>
 
       <div class="flex flex-wrap items-center content-start gap-x-5 min-h-7 max-sm:min-h-14 mt-1">
-        <.state instance={@instance} />
+        <.state instance={@instance} mark?={false} />
         <.stop instance={@instance} now={@now} timezone={@timezone} />
         <span :if={!@instance.open_run && !@instance.power_error && next_start(@instance)}>
           Next start: {Times.phrase(next_start(@instance), @now, @timezone)}
@@ -470,6 +484,16 @@ defmodule CloudSchedulerWeb.ManageComponent do
         Anyone using it will lose their connection.
       </.confirm_modal>
 
+      <.confirm_modal
+        id={"keep-modal-#{@instance.id}"}
+        title={"Give #{@name} a stop time?"}
+        confirm="Save stop time"
+        kind="btn-primary"
+        on_confirm={JS.push("save", value: %{mode: @form.mode}, target: @myself)}
+      >
+        {from_now_words(assigns)}
+      </.confirm_modal>
+
       <div class="grid">
         <%!-- Out of sight they still take their space, so that nothing around them moves. --%>
         <div
@@ -477,6 +501,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
           inert={@done != nil}
         >
           <div id="notice" aria-live="polite" class="h-14 mt-1 mb-2 overflow-y-auto">
+            <p :if={unreachable?(@instance)}>
+              <.unreachable />
+              Can't reach AWS. This is how it was {Times.phrase(
+                @instance.last_seen_at,
+                @now,
+                @timezone
+              )}.
+            </p>
             <%= cond do %>
               <% @instance.power_error -> %>
                 <p class="text-error wrap-anywhere">
@@ -486,7 +518,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 <p class="text-error wrap-anywhere">
                   Nobody could be warned on Slack about this stop. {@instance.open_run.warn_error}.
                 </p>
-              <% @instance.schedules != [] -> %>
+              <% @instance.schedules != [] and not unreachable?(@instance) -> %>
                 <p class="text-base-content/70">
                   {if @on?, do: "Changing the stop time", else: "Turning it on now"} does not change the schedule.
                 </p>
@@ -565,9 +597,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
             <button
               id="save"
               type="button"
-              phx-click="save"
-              phx-value-mode={@form.mode}
-              phx-target={@myself}
+              phx-click={
+                if ends_keep_on?(@form, @instance),
+                  do: ask("keep-modal-#{@instance.id}"),
+                  else: JS.push("save", value: %{mode: @form.mode}, target: @myself)
+              }
               class="btn btn-primary settle w-full max-w-88"
               disabled={@stopping? and @form.mode == :off}
             >

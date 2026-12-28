@@ -35,6 +35,9 @@ defmodule CloudScheduler.AWS.EC2Provider do
   end
 
   @impl true
+  def renew_credentials(account), do: Session.renew(account)
+
+  @impl true
   def start(instance), do: power(instance, &AWS.EC2.start_instances/3)
 
   @impl true

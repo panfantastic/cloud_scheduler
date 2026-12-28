@@ -105,6 +105,29 @@ defmodule CloudScheduler.AWS.EC2ProviderTest do
     assert assumed.() == 2
   end
 
+  test "S48 check now: new credentials, for that role only", %{account: account} do
+    other = account(name: "Other", account_ref: "222222222222")
+
+    FakeAwsHttp.answer(fn
+      %{action: "AssumeRole"} -> role("ROLE")
+      _ -> reservations([])
+    end)
+
+    read = fn ->
+      for a <- [account, other], do: {:ok, []} = EC2Provider.list_instances(a, "eu-west-1")
+    end
+
+    read.()
+    EC2Provider.renew_credentials(account)
+    read.()
+
+    assert for(
+             %{action: "AssumeRole"} = request <- FakeAwsHttp.requests(),
+             do: request.input["RoleArn"]
+           ) ==
+             [account.role_arn, other.role_arn, account.role_arn]
+  end
+
   test "says what went wrong", %{account: account} do
     one = %{external_id: "i-1", region: "eu-west-1", account: account}
 

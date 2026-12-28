@@ -9,7 +9,7 @@ defmodule CloudScheduler.Inventory.Poller do
 
   require Logger
 
-  alias CloudScheduler.{Clock, Inventory, Provider, Settings}
+  alias CloudScheduler.{Clock, Inventory, Provider, Repo, Settings}
   alias CloudScheduler.Inventory.Observer
 
   @concurrency 8
@@ -27,6 +27,14 @@ defmodule CloudScheduler.Inventory.Poller do
 
   @doc "Polls every region. Done when the app starts."
   def poll_all, do: poll(regions())
+
+  @doc "Polls one account's regions, with new credentials."
+  def check(account) do
+    Provider.renew_credentials(account)
+    poll_account(account)
+  end
+
+  def poll_account(account), do: poll(for region <- account.regions, do: {account, region})
 
   defp regions do
     for account <- Inventory.list_accounts!(), region <- account.regions, do: {account, region}
@@ -74,7 +82,7 @@ defmodule CloudScheduler.Inventory.Poller do
 
   defp save(account, region, {:ok, {:ok, infos}}, read_at) do
     :ok = Observer.region_read(account, region, infos, read_at)
-    Inventory.record_poll!(account.id, region, read_at, nil)
+    record(account, region, read_at, nil)
   end
 
   defp save(account, region, failure, read_at) do
@@ -85,6 +93,19 @@ defmodule CloudScheduler.Inventory.Poller do
       end
 
     Logger.warning("Can't read #{account.name} #{region}: #{error}")
-    Inventory.record_poll!(account.id, region, read_at, error)
+    record(account, region, read_at, error)
+  end
+
+  # Two polls of a region can overlap when someone asks for one. The later one counts.
+  defp record(account, region, read_at, error) do
+    {:ok, _} =
+      Repo.transaction(fn ->
+        statuses = Inventory.get_account!(account.id, load: :region_statuses).region_statuses
+        later? = &(&1.last_polled_at != nil and DateTime.after?(&1.last_polled_at, read_at))
+
+        unless Enum.any?(statuses, &(&1.region == region and later?.(&1))) do
+          Inventory.record_poll!(account.id, region, read_at, error)
+        end
+      end)
   end
 end

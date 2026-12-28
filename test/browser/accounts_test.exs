@@ -58,6 +58,89 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     |> screenshot("s47_last_update.png")
   end
 
+  test "S48 check now: each account says how it went, and nothing moves", %{conn: conn} do
+    account(name: "Broken", regions: ["eu-west-1", "eu-west-2"])
+    account(name: "Working", account_ref: "222222222222")
+    at("15:00")
+    Tick.start()
+    cloud_instance("i-2", account_ref: "222222222222")
+    FakeProvider.fail([account_ref: "111111111111", region: "eu-west-2"], "AccessDenied")
+    at("15:01")
+    broken = ~s([data-account="111111111111"])
+    working = ~s([data-account="222222222222"])
+
+    conn = conn |> visit("/accounts") |> assert_has("[data-phx-main].phx-connected")
+    before = places(conn)
+    FakeProvider.hold(:list_instances)
+
+    conn =
+      conn
+      |> click_button("Check Working")
+      |> assert_has("#{working} [data-role=check]", text: "Checking")
+      |> refute_has("#{broken} [data-role=check]", text: "Checking")
+
+    assert places(conn) == before
+    FakeProvider.release()
+
+    conn =
+      conn
+      |> assert_has("#{working} [data-role=checked]", text: "Every region answered.")
+      |> refute_has("#{broken} [data-role=checked]", text: "Checked")
+
+    assert seen("i-2")
+
+    conn =
+      conn
+      |> click_button("Check all")
+      |> assert_has("#{broken} [data-role=checked]", text: "Can't read eu-west-2.")
+      |> assert_has("#{broken} [data-region=eu-west-2]", text: "AccessDenied")
+      |> assert_has("#{working} [data-role=checked]", text: "Every region answered.")
+      |> screenshot("s48_check_all.png")
+
+    assert places(conn) == before
+  end
+
+  test "S48 check now: one that never finishes says so", %{conn: conn} do
+    account(name: "Main")
+    Tick.start()
+    FakeProvider.hold(:list_instances)
+
+    conn =
+      conn
+      |> visit("/accounts")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> click_button("Check Main")
+      |> assert_has("[data-role=check]", text: "Checking")
+
+    for pid <- Task.Supervisor.children(CloudScheduler.TaskSupervisor),
+        do: Process.exit(pid, :kill)
+
+    conn
+    |> assert_has("[data-role=checked]", text: "The check didn't finish. Try again.")
+    |> screenshot("s48_not_finished.png")
+
+    FakeProvider.release()
+  end
+
+  # Where every button, link and row is.
+  defp places(conn) do
+    test = self()
+
+    evaluate(
+      conn,
+      """
+      [...document.querySelectorAll("main button, main a, main h2, main tr")]
+        .map(el => el.getBoundingClientRect())
+        .map(r => [r.x, r.y + window.scrollY, r.width, r.height].map(Math.round))
+      """,
+      &send(test, {:places, &1})
+    )
+
+    assert_receive {:places, places}
+    assert length(places) >= 8
+    places
+  end
+
   test "S32 accounts are restricted: others get no link and an explanation", %{conn: conn} do
     account()
     put_setting(:account_admin_emails, ["boss@example.com"])

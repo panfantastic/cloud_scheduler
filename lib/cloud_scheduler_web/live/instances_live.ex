@@ -130,11 +130,27 @@ defmodule CloudSchedulerWeb.InstancesLive do
     end
   end
 
+  # Short enough to stay in the space that is kept for it.
   defp problems(accounts) do
-    for account <- accounts,
-        status <- account.region_statuses,
-        status.last_error != nil and status.region in account.regions,
-        do: "#{account.name} #{status.region}"
+    accounts
+    |> Enum.flat_map(fn account ->
+      case for(
+             s <- account.region_statuses,
+             s.last_error,
+             s.region in account.regions,
+             do: s.region
+           ) do
+        failed when length(failed) > 1 and length(failed) == length(account.regions) ->
+          [account.name]
+
+        failed ->
+          Enum.map(failed, &"#{account.name} #{&1}")
+      end
+    end)
+    |> case do
+      [_, _, _, _ | _] = many -> Enum.take(many, 2) ++ ["#{length(many) - 2} more"]
+      few -> few
+    end
   end
 
   defp text(value) when is_binary(value), do: value
@@ -154,7 +170,12 @@ defmodule CloudSchedulerWeb.InstancesLive do
       <%!-- Room for the warning, so that the list stays where it is. --%>
       <div class="flex flex-wrap items-center gap-x-8 min-h-20">
         <h1 class="text-2xl font-bold">Instances</h1>
-        <div :if={@problems != []} id="problems" role="alert" class="alert alert-warning">
+        <div
+          :if={@problems != []}
+          id="problems"
+          role="alert"
+          class="alert alert-warning flex-1 basis-80 max-w-fit"
+        >
           <.icon name="hero-exclamation-triangle" class="size-5" />
           <span>
             Can't read {Enum.join(@problems, ", ")}, so what is shown there may be out of date.

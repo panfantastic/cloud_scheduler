@@ -16,7 +16,8 @@ defmodule CloudScheduler.Application do
         {Phoenix.PubSub, name: CloudScheduler.PubSub},
         {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
         {Finch, name: CloudScheduler.Finch},
-        CloudScheduler.AWS.Session
+        CloudScheduler.AWS.Session,
+        CloudScheduler.Inventory.Checks
       ] ++
         demo() ++
         Enum.map(

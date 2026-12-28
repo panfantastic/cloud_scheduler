@@ -7,8 +7,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
   on_mount {CloudSchedulerWeb.SignIn, :account_admin}
 
-  alias CloudScheduler.Inventory
-  alias CloudScheduler.Inventory.CloudAccount
+  alias CloudScheduler.{Clock, Inventory}
+  alias CloudScheduler.Inventory.{Checks, CloudAccount}
 
   # Typed as text with commas between.
   @lists ["regions", "group_tag_keys"]
@@ -16,7 +16,14 @@ defmodule CloudSchedulerWeb.AccountsLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Inventory.subscribe()
-    {:ok, assign(socket, page_title: "Accounts", accounts: Inventory.list_accounts!())}
+
+    {:ok,
+     assign(socket,
+       page_title: "Accounts",
+       accounts: Inventory.list_accounts!(),
+       checking: Checks.running(),
+       checked: %{}
+     )}
   end
 
   @impl true
@@ -55,9 +62,50 @@ defmodule CloudSchedulerWeb.AccountsLive do
     end
   end
 
+  def handle_event("check_all", _params, socket),
+    do: {:noreply, check(socket, socket.assigns.accounts)}
+
+  def handle_event("check", %{"id" => id}, socket),
+    do: {:noreply, check(socket, Enum.filter(socket.assigns.accounts, &(&1.id == id)))}
+
+  # They count as being checked from now, even if one is over before this looks again.
+  defp check(socket, accounts) do
+    Checks.start(accounts)
+    ids = Enum.map(accounts, & &1.id)
+
+    socket
+    |> update(:checking, &Enum.uniq(&1 ++ ids))
+    |> update(:checked, &Map.drop(&1, ids))
+  end
+
   @impl true
   def handle_info(:inventory_changed, socket) do
-    {:noreply, assign(socket, :accounts, Inventory.list_accounts!())}
+    # In this order, so that what a finished check has found is there.
+    running = Checks.running()
+    broken = Checks.broken()
+    accounts = Inventory.list_accounts!()
+
+    results =
+      for account <- accounts,
+          account.id in (socket.assigns.checking -- running),
+          into: %{},
+          do: {account.id, result(account, account.id in broken, socket.assigns.timezone)}
+
+    {:noreply,
+     socket
+     |> assign(accounts: accounts, checking: running)
+     |> update(:checked, &(&1 |> Map.merge(results) |> Map.drop(running)))}
+  end
+
+  defp result(_account, true, _timezone), do: "The check didn't finish. Try again."
+
+  defp result(account, false, timezone) do
+    time = Clock.now() |> DateTime.shift_zone!(timezone) |> Calendar.strftime("%H:%M")
+
+    case for(%{error: error} = region when error != nil <- regions(account), do: region.region) do
+      [] -> "Checked at #{time}. Every region answered."
+      failed -> "Checked at #{time}. Can't read #{joined(failed)}."
+    end
   end
 
   defp split_lists(params, _phase) do
@@ -108,7 +156,18 @@ defmodule CloudSchedulerWeb.AccountsLive do
     <Layouts.app flash={@flash} current_user={@current_user}>
       <div class="flex items-center justify-between">
         <h1 class="text-2xl font-semibold">Accounts</h1>
-        <.button variant="primary" patch={~p"/accounts/new"}>Add account</.button>
+        <div class="flex flex-wrap gap-3">
+          <button
+            :if={@accounts != []}
+            id="check-all"
+            type="button"
+            phx-click="check_all"
+            class="btn btn-plain"
+          >
+            Check all
+          </button>
+          <.button variant="primary" patch={~p"/accounts/new"}>Add account</.button>
+        </div>
       </div>
 
       <p :if={@accounts == []} class="text-base-content/70">No accounts yet.</p>
@@ -125,14 +184,31 @@ defmodule CloudSchedulerWeb.AccountsLive do
               {String.upcase(to_string(account.provider))} {account.account_ref}
             </p>
           </div>
-          <.link
-            patch={~p"/accounts/#{account.id}/edit"}
-            class="link text-sm"
-            aria-label={"Edit #{account.name}"}
-          >
-            Edit
-          </.link>
+          <div class="flex items-center gap-5">
+            <button
+              id={"check-#{account.id}"}
+              type="button"
+              data-role="check"
+              phx-click="check"
+              phx-value-id={account.id}
+              class="btn btn-plain w-36"
+            >
+              {if account.id in @checking, do: "Checking…", else: "Check"}
+              <span class="sr-only">{account.name}</span>
+            </button>
+            <.link
+              patch={~p"/accounts/#{account.id}/edit"}
+              class="link text-sm"
+              aria-label={"Edit #{account.name}"}
+            >
+              Edit
+            </.link>
+          </div>
         </div>
+        <%!-- Room for how a check went, and below for a long error, so that nothing moves. --%>
+        <p data-role="checked" aria-live="polite" class="h-7 overflow-y-auto">
+          {@checked[account.id]}
+        </p>
 
         <dl class="grid sm:grid-cols-[12rem_1fr] gap-x-4 gap-y-1 text-sm">
           <.detail label="Role" value={account.role_arn} />
@@ -143,12 +219,12 @@ defmodule CloudSchedulerWeb.AccountsLive do
         </dl>
 
         <div class="overflow-x-auto">
-          <table class="table table-sm">
+          <table class="table table-fixed min-w-4xl [&_tr]:text-base">
             <thead>
               <tr>
-                <th>Region</th>
-                <th>Last update</th>
-                <th>How</th>
+                <th class="w-36">Region</th>
+                <th class="w-60">Last update</th>
+                <th class="w-40">How</th>
                 <th>Last error</th>
               </tr>
             </thead>
@@ -163,7 +239,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
                 </td>
                 <td data-role="source">{region.source}</td>
                 <td data-role="error" class="text-error whitespace-normal break-words">
-                  {region.error}
+                  <div class="h-18 flex overflow-y-auto">
+                    <span class="my-auto">{region.error}</span>
+                  </div>
                 </td>
               </tr>
             </tbody>

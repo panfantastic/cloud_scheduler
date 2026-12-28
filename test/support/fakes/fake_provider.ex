@@ -69,14 +69,19 @@ defmodule CloudScheduler.FakeProvider do
     Agent.update(__MODULE__, &put_in(&1.lags[call], minutes))
   end
 
-  @doc "Makes a call wait for its answer until `release/0`, as when the cloud is slow."
-  def hold(call), do: Agent.update(__MODULE__, &%{&1 | held: call})
+  @doc """
+  Makes a call wait for its answer until `release/0`, as when the cloud is slow. With an
+  `account_ref`, only in that account.
+  """
+  def hold(call, account_ref \\ nil),
+    do: Agent.update(__MODULE__, &%{&1 | held: {call, account_ref}})
+
   def release, do: Agent.update(__MODULE__, &%{&1 | held: nil})
 
-  defp wait_while_held(call) do
-    if Agent.get(__MODULE__, & &1.held) == call do
+  defp wait_while_held(call, account_ref) do
+    if Agent.get(__MODULE__, & &1.held) in [{call, nil}, {call, account_ref}] do
       Process.sleep(5)
-      wait_while_held(call)
+      wait_while_held(call, account_ref)
     end
   end
 
@@ -105,6 +110,10 @@ defmodule CloudScheduler.FakeProvider do
   def get_instance(instance) do
     call_instance(:get_instance, instance, fn entry, state -> {{:ok, entry.info}, state} end)
   end
+
+  @impl true
+  def renew_credentials(account),
+    do: call(:renew_credentials, account.account_ref, nil, nil, &{:ok, &1})
 
   @impl true
   def start(instance), do: power(:start, instance, :running)
@@ -142,7 +151,7 @@ defmodule CloudScheduler.FakeProvider do
   end
 
   defp call(name, account_ref, region, instance_id, fun) do
-    wait_while_held(name)
+    wait_while_held(name, account_ref)
     now = Clock.now()
 
     record = %{

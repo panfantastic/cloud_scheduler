@@ -33,6 +33,9 @@ defmodule CloudScheduler.Provider do
   @doc "Like the callback of the same name, on the cloud in use."
   def stop(instance), do: call(:stop, [instance])
 
+  @doc "Like the callback of the same name, on the cloud in use."
+  def renew_credentials(account), do: call(:renew_credentials, [account])
+
   # A library that breaks is one more way for a call to fail.
   defp call(name, args) do
     apply(impl(), name, args)
@@ -45,6 +48,9 @@ defmodule CloudScheduler.Provider do
   @callback get_instance(instance()) :: {:ok, InstanceInfo.t()} | error()
   @callback start(instance()) :: :ok | error()
   @callback stop(instance()) :: :ok | error()
+
+  @doc "Forgets any credentials kept for the account, so that the next call gets new ones."
+  @callback renew_credentials(account()) :: :ok | error()
 
   @doc "The cloud in use: `EC2Provider`, or a fake in development and tests."
   def impl, do: Application.fetch_env!(:cloud_scheduler, :provider)

@@ -131,4 +131,57 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
     |> click_link("See what went wrong")
     |> assert_has("[data-region=eu-west-1]", text: "RequestLimitExceeded: slow down")
   end
+
+  test "S49 can't be read: the instances are marked, for everyone", %{conn: conn} do
+    put_setting(:account_admin_emails, [])
+    account(regions: ["eu-west-1", "eu-west-2", "eu-west-3", "eu-north-1", "eu-south-1"])
+    cloud_instance("i-1", state: :running)
+    cloud_instance("i-2", region: "eu-west-2")
+    at("15:00")
+    Tick.start()
+    mark = "[data-role=unreachable]"
+
+    conn =
+      conn |> open() |> click_link("Manage i-1") |> assert_has("#choices") |> refute_has(mark)
+
+    conn = place(conn, :before)
+
+    for region <- ["eu-west-1", "eu-west-3", "eu-north-1", "eu-south-1"] do
+      FakeProvider.fail([region: region], "Can't assume arn:aws:iam::111111111111:role/x")
+    end
+
+    at("15:07")
+    Inventory.Poller.poll_all()
+
+    conn =
+      conn
+      |> assert_has("#{row("i-1")} #{mark}")
+      |> assert_has("#{row("i-1")}", text: "Running")
+      |> refute_has("#{row("i-2")} #{mark}")
+      |> assert_has("#manage #{mark}")
+      |> assert_has("#notice", text: "Can't reach AWS. This is how it was today at 15:00.")
+      |> refute_has("body", text: "role/x")
+      |> screenshot("s49_cannot_be_read.png")
+      |> place(:after)
+
+    assert_receive {:before, places}
+    assert_receive {:after, ^places}
+
+    FakeProvider.recover()
+    Inventory.Poller.poll_all()
+    conn |> refute_has(mark) |> assert_has("#{row("i-1")}", text: "Running")
+  end
+
+  defp place(conn, name) do
+    test = self()
+
+    evaluate(
+      conn,
+      """
+      [...document.querySelectorAll("[data-instance] a, #manage button, #manage input")]
+        .map(el => el.getBoundingClientRect()).map(r => [r.x, r.y].map(Math.round))
+      """,
+      &send(test, {name, &1})
+    )
+  end
 end

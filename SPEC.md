@@ -194,7 +194,7 @@ If reading a region fails, nothing in it is marked `gone` or `external_stop`.
 
 ### The one-minute tick
 
-These steps run every minute, never two of the same step at once. Steps 2 to 4 also run in between, as soon as a stop or a scheduled start is due, and every 10 seconds while AWS is still starting or stopping something. One supervised process runs those, and another polls and warns, so that polling never delays a stop. An account that is slow to answer a start or stop can still hold up others that are due just then, until AWS calls time out. They work from the database, and call AWS only when there is something to do:
+These steps run every minute, never two of the same step at once. Steps 2 to 4 also run in between, as soon as a stop or a scheduled start is due, and every 10 seconds while AWS is still starting or stopping something. They run for each account by itself (see "One branch for each account" below), and polling doesn't wait for starts and stops, nor the other way round. They work from the database, and call AWS only when there is something to do:
 
 1. **Poll** regions whose quiet period has passed.
 2. **Fire** schedules that are due.
@@ -203,6 +203,15 @@ These steps run every minute, never two of the same step at once. Steps 2 to 4 a
 5. **Warn** about stops that are near. **[P]** This gets at most 30 seconds.
 
 All state lives in the database, so a restart loses nothing.
+
+### One branch for each account
+
+Each account that is on has a supervisor of its own in the app's supervision tree, and all of them run at the same time. Below it are three processes: one polls and warns, one starts and stops, and one keeps a listener for each of the account's queues.
+
+- An account that is slow, times out or crashes doesn't delay or restart any other. One that keeps crashing is tried again every 5 seconds.
+- Adding an account or switching it on starts its branch, and switching it off or removing it ends the branch. Neither needs a restart of the app.
+- SQLite has one writer, so accounts take turns there. AWS is therefore never called inside a database transaction.
+- **[P]** A central queue belongs to no account, so it has a listener outside the branches. Its messages are handled one after the other, so there a slow account can delay another's events, but never its polls, starts or stops.
 
 ### Starting
 
@@ -401,7 +410,7 @@ The app uses Ash (Elixir) domains, with the provider and notifier as plain behav
 | Database | **[P]** SQLite through `ash_sqlite` 0.3 |
 | AWS | **[P]** `aws` 1.0 (aws-elixir) for EC2, STS and SQS, with `aws_credentials` 1.1 for the instance's own role |
 | Cron parsing | **[P]** `crontab` 1.2, with time zones from `tz` 0.28 |
-| Background work | **[P]** One supervised process for the tick and one per queue. No job queue |
+| Background work | A supervisor for each account, with processes for polling, for starts and stops, and for its queues. No job queue |
 
 - **Why SQLite:** one copy of the app, a trickle of writes and a few users don't need a database server. The cost is that `ash_sqlite` is before 1.0 and has no row locks, which this design doesn't need.
 - **SQLite settings:** turn on write transactions, use `pool_size: 1` for the writing repo, and keep `busy_timeout` above `timeout`. [ash_sqlite guidance](https://ash-sqlite.hexdocs.pm/transactions.md).
@@ -537,6 +546,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S58 removed | An account with schedules and history | An admin removes it, and later adds the same number again | They are asked first. It is gone from every list, and comes back with its schedules and history | D, U |
 | S59 a region's own time | Instances in regions the app knows, and one it doesn't | Someone adds a schedule | The time zone starts out as the region's own, or as the fallback, and the editor says why. Another can be chosen, nothing moves, and saved schedules keep theirs | D, U |
 | S60 on time | A stop and a scheduled start that are due between two ticks, and another account that is slow | Their time comes | They are sent then and not at the next tick. The page says "Stopping" or "Starting" as soon as AWS accepts, and until then that the stop is due | D, U |
+| S61 a slow account | Several accounts, one of which doesn't answer or crashes | Stops, starts and polls come due in all of them | The others go out on time, and are polled. The slow one catches up when it answers, and only a crashed one is restarted | D |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -554,7 +564,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S60 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S61 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

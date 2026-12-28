@@ -2,14 +2,15 @@ defmodule CloudScheduler.Tick do
   @moduledoc """
   The work done every minute, in two parts that don't wait for each other in the app:
   `watch/0` polls and warns, and `look/0` starts and stops what is due. `look/0` also runs
-  in between, just when something is due. `CloudScheduler.Ticker` runs them.
+  in between, just when something is due.
 
-  Tests call them, or `run/0`, which does all of it in order.
+  In the app each account does both by itself: see `CloudScheduler.AccountWorker`. Tests
+  call them for every account, or `run/0`, which does all of it in order.
   """
 
   require Logger
 
-  alias CloudScheduler.{Clock, Operations, Scheduling}
+  alias CloudScheduler.{Clock, Inventory, Operations, Scheduling}
   alias CloudScheduler.Inventory.Poller
   alias CloudScheduler.Operations.Delivery
   alias CloudScheduler.Scheduling.{DueSchedules, DueStops, Warnings}
@@ -23,46 +24,50 @@ defmodule CloudScheduler.Tick do
   # on. Warn comes last, so that a slow Slack never delays a stop.
   # They share one time, so that a run which ends while a slow tick is under way
   # isn't stopped before a schedule due at that moment has been looked at.
-  @spec steps(DateTime.t()) :: [step()]
-  def steps(now \\ Clock.now()) do
+  @spec steps(DateTime.t(), Inventory.scope()) :: [step()]
+  def steps(now \\ Clock.now(), scope \\ :all) do
     [
-      poll: &Poller.poll_due/0,
-      fire: fn -> DueSchedules.run(now) end,
-      stop: fn -> DueStops.run(now) end,
-      send: &Delivery.send_due/0,
-      warn: fn -> Warnings.run(Clock.now()) end
+      poll: fn -> Poller.poll_due(scope) end,
+      fire: fn -> DueSchedules.run(now, scope) end,
+      stop: fn -> DueStops.run(now, scope) end,
+      send: fn -> Delivery.send_due(scope) end,
+      warn: fn -> Warnings.run(Clock.now(), scope) end
     ]
   end
 
   @doc "Done once, when the app starts: events may have been missed while it was off."
-  @spec start() :: :ok
-  def start, do: run(poll_all: &Poller.poll_all/0)
+  @spec start(Inventory.scope()) :: :ok
+  def start(scope \\ :all), do: run(poll_all: fn -> Poller.poll_all(scope) end)
 
   @doc "Starts and stops what is due, and checks on what is on its way."
-  @spec look() :: :ok
-  def look, do: Clock.now() |> steps() |> Keyword.take([:fire, :stop, :send]) |> run()
+  @spec look(Inventory.scope()) :: :ok
+  def look(scope \\ :all),
+    do: Clock.now() |> steps(scope) |> Keyword.take([:fire, :stop, :send]) |> run()
 
   @doc "Polls the regions that are due, and warns about stops that are near."
-  @spec watch() :: :ok
-  def watch, do: Clock.now() |> steps() |> Keyword.take([:poll, :warn]) |> run()
+  @spec watch(Inventory.scope()) :: :ok
+  def watch(scope \\ :all),
+    do: Clock.now() |> steps(scope) |> Keyword.take([:poll, :warn]) |> run()
 
   @doc """
   When `look/0` next has something to do, or nil. It last did at `looked_at`, so what came
   due since then is still to be done. The looks a minute apart find the rest.
   """
-  @spec next_look(DateTime.t(), DateTime.t()) :: DateTime.t() | nil
-  def next_look(looked_at, now) do
-    stop = Scheduling.next_run_to_stop!(looked_at)
+  @spec next_look(DateTime.t(), DateTime.t(), Inventory.scope()) :: DateTime.t() | nil
+  def next_look(looked_at, now, scope \\ :all) do
+    only = Inventory.only(scope)
+    stop = Scheduling.next_run_to_stop!(looked_at, only)
+    open = Operations.list_open_actions!(Inventory.only(scope, [:run]))
 
     # A stop from before that couldn't be begun is tried again.
     unsettled? =
-      Scheduling.list_due_runs!(looked_at) != [] or
-        Enum.any?(Operations.list_open_actions!(), &(&1.status == :sent or &1.attempts == 0))
+      Scheduling.list_due_runs!(looked_at, only) != [] or
+        Enum.any?(open, &(&1.status == :sent or &1.attempts == 0))
 
     [
       unsettled? && DateTime.add(now, @settling),
       stop && stop.stop_at,
-      DueSchedules.next(looked_at)
+      DueSchedules.next(looked_at, scope)
     ]
     |> Enum.filter(& &1)
     |> Enum.min(DateTime, fn -> nil end)

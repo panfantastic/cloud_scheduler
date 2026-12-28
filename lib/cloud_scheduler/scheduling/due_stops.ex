@@ -4,8 +4,8 @@ defmodule CloudScheduler.Scheduling.DueStops do
   alias CloudScheduler.{Inventory, Repo, Scheduling}
   alias CloudScheduler.Scheduling.Transitions
 
-  def run(now) do
-    case Scheduling.list_due_runs!(now) do
+  def run(now, scope \\ :all) do
+    case Scheduling.list_due_runs!(now, Inventory.only(scope)) do
       [] ->
         :ok
 

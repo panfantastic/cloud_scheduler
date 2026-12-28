@@ -21,8 +21,8 @@ defmodule CloudScheduler.Operations.Delivery do
   Tries every action that is due, and reads the instances of those that AWS has accepted,
   to see whether they have settled. Accounts that are slow don't hold up the others.
   """
-  def send_due do
-    Batch.each(Operations.list_open_actions!(), fn action ->
+  def send_due(scope \\ :all) do
+    Batch.each(Operations.list_open_actions!(Inventory.only(scope, [:run])), fn action ->
       cond do
         due?(action) -> try_action(action.id)
         action.status == :sent -> Observer.read(load(action.id).run.instance)

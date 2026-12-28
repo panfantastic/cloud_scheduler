@@ -54,6 +54,18 @@ defmodule CloudScheduler.Inventory do
 
   @topic "inventory"
 
+  @typedoc "One account by its ID, or `:all` of them."
+  @type scope :: String.t() | :all
+
+  @doc "Options for a query of things with an `instance`, to leave out other accounts."
+  def only(scope, path \\ [])
+  def only(:all, _path), do: []
+
+  def only(account_id, path) do
+    filter = Enum.reduce(Enum.reverse(path), [instance: [account_id: account_id]], &[{&1, &2}])
+    [query: [filter: filter]]
+  end
+
   @doc "Sends `:inventory_changed` to the caller whenever anything here changes."
   def subscribe, do: Phoenix.PubSub.subscribe(CloudScheduler.PubSub, @topic)
 

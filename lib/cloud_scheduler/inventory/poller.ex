@@ -20,13 +20,16 @@ defmodule CloudScheduler.Inventory.Poller do
   @slack 30
 
   @doc "Polls the regions that are due."
-  def poll_due do
+  def poll_due(scope \\ :all) do
     now = Clock.now()
-    poll(for {account, region} <- regions(), due?(account, region, now), do: {account, region})
+
+    poll(
+      for {account, region} <- regions(scope), due?(account, region, now), do: {account, region}
+    )
   end
 
   @doc "Polls every region. Done when the app starts."
-  def poll_all, do: poll(regions())
+  def poll_all(scope \\ :all), do: poll(regions(scope))
 
   @doc "Polls one account's regions, with new credentials."
   def check(account) do
@@ -36,8 +39,11 @@ defmodule CloudScheduler.Inventory.Poller do
 
   def poll_account(account), do: poll(for region <- account.regions, do: {account, region})
 
-  defp regions do
-    for account <- Inventory.list_accounts!(), region <- account.regions, do: {account, region}
+  defp regions(scope) do
+    for account <- Inventory.list_accounts!(),
+        scope in [:all, account.id],
+        region <- account.regions,
+        do: {account, region}
   end
 
   defp due?(account, region, now) do

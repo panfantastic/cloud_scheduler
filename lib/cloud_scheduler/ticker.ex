@@ -4,9 +4,7 @@ defmodule CloudScheduler.Ticker do
   booked only after the last one finishes, so two never overlap. One that takes over a
   minute is followed by the next straight away.
 
-  The app has two: one for `CloudScheduler.Tick.look/0`, and one for
-  `CloudScheduler.Tick.watch/0`, so that a region that is slow to answer doesn't delay a
-  stop. A change, such as a new stop time, can bring the next one forward.
+  A change, such as a new stop time, can bring the next one forward.
   """
 
   use GenServer
@@ -20,13 +18,10 @@ defmodule CloudScheduler.Ticker do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
-  @doc "The two that the app has."
-  def looking, do: {__MODULE__, id: :looking, tick: &Tick.look/0, next: &until_next_look/1}
-
-  def watching, do: {__MODULE__, id: :watching, tick: &Tick.watch/0, start: &Tick.start/0}
-
   @impl true
   def init(opts) do
+    # When it is stopped, it finishes what it is doing first, for as long as it may.
+    Process.flag(:trap_exit, true)
     Inventory.subscribe()
 
     state = %{
@@ -64,6 +59,8 @@ defmodule CloudScheduler.Ticker do
     Process.send_after(self(), :book, state.settle)
     {:noreply, %{state | changed?: true}}
   end
+
+  def handle_info({:EXIT, _task, _reason}, state), do: {:noreply, state}
 
   def handle_info(:book, state), do: {:noreply, bring_forward(%{state | changed?: false})}
 
@@ -107,9 +104,9 @@ defmodule CloudScheduler.Ticker do
 
   @doc false
   # A millisecond more than is left, so that it is due by then.
-  def until_next_look(looked_at) do
+  def until_next_look(looked_at, scope \\ :all) do
     now = Clock.now()
-    at = Tick.next_look(looked_at, now)
+    at = Tick.next_look(looked_at, now, scope)
     if at, do: max(DateTime.diff(at, now, :millisecond), 0) + 1
   end
 end

@@ -38,9 +38,8 @@ defmodule CloudScheduler.Application do
   defp background do
     if Application.get_env(:cloud_scheduler, :ticker, true),
       do: [
-        CloudScheduler.Inventory.EventListeners,
-        CloudScheduler.Ticker.watching(),
-        CloudScheduler.Ticker.looking()
+        {CloudScheduler.Inventory.EventListeners, of: :central},
+        CloudScheduler.AccountWorkers
       ],
       else: []
   end

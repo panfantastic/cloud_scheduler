@@ -2,6 +2,14 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.6.0 (build 6, 28 December 2026)
+
+- **Accounts no longer wait for each other.** Each one has its own supervised processes for
+  polling, for starts and stops, and for its event queues. One that is slow, times out or
+  crashes has no effect on the others.
+- Adding an account, switching it off or on, or removing it starts or ends its processes,
+  without a restart.
+
 ## 0.5.0 (build 5, 28 December 2026)
 
 - **Stops and scheduled starts go out on time.** They used to wait for the next look, up to

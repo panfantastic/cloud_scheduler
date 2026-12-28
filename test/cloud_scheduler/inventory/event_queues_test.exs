@@ -91,6 +91,21 @@ defmodule CloudScheduler.Inventory.EventQueuesTest do
     wait_for(fn -> seen("i-lab").observed_state == :running end)
   end
 
+  test "a central queue has a listener that belongs to no account" do
+    Inventory.subscribe()
+    put_setting(:event_queue_arns, ["arn:aws:sqs:eu-west-1:333333333333:central"])
+    account(event_queue_name: "scheduler")
+    cloud_instance("i-1")
+    cloud_instance("i-2")
+    Tick.start()
+    start_supervised!({EventListeners, of: :central})
+    for id <- ["i-1", "i-2"], do: FakeProvider.change_instance(id, state: :running)
+    arrives(@west_1, "i-2")
+    arrives("arn:aws:sqs:eu-west-1:333333333333:central", "i-1")
+    wait_for(fn -> seen("i-1").observed_state == :running end)
+    assert seen("i-2").observed_state == :stopped
+  end
+
   test "S53 an account's queue: no longer read when its name, region or account's queue goes" do
     account = account(event_queue_name: "scheduler", regions: ["eu-west-1", "eu-west-2"])
     [first, second] = EventQueues.all()

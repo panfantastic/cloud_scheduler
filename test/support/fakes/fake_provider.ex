@@ -10,7 +10,7 @@ defmodule CloudScheduler.FakeProvider do
   alias CloudScheduler.Clock
   alias CloudScheduler.Provider.InstanceInfo
 
-  @empty %{instances: %{}, calls: [], failures: [], lags: %{}, held: nil}
+  @empty %{instances: %{}, calls: [], failures: [], lags: %{}, held: []}
 
   def start_link(_opts), do: Agent.start_link(fn -> @empty end, name: __MODULE__)
   def reset, do: Agent.update(__MODULE__, fn _ -> @empty end)
@@ -74,12 +74,14 @@ defmodule CloudScheduler.FakeProvider do
   `account_ref`, only in that account.
   """
   def hold(call, account_ref \\ nil),
-    do: Agent.update(__MODULE__, &%{&1 | held: {call, account_ref}})
+    do: Agent.update(__MODULE__, &%{&1 | held: [{call, account_ref} | &1.held]})
 
-  def release, do: Agent.update(__MODULE__, &%{&1 | held: nil})
+  def release, do: Agent.update(__MODULE__, &%{&1 | held: []})
 
   defp wait_while_held(call, account_ref) do
-    if Agent.get(__MODULE__, & &1.held) in [{call, nil}, {call, account_ref}] do
+    held = Agent.get(__MODULE__, & &1.held)
+
+    if {call, nil} in held or {call, account_ref} in held do
       Process.sleep(5)
       wait_while_held(call, account_ref)
     end

@@ -12,10 +12,10 @@ defmodule CloudScheduler.Scheduling.DueSchedules do
   alias CloudScheduler.Inventory.Observer
   alias CloudScheduler.Scheduling.{Commands, Occurrence, Transitions}
 
-  def run(now) do
+  def run(now, scope \\ :all) do
     {over, schedules} =
       Enum.split_with(
-        Scheduling.list_all_schedules!(load: [instance: :account]),
+        all(scope),
         &Occurrence.over?(&1, now)
       )
 
@@ -35,13 +35,16 @@ defmodule CloudScheduler.Scheduling.DueSchedules do
   end
 
   @doc "When the next one is due after `now`, or nil."
-  def next(now) do
-    Scheduling.list_all_schedules!(load: [instance: :account])
+  def next(now, scope \\ :all) do
+    all(scope)
     |> Enum.filter(&(&1.instance.account.status == :on))
     |> Enum.map(&Occurrence.next(&1, now))
     |> Enum.reject(&is_nil/1)
     |> Enum.min(DateTime, fn -> nil end)
   end
+
+  defp all(scope),
+    do: Scheduling.list_all_schedules!([load: [instance: :account]] ++ Inventory.only(scope))
 
   defp due_time(schedule, now) do
     time = Occurrence.latest(schedule, now)

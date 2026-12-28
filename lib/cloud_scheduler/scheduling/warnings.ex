@@ -10,11 +10,12 @@ defmodule CloudScheduler.Scheduling.Warnings do
   alias CloudScheduler.Accounts.DirectAdmin
   alias CloudScheduler.{Inventory, Scheduling, Settings}
 
-  def run(now) do
+  def run(now, scope \\ :all) do
     if Settings.slack_bot_token() do
       now
-      |> Scheduling.list_runs_to_warn!(DateTime.shift(now, minute: Settings.warn_minutes()),
-        load: [:last_touched_by, :power_actions, instance: :account]
+      |> Scheduling.list_runs_to_warn!(
+        DateTime.shift(now, minute: Settings.warn_minutes()),
+        [load: [:last_touched_by, :power_actions, instance: :account]] ++ Inventory.only(scope)
       )
       |> Enum.filter(&set_in_time?/1)
       |> warn_all(now)

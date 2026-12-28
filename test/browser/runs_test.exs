@@ -921,7 +921,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     tick_until("17:46")
 
     conn
-    |> assert_has("#notice", text: "Nobody could be warned on Slack")
+    |> assert_has("#notice", text: "No Slack warning for this stop:")
+    |> assert_has("#notice", text: "Contact support.")
     |> assert_has("#notice", text: "invalid_auth")
     |> assert_nothing_moved(before)
     |> screenshot("s19_slack_down.png")

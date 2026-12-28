@@ -19,7 +19,9 @@ defmodule CloudScheduler.Settings do
   def managed_tag_values, do: Enum.map(fetch!(:managed_tag_values), &String.downcase/1)
   def quiet_poll_minutes, do: fetch!(:quiet_poll_minutes)
   def full_poll_minutes, do: fetch!(:full_poll_minutes)
-  def event_queue_urls, do: fetch!(:event_queue_urls)
+
+  @doc "Central queues. An account's own queue is set with the account."
+  def event_queue_arns, do: fetch!(:event_queue_arns)
 
   def default_run_minutes, do: fetch!(:default_run_minutes)
   def default_timezone, do: fetch!(:default_timezone)
@@ -80,6 +82,12 @@ defmodule CloudScheduler.Settings do
 
     for {:minutes_for_testing, value} <- settings, not is_boolean(value) do
       raise "MINUTES_FOR_TESTING must be true or false. Got: #{inspect(value)}"
+    end
+
+    for arn <- settings[:event_queue_arns] || [],
+        not (arn =~ ~r/\Aarn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+(\.fifo)?\z/) do
+      raise "EVENT_QUEUE_ARNS must be ARNs of SQS queues, with commas between, such as " <>
+              "arn:aws:sqs:eu-west-1:123456789012:instance-scheduler. Got: #{inspect(arn)}"
     end
 
     token = settings[:slack_bot_token]

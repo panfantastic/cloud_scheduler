@@ -1,14 +1,14 @@
 defmodule CloudScheduler.AWS.SQSEventSource do
   @moduledoc """
-  EventBridge events from an SQS queue, read with the app's own role. A queue is
-  named by its URL.
+  EventBridge events from an SQS queue, read with the role of the account it belongs
+  to, or with the app's own if it is a central one.
   """
   @behaviour CloudScheduler.EventSource
 
   require Logger
 
   alias CloudScheduler.AWS.{Reply, Session}
-  alias CloudScheduler.EventSource.Event
+  alias CloudScheduler.EventSource.{Event, Queue}
 
   # SQS holds the request open until something arrives, for 20 seconds at most.
   @wait_seconds 20
@@ -16,15 +16,24 @@ defmodule CloudScheduler.AWS.SQSEventSource do
 
   @impl true
   def receive_events(queue) do
-    input = %{
-      "QueueUrl" => queue,
-      "MaxNumberOfMessages" => 10,
-      "WaitTimeSeconds" => @wait_seconds
-    }
+    options = %{"MaxNumberOfMessages" => 10, "WaitTimeSeconds" => @wait_seconds}
 
-    with {:ok, client} <- client(queue),
+    with {:ok, messages} <- receive_messages(queue, options),
+         do: {:ok, Enum.flat_map(messages, &event(queue, &1))}
+  end
+
+  # Whatever this receives is there again at once for the listener.
+  @impl true
+  def check(queue) do
+    options = %{"MaxNumberOfMessages" => 1, "WaitTimeSeconds" => 0, "VisibilityTimeout" => 0}
+    with {:ok, _messages} <- receive_messages(queue, options), do: :ok
+  end
+
+  defp receive_messages(queue, options) do
+    with {:ok, client, url} <- client(queue),
+         input = Map.put(options, "QueueUrl", url),
          {:ok, body, _response} <- AWS.SQS.receive_message(client, input, @receive_options) do
-      {:ok, Enum.flat_map(body["Messages"] || [], &event(queue, &1))}
+      {:ok, body["Messages"] || []}
     else
       {:error, error} -> {:error, Reply.error(error)}
     end
@@ -34,9 +43,8 @@ defmodule CloudScheduler.AWS.SQSEventSource do
   def delete_event(queue, %Event{receipt: receipt}), do: delete(queue, receipt)
 
   defp delete(queue, receipt) do
-    input = %{"QueueUrl" => queue, "ReceiptHandle" => receipt}
-
-    with {:ok, client} <- client(queue),
+    with {:ok, client, url} <- client(queue),
+         input = %{"QueueUrl" => url, "ReceiptHandle" => receipt},
          {:ok, _body, _response} <- AWS.SQS.delete_message(client, input, []) do
       :ok
     else
@@ -44,12 +52,19 @@ defmodule CloudScheduler.AWS.SQSEventSource do
     end
   end
 
-  defp client(queue) do
-    case Regex.run(~r"^https://sqs\.([a-z0-9-]+)\.", queue) do
-      [_, region] -> Session.for_app(region)
-      nil -> {:error, "#{queue} isn't an SQS queue URL"}
+  # SQS itself takes only a URL.
+  defp client(%Queue{arn: arn, account: account}) do
+    with ["arn", _partition, "sqs", region, owner, name] <- String.split(arn, ":"),
+         {:ok, client} <- session(account, region) do
+      {:ok, client, "https://sqs.#{region}.amazonaws.com/#{owner}/#{name}"}
+    else
+      {:error, error} -> {:error, error}
+      _ -> {:error, "#{arn} isn't an SQS queue's ARN"}
     end
   end
+
+  defp session(nil, region), do: Session.for_app(region)
+  defp session(account, region), do: Session.for_account(account, region)
 
   defp event(queue, %{"Body" => body, "ReceiptHandle" => receipt}) do
     with {:ok, message} <- Jason.decode(body),

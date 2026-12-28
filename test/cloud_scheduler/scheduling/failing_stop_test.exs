@@ -26,6 +26,7 @@ defmodule CloudScheduler.Scheduling.FailingStopTest do
     tick_until("18:15")
     assert %{status: :stop_failed} = open_run("i-1")
     assert seen("i-1").power_error =~ "UnauthorizedOperation"
+    assert seen("i-1").power_error =~ ". Try again, or contact support."
     assert seen("i-1").power_error_at == utc("18:15")
 
     tick_until("19:30")

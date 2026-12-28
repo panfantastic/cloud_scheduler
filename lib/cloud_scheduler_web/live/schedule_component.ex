@@ -205,7 +205,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
           {:error, "That time has passed. Choose a later time."}
 
         DateTime.after?(start_at, DateTime.shift(now, year: 100)) ->
-          {:error, "That day is too far away."}
+          {:error, "That day is too far away. Choose one within a year."}
 
         true ->
           {:ok, Map.put(shared(form), :start_at, start_at)}
@@ -216,7 +216,12 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
 
       :error ->
         wrong_time? = Times.read_time(form.time) == :error
-        {:error, if(wrong_time?, do: Times.not_a_time(), else: "That day is too far away.")}
+
+        {:error,
+         if(wrong_time?,
+           do: Times.not_a_time(),
+           else: "That day is too far away. Choose one within a year."
+         )}
     end
   end
 

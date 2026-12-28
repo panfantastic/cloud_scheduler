@@ -95,26 +95,26 @@ defmodule CloudScheduler.FakesTest do
       second = FakeEventSource.event("111111111111", "eu-west-1", "i-2", kind: :tag_change)
       FakeEventSource.send_events("queue", [second, first, second])
 
-      assert {:ok, [a, b, c]} = FakeEventSource.receive_events("queue")
+      assert {:ok, [a, b, c]} = FakeEventSource.receive_events(queue())
       assert ["i-2", "i-1", "i-2"] = Enum.map([a, b, c], & &1.instance_id)
 
-      :ok = FakeEventSource.delete_event("queue", a)
-      assert {:ok, [^b, ^c]} = FakeEventSource.receive_events("queue")
-      assert {:ok, []} = FakeEventSource.receive_events("other")
+      :ok = FakeEventSource.delete_event(queue(), a)
+      assert {:ok, [^b, ^c]} = FakeEventSource.receive_events(queue())
+      assert {:ok, []} = FakeEventSource.receive_events(queue("other"))
     end
 
     test "withholds events and fails when told to" do
       event = FakeEventSource.event("111111111111", "eu-west-1", "i-1")
       FakeEventSource.withhold()
       FakeEventSource.send_events("queue", [event])
-      assert {:ok, []} = FakeEventSource.receive_events("queue")
+      assert {:ok, []} = FakeEventSource.receive_events(queue())
       FakeEventSource.release()
-      assert {:ok, [_]} = FakeEventSource.receive_events("queue")
+      assert {:ok, [_]} = FakeEventSource.receive_events(queue())
 
       FakeEventSource.fail("AccessDenied")
-      assert {:error, "AccessDenied"} = FakeEventSource.receive_events("queue")
+      assert {:error, "AccessDenied"} = FakeEventSource.receive_events(queue())
       FakeEventSource.recover()
-      assert {:ok, [_]} = FakeEventSource.receive_events("queue")
+      assert {:ok, [_]} = FakeEventSource.receive_events(queue())
     end
   end
 

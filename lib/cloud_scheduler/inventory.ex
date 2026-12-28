@@ -29,6 +29,7 @@ defmodule CloudScheduler.Inventory do
     resource AccountRegion do
       define :record_poll, args: [:account_id, :region, :last_polled_at, :last_error]
       define :record_event, args: [:account_id, :region, :last_event_at]
+      define :record_queue_error, args: [:account_id, :region, :queue_error]
       define :record_error, args: [:account_id, :region, :last_error]
     end
 

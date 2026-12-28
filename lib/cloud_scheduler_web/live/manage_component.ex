@@ -191,7 +191,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
         {:noreply, socket |> drop_impossible_edit() |> assign(:message, {:error, explain(error)})}
 
       {:exit, _reason} ->
-        message = "Something went wrong. Check the instance before trying again."
+        message =
+          "The app had a problem. Check the state above, then try again or contact support."
+
         {:noreply, socket |> pick_nothing() |> assign(:message, {:error, message})}
     end
   end
@@ -313,7 +315,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
   defp wrong_field(form) do
     if Times.read_time(form.time) == :error,
       do: Times.not_a_time(),
-      else: "That day is too far away."
+      else: "That day is too far away. Choose an earlier one."
   end
 
   defp changes?(target, form, %{instance: instance}),
@@ -348,9 +350,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
   # It went on or off while the user was choosing something for the other state.
   defp changed_words(%{instance: instance, now: now, timezone: zone}) do
     cond do
-      match?(%{status: :stopping}, instance.open_run) -> "The stop has already been sent."
-      mode(instance) == :off -> "It isn't running any more."
-      true -> "It has been turned on#{stop_words(current_stop(instance), now, zone)}."
+      match?(%{status: :stopping}, instance.open_run) ->
+        "The stop has already been sent. If you still need the instance, start it again."
+
+      mode(instance) == :off ->
+        "It isn't running any more. Choose again."
+
+      true ->
+        "It has been turned on#{stop_words(current_stop(instance), now, zone)}."
     end
   end
 
@@ -505,14 +512,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
           inert={@done != nil}
         >
           <div id="notice" aria-live="polite" class="h-14 mt-1 mb-2 overflow-y-auto">
-            <p :if={unreachable?(@instance)}>
-              <.unreachable />
-              Can't reach AWS. This is how it was {Times.phrase(
-                @instance.last_seen_at,
-                @now,
-                @timezone
-              )}.
-            </p>
             <%= cond do %>
               <% @instance.power_error -> %>
                 <p class="text-error wrap-anywhere">
@@ -520,7 +519,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 </p>
               <% @instance.open_run && @instance.open_run.warn_error -> %>
                 <p class="text-error wrap-anywhere">
-                  Nobody could be warned on Slack about this stop. {@instance.open_run.warn_error}.
+                  No Slack warning for this stop: {@instance.open_run.warn_error}. Contact support.
                 </p>
               <% @instance.schedules != [] and not unreachable?(@instance) -> %>
                 <p class="text-base-content/70">
@@ -528,6 +527,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 </p>
               <% true -> %>
             <% end %>
+            <p :if={unreachable?(@instance)}>
+              <.unreachable />
+              Can't reach AWS, state is out of date, contact support. Last known state: {Times.phrase(
+                @instance.last_seen_at,
+                @now,
+                @timezone
+              )}.
+            </p>
           </div>
 
           <button

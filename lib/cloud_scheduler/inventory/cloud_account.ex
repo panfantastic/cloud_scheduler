@@ -25,6 +25,7 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       :role_arn,
       :sts_external_id,
       :regions,
+      :event_queue_name,
       :group_tag_keys,
       :slack_tag_key,
       :default_slack_channel
@@ -43,6 +44,9 @@ defmodule CloudScheduler.Inventory.CloudAccount do
 
   validations do
     validate {__MODULE__.RoleMatchesAccount, []}
+
+    validate match(:event_queue_name, ~r/\A(?=.{1,80}\z)[A-Za-z0-9_-]+(\.fifo)?\z/),
+      message: "must be only the queue's name, such as instance-scheduler, not its ARN or URL"
   end
 
   attributes do
@@ -75,6 +79,11 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       allow_nil? false
       public? true
       constraints min_length: 1, remove_nil_items?: true, items: [match: @region]
+    end
+
+    attribute :event_queue_name, :string do
+      description "The SQS queue with the account's events, in each region. Nil means polling only."
+      public? true
     end
 
     attribute :group_tag_keys, {:array, :string} do

@@ -54,6 +54,7 @@ defmodule CloudSchedulerWeb do
 
       # Here and not in the router, so that no LiveView can be added without it
       on_mount CloudSchedulerWeb.SignIn
+      on_mount CloudSchedulerWeb.Upgrade
       on_mount CloudSchedulerWeb.Viewer
 
       unquote(html_helpers())

@@ -267,7 +267,8 @@ Open **Accounts**, then **Add account**:
 | Tag that names a Slack channel | Your tag's key, such as `slack_channel` |
 | Default Slack channel | The channel you tested in the Slack guide |
 
-Click **Save**.
+Click **Save**. The scheduler asks AWS first, which can take a few seconds. If that doesn't
+work, it saves nothing and says why under the button. The table below explains the errors.
 
 - [ ] Within a minute or two, **Last update** on the Accounts page has a time and says
       "Polling", and **Last error** is empty.
@@ -379,11 +380,88 @@ Without this, the scheduler asks AWS about every account at least every 7 minute
 that is enough to work. With it, changes arrive within seconds. You can leave it for
 later, but the live check isn't complete without it.
 
-Each target account and region sends its EC2 events to one EventBridge bus in the app
-account, which puts them in one queue. Choose a queue region that is different from
-the test instances' region, so that you also check that events cross regions.
+In each region with instances, EventBridge rules put the account's EC2 events in an SQS
+queue. The scheduler reads that queue with the account's role. The queue has the same name
+in every region, and that name is all the scheduler needs.
 
-### In the app account
+For the live check, do this in a region other than the one the scheduler itself runs in. If
+`REGION` is the same one, launch another `check-tagged` in a different region, add that
+region to the account, and do this part there too.
+
+### In the target account
+
+Make the queue and its rules, once for each region with instances:
+
+```
+cat > queue.json <<EOF
+{"Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"events.amazonaws.com\"},\"Action\":\"sqs:SendMessage\",\"Resource\":\"arn:aws:sqs:${REGION}:${TARGET_ACCOUNT}:instance-scheduler\",\"Condition\":{\"ArnEquals\":{\"aws:SourceArn\":[\"arn:aws:events:${REGION}:${TARGET_ACCOUNT}:rule/instance-scheduler-states\",\"arn:aws:events:${REGION}:${TARGET_ACCOUNT}:rule/instance-scheduler-tags\"]}}}]}"}
+EOF
+
+cat > states.json <<EOF
+{"source": ["aws.ec2"], "detail-type": ["EC2 Instance State-change Notification"]}
+EOF
+
+cat > tags.json <<EOF
+{"source": ["aws.tag"], "detail-type": ["Tag Change on Resource"],
+ "detail": {"service": ["ec2"], "resource-type": ["instance"]}}
+EOF
+
+aws sqs create-queue --region "${REGION}" --queue-name instance-scheduler \
+  --attributes file://queue.json
+
+for RULE in states tags; do
+  aws events put-rule --region "${REGION}" --name "instance-scheduler-${RULE}" \
+    --event-pattern "file://${RULE}.json"
+  aws events put-targets --region "${REGION}" --rule "instance-scheduler-${RULE}" \
+    --targets "Id=queue,Arn=arn:aws:sqs:${REGION}:${TARGET_ACCOUNT}:instance-scheduler"
+done
+```
+
+Then let the scheduler's role read the queues, once for all regions:
+
+```
+cat > queue-policy.json <<EOF
+{"Version": "2012-10-17", "Statement": [{
+  "Effect": "Allow",
+  "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage"],
+  "Resource": "arn:aws:sqs:*:${TARGET_ACCOUNT}:instance-scheduler"
+}]}
+EOF
+
+aws iam put-role-policy --role-name instance-scheduler-target \
+  --policy-name read-events --policy-document file://queue-policy.json
+```
+
+### In the scheduler
+
+On the **Accounts** page, click **Edit** on the account. Enter `instance-scheduler` as the
+**SQS event queue name**, and click **Save**. It needs no restart. The
+scheduler tries the queue first, and saves nothing if it can't read it in any region.
+
+- [ ] A minute later, there is no error about the event queue for any region. If there is,
+      the scheduler tries again every 30 seconds, so it goes away once you have fixed it.
+- [ ] Start or stop `check-tagged` in the EC2 console. The scheduler shows it within
+      seconds.
+- [ ] Repeat "Start, warn, extend, stop" from part 6. Everything shows within seconds.
+- [ ] Change one of its tags. That shows within seconds too.
+- [ ] On the Accounts page, **Last update** says "EventBridge" for that region.
+
+| Last error says | What to do |
+|---|---|
+| Can't read the event queue: ... NonExistentQueue or QueueDoesNotExist | That region has no queue with this name |
+| Can't read the event queue: ... AccessDenied | `queue-policy.json` isn't on the role, or names another queue |
+| Can't read the event queue: Can't delete from it: ... | `sqs:DeleteMessage` is missing from `queue-policy.json` |
+
+For another account, do all of this part again there.
+
+### One queue for every account
+
+**You can skip this.** It is for when you would rather have one queue than one in each
+region. Every account sends its events to an EventBridge bus in the app account, which puts
+them in one queue there. Use it instead of the queues above, and leave the account's queue
+name empty.
+
+In the app account:
 
 `HUB` is the region for the queue.
 
@@ -409,8 +487,6 @@ aws events put-targets --region "${HUB}" --rule instance-scheduler \
   --targets "Id=queue,Arn=arn:aws:sqs:${HUB}:${APP_ACCOUNT}:instance-scheduler"
 ```
 
-`create-queue` prints the queue's URL. Note it for later.
-
 Let the scheduler read the queue:
 
 ```
@@ -426,7 +502,7 @@ aws iam put-role-policy --role-name instance-scheduler-app \
   --policy-name read-events --policy-document file://app-queue-policy.json
 ```
 
-### In the target account
+In each target account:
 
 Set `HUB` to the same region as above. Make the role once:
 
@@ -466,9 +542,9 @@ cat > tags.json <<EOF
 EOF
 
 for RULE in states tags; do
-  aws events put-rule --region "${REGION}" --name "instance-scheduler-${RULE}" \
+  aws events put-rule --region "${REGION}" --name "instance-scheduler-hub-${RULE}" \
     --event-pattern "file://${RULE}.json"
-  aws events put-targets --region "${REGION}" --rule "instance-scheduler-${RULE}" \
+  aws events put-targets --region "${REGION}" --rule "instance-scheduler-hub-${RULE}" \
     --targets "Id=hub,Arn=arn:aws:events:${HUB}:${APP_ACCOUNT}:event-bus/default,RoleArn=arn:aws:iam::${TARGET_ACCOUNT}:role/instance-scheduler-events"
 done
 ```
@@ -476,21 +552,13 @@ done
 Don't make these two rules in the app account's own `HUB` region. Its events are already
 on that bus.
 
-### In the scheduler
-
-Add the queue's URL to `/etc/cloud_scheduler.env`, and restart:
+Put the queue's ARN in `/etc/cloud_scheduler.env`, and restart:
 
 ```
-EVENT_QUEUE_URLS=https://sqs.REGION.amazonaws.com/APP_ACCOUNT/instance-scheduler
+EVENT_QUEUE_ARNS=arn:aws:sqs:REGION:APP_ACCOUNT:instance-scheduler
 ```
 
-- [ ] Start or stop `check-tagged` in the EC2 console. The scheduler shows it within
-      seconds.
-- [ ] Repeat "Start, warn, extend, stop" from part 6. Everything shows within seconds.
-- [ ] Change one of its tags. That shows within seconds too.
-- [ ] On the Accounts page, **Last update** says "EventBridge" for that region.
-
-To add another target account to the queue, add its number to `account` in `pattern.json`, and run
+To add another target account, add its number to `account` in `pattern.json`, and run
 `put-permission` and `put-rule` again for it.
 
 ## 8. Switch to your real tag and accounts
@@ -530,7 +598,7 @@ is on, nothing is started or stopped in the other accounts either, so choose a q
 ## Tidy up
 
 Terminate `check-tagged` and `check-untagged` in the EC2 console. Keep the roles, the
-queue and the rules, because the scheduler uses them.
+queues and the rules, because the scheduler uses them.
 
 ## Record the result
 

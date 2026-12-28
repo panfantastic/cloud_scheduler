@@ -50,7 +50,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
       case result do
         {:ok, :ok} -> record(run, %{warned_at: now, warn_error: nil})
         {:ok, {:error, error}} -> record(run, %{warn_error: error})
-        {:exit, _logged} -> record(run, %{warn_error: "Something went wrong in the app"})
+        {:exit, _logged} -> record(run, %{warn_error: "The app had a problem"})
         nil -> too_slow(run)
       end
     end

@@ -90,7 +90,7 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
     FakeProvider.change_instance("i-lab", state: :running)
     event = FakeEventSource.event("222222222222", "eu-west-1", "i-lab")
     FakeEventSource.send_events("queue", [event])
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
 
     conn
     |> assert_has(row("i-lab"), text: "Running")
@@ -125,7 +125,9 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
     Inventory.Poller.poll_all()
 
     conn
-    |> assert_has("#problems", text: "Can't read Main eu-west-1")
+    |> assert_has("#problems",
+      text: "Can't reach AWS, state is out of date, contact support. Affected: Main eu-west-1"
+    )
     |> assert_has(row("i-1"), text: "Running")
     |> screenshot("s12_failed_poll.png")
     |> click_link("See what went wrong")
@@ -159,7 +161,10 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
       |> assert_has("#{row("i-1")}", text: "Running")
       |> refute_has("#{row("i-2")} #{mark}")
       |> assert_has("#manage #{mark}")
-      |> assert_has("#notice", text: "Can't reach AWS. This is how it was today at 15:00.")
+      |> assert_has("#notice",
+        text:
+          "Can't reach AWS, state is out of date, contact support. Last known state: today at 15:00."
+      )
       |> refute_has("body", text: "role/x")
       |> screenshot("s49_cannot_be_read.png")
       |> place(:after)

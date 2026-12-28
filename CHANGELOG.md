@@ -1,0 +1,46 @@
+# Changelog
+
+The newest version is first. The app shows its version at the bottom of the Settings page.
+
+## 0.4.0 (build 4, 28 December 2026)
+
+- **Event queues:** each account can have an SQS queue name on the Accounts page. The app
+  works out the queue's ARN in every region from that and reads it with the account's own
+  role, without a restart.
+- **An account is checked with AWS before it is saved.** If the role can't read a
+  region, or no region has the queue, nothing is saved, and the form says what to fix. A
+  broken account can still be renamed.
+- A queue that can't be read or emptied shows an error for that region. Polling carries on.
+- A central queue is now set by its ARN. `EVENT_QUEUE_ARNS` replaces `EVENT_QUEUE_URLS`,
+  which no longer does anything.
+- **Accounts:** Check and Edit are a matching pair of buttons with a proper gap, and the
+  account form has larger labels.
+- **Error messages** say what is wrong and what to do, such as "Can't reach AWS, state is out of
+  date, contact support".
+- A tab left open during an upgrade reloads itself, so it no longer keeps the old styling.
+- This changelog, and the version on the Settings page.
+
+## 0.3.0 (build 3, 28 December 2026)
+
+- **Accounts:** Check on each account and Check all at the top get new credentials and poll
+  every region at once, then say how it went.
+- **Instances:** a warning symbol on each instance whose account or region can't be read.
+- **Keep on:** adding time to an instance that is kept on asks first, and says that the time
+  counts from now.
+- **Settings:** a new page, only for people who can open Accounts, for the polling times, the
+  default run, the warning time, retries and the time zone. They are kept in the database and
+  count at once, and the page shows who changed what.
+
+## 0.2.0 (build 2, 28 December 2026)
+
+- Times are typed and shown on a 24-hour clock.
+- After an action, the panel says what happened, in place of the choices. It no longer jumps
+  back to the first one.
+- An instance shows Starting or Stopping as soon as AWS accepts.
+- **Accounts:** one Last update for each region, and whether it came from polling or
+  EventBridge.
+- `MINUTES_FOR_TESTING` offers minutes in place of hours.
+
+## 0.1.0 (build 1, 27 December 2026)
+
+- The first version.

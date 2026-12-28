@@ -1,15 +1,15 @@
 defmodule CloudScheduler.FakeEventSource do
   @moduledoc """
-  Queues held in memory. Tests decide what arrives, in what order and how often,
+  Queues held in memory, by ARN. Tests decide what arrives, in what order and how often,
   and can hold everything back.
   """
   @behaviour CloudScheduler.EventSource
 
   use Agent
 
-  alias CloudScheduler.EventSource.Event
+  alias CloudScheduler.EventSource.{Event, Queue}
 
-  @empty %{queues: %{}, withheld?: false, error: nil, next_receipt: 1}
+  @empty %{queues: %{}, withheld?: false, errors: %{}, next_receipt: 1}
 
   def start_link(_opts), do: Agent.start_link(fn -> @empty end, name: __MODULE__)
   def reset, do: Agent.update(__MODULE__, fn _ -> @empty end)
@@ -46,17 +46,26 @@ defmodule CloudScheduler.FakeEventSource do
   def withhold, do: Agent.update(__MODULE__, &%{&1 | withheld?: true})
   def release, do: Agent.update(__MODULE__, &%{&1 | withheld?: false})
 
-  @doc "Makes every read fail until `recover/0`."
-  def fail(error), do: Agent.update(__MODULE__, &%{&1 | error: error})
-  def recover, do: Agent.update(__MODULE__, &%{&1 | error: nil})
+  @doc "Makes every read of one queue, or of them all, fail until `recover/0`."
+  def fail(error, queue \\ :every),
+    do: Agent.update(__MODULE__, &put_in(&1.errors[queue], error))
+
+  @doc "Makes every delete fail until `recover/0`."
+  def fail_deletes(error), do: fail(error, :deletes)
+
+  def recover, do: Agent.update(__MODULE__, &%{&1 | errors: %{}})
 
   @impl true
-  def receive_events(queue) do
+  def receive_events(%Queue{arn: queue}) do
     __MODULE__
-    |> Agent.get(fn
-      %{error: error} when error != nil -> {:error, error}
-      %{withheld?: true} -> {:ok, []}
-      state -> {:ok, Map.get(state.queues, queue, [])}
+    |> Agent.get(fn state ->
+      error = state.errors[queue] || state.errors[:every]
+
+      cond do
+        error -> {:error, error}
+        state.withheld? -> {:ok, []}
+        true -> {:ok, Map.get(state.queues, queue, [])}
+      end
     end)
     |> case do
       {:error, :exit} -> exit(:the_library_exited)
@@ -65,14 +74,23 @@ defmodule CloudScheduler.FakeEventSource do
   end
 
   @impl true
-  def delete_event(queue, %Event{receipt: receipt}) do
-    Agent.update(__MODULE__, fn state ->
-      queues =
-        Map.update(state.queues, queue, [], fn events ->
-          Enum.reject(events, &(&1.receipt == receipt))
-        end)
+  def check(queue) do
+    with {:ok, _events} <- receive_events(queue), do: :ok
+  end
 
-      %{state | queues: queues}
+  @impl true
+  def delete_event(%Queue{arn: queue}, %Event{receipt: receipt}) do
+    Agent.get_and_update(__MODULE__, fn
+      %{errors: %{deletes: error}} = state ->
+        {{:error, error}, state}
+
+      state ->
+        queues =
+          Map.update(state.queues, queue, [], fn events ->
+            Enum.reject(events, &(&1.receipt == receipt))
+          end)
+
+        {:ok, %{state | queues: queues}}
     end)
   end
 end

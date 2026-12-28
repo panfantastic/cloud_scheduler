@@ -113,7 +113,7 @@ defmodule CloudScheduler.Scheduling.ReconcileTest do
     tick_until("08:15")
     assert [%{status: :failed, end_reason: :start_failed} = run] = runs("i-1")
     assert run.ended_at == utc("08:15")
-    assert seen("i-1").power_error =~ "15 minutes"
+    assert seen("i-1").power_error =~ "15 minutes. Try again, or contact support."
     tick_until("09:00")
     assert length(sent(:start)) == 4
 

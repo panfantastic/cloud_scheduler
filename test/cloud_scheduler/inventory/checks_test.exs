@@ -28,6 +28,20 @@ defmodule CloudScheduler.Inventory.ChecksTest do
     {:ok, main: main, other: other, before: before}
   end
 
+  test "S56 polled once saved: also when the old values are being checked just then", ctx do
+    FakeProvider.hold(:list_instances)
+    Checks.start([ctx.other])
+    regions = ["eu-west-1", "eu-west-3"]
+    account = Inventory.update_account!(ctx.other, %{regions: regions})
+    Checks.start([account], :again)
+    Checks.start([account], :again)
+    FakeProvider.release()
+    wait_until_done()
+
+    assert Enum.frequencies(Enum.drop(polls(), ctx.before)) ==
+             %{{"222222222222", "eu-west-1"} => 2, {"222222222222", "eu-west-3"} => 1}
+  end
+
   test "S48 check now: one account, once, however often it is asked", ctx do
     Inventory.subscribe()
     FakeProvider.hold(:list_instances)

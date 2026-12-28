@@ -15,7 +15,12 @@ defmodule CloudScheduler.Inventory.Checks do
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   @doc "Checks these accounts side by side, apart from any that are being checked now."
-  def start(accounts), do: GenServer.call(__MODULE__, {:start, accounts})
+  def start(accounts), do: GenServer.call(__MODULE__, {:start, accounts, []})
+
+  @doc "The same, but one that is being checked now is checked again after that, as it is then."
+  def start(accounts, :again) do
+    GenServer.call(__MODULE__, {:start, accounts, Enum.map(accounts, & &1.id)})
+  end
 
   @doc "The IDs of the accounts that are being checked now."
   def running, do: GenServer.call(__MODULE__, :running)
@@ -24,13 +29,18 @@ defmodule CloudScheduler.Inventory.Checks do
   def broken, do: GenServer.call(__MODULE__, :broken)
 
   @impl true
-  def init(nil), do: {:ok, %{running: %{}, broken: []}}
+  def init(nil), do: {:ok, %{running: %{}, broken: [], again: []}}
 
   @impl true
   def handle_call(:running, _from, state), do: {:reply, Map.values(state.running), state}
   def handle_call(:broken, _from, state), do: {:reply, state.broken, state}
 
-  def handle_call({:start, accounts}, _from, state) do
+  def handle_call({:start, accounts, again}, _from, state) do
+    again = Enum.filter(again, &(&1 in Map.values(state.running)))
+    {:reply, :ok, begin(accounts, %{state | again: Enum.uniq(state.again ++ again)})}
+  end
+
+  defp begin(accounts, state) do
     running = Map.values(state.running)
 
     started =
@@ -45,7 +55,7 @@ defmodule CloudScheduler.Inventory.Checks do
 
     Inventory.broadcast_change()
     broken = state.broken -- Map.values(started)
-    {:reply, :ok, %{running: Map.merge(state.running, started), broken: broken}}
+    %{state | running: Map.merge(state.running, started), broken: broken}
   end
 
   @impl true
@@ -64,6 +74,10 @@ defmodule CloudScheduler.Inventory.Checks do
   defp ended(state, ref) do
     Inventory.broadcast_change()
     {id, running} = Map.pop(state.running, ref)
-    {id, %{state | running: running}}
+    state = %{state | running: running}
+
+    if id in state.again,
+      do: {id, begin([Inventory.get_account!(id)], %{state | again: state.again -- [id]})},
+      else: {id, state}
   end
 end

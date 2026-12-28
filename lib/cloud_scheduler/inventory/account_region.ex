@@ -34,6 +34,14 @@ defmodule CloudScheduler.Inventory.AccountRegion do
       upsert_fields [:last_event_at]
     end
 
+    create :record_queue_error do
+      description "Whether the region's event queue could be read. Polling goes on either way."
+      accept [:account_id, :region, :queue_error]
+      upsert? true
+      upsert_identity :unique_region
+      upsert_fields [:queue_error]
+    end
+
     create :record_error do
       accept [:account_id, :region, :last_error]
       upsert? true
@@ -48,6 +56,7 @@ defmodule CloudScheduler.Inventory.AccountRegion do
     attribute :last_event_at, :utc_datetime_usec
     attribute :last_polled_at, :utc_datetime_usec
     attribute :last_error, :string
+    attribute :queue_error, :string
   end
 
   relationships do

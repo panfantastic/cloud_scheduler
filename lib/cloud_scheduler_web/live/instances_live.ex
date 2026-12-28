@@ -178,7 +178,10 @@ defmodule CloudSchedulerWeb.InstancesLive do
         >
           <.icon name="hero-exclamation-triangle" class="size-5" />
           <span>
-            Can't read {Enum.join(@problems, ", ")}, so what is shown there may be out of date.
+            Can't reach AWS, state is out of date, contact support. Affected: {Enum.join(
+              @problems,
+              ", "
+            )}.
             <.link
               :if={Settings.account_admin?(@current_user.email)}
               navigate={~p"/accounts"}

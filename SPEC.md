@@ -65,10 +65,12 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `role_arn` | Required. The role the app assumes in that account |
 | `sts_external_id` | Optional, for roles that ask for one |
 | `regions` | List |
+| `event_queue_name` | Optional. The name of the account's SQS queue, the same in each of its regions. Empty means polling only |
 | `group_tag_keys` | Ordered list of tag keys, default `environment, client`. Edited with the account. See "Grouping" in section 8 |
 | `slack_tag_key` | Instance tag that names a Slack channel |
 | `default_slack_channel` | **[P]** Used when an instance has no channel of its own |
 | `last_event_at`, `last_polled_at`, `last_error` | **[P]** Recorded per region. The first two decide when to poll |
+| `queue_error` | **[P]** Recorded per region. Why its event queue can't be read, which is not the same as `last_error`: polling still works |
 
 **Instance**
 
@@ -142,40 +144,50 @@ The app runs on one EC2 instance, whose own role may assume a role in every acco
 Each managed account needs:
 
 - **A role** that trusts the app's instance role. It allows `ec2:DescribeInstances`, and `ec2:StartInstances` and `ec2:StopInstances` on instances that have the tag.
-- **EventBridge rules**, in each region used, that send to the central default bus described below:
+- For fast updates, **an SQS queue and EventBridge rules**, in each region used. The rules send these events to the queue in their own region:
   - `EC2 Instance State-change Notification` from `aws.ec2` ([format](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/monitoring-instance-state-changes.html))
   - **[P]** `Tag Change on Resource` from `aws.tag`, for EC2 instances ([format](https://docs.aws.amazon.com/tag-editor/latest/userguide/tag-monitor.html)), so that a changed `InstanceScheduler` tag is noticed quickly
 
-**[P]** Events are collected in one place, in a central account. That can be the app's own or a separate one:
+```
+each region of an account
+EventBridge rules -> SQS queue -> app, with the account's own role
+```
+
+- The queue has the same name in every region of the account, and that name is all the app is told. The account number, the region and the role's partition give the rest of its ARN, such as `arn:aws:sqs:eu-west-1:111111111111:instance-scheduler`.
+- The account's role also needs `sqs:ReceiveMessage` and `sqs:DeleteMessage` on it.
+- **[P]** An account's queue only speaks for that account. Events about another one are dropped.
+
+**[P] One central queue** is possible instead, or as well, for someone who would rather have one queue than one for each region. Its ARN goes in `EVENT_QUEUE_ARNS`, and the app reads it with its own role, which needs the same two permissions on it. If that queue is in another account, its policy must allow the role too.
 
 ```
 each account and region            central account, one region
 EventBridge rule  -------------> default bus -> rule -> SQS queue -> app
 ```
 
-- A rule can send straight to an event bus in [another account and region](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html). This works [between all regions except GovCloud and China](https://aws.amazon.com/blogs/compute/expanding-cross-region-event-routing-with-amazon-eventbridge). A rule can't send to an SQS queue in another region. The bus therefore makes one queue enough for every account and region.
+- A rule can send straight to an event bus in [another account and region](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html). This works [between all regions except GovCloud and China](https://aws.amazon.com/blogs/compute/expanding-cross-region-event-routing-with-amazon-eventbridge). A rule can't send to an SQS queue in another region, so the bus is what makes one queue enough.
 - **Use the central account's default event bus**, which [can accept events from other accounts](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html). Its rule should name the managed accounts, so that it ignores everything else.
 - Don't create a bus for this. AWS now calls the older kind "Custom Event Bus - Classic". It had no published end date on 27 December 2026, but AWS [recommends the newer kind](https://aws.amazon.com/blogs/aws/introducing-enhanced-custom-event-buses-in-amazon-eventbridge-for-enterprise-scale-event-driven-applications/) for new work, and the newer kind [can't be a rule's target in another region](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-region.html).
-- The app depends only on the queue. If AWS changes how buses work, the AWS setup changes and the app doesn't, and polling covers any gap.
 - The bus's policy accepts events from the managed accounts, and each sending rule has an IAM role that may put events on it.
 - **Send in one hop.** EventBridge doesn't pass an event on from a second bus to a third, so accounts mustn't relay through one another.
 
-The app's instance role needs:
+The app depends only on the queues. If AWS changes how buses work, the AWS setup changes and the app doesn't, and polling covers any gap.
 
-- permission to call `sts:AssumeRole` on the managed accounts' roles
-- permission to receive and delete messages on the central queue. If the queue is in another account, its policy must allow the role too
+The app's instance role needs permission to call `sts:AssumeRole` on the managed accounts' roles.
+
+**AWS resources are named by their ARN** wherever the app is told about one, such as a role or a central queue. An account's queue is the exception, because its ARN follows from its name.
 
 **[P]** Assumed credentials are temporary, so the app renews them before they expire. If a role can't be assumed, the Accounts page shows the error for that account and the others carry on.
 
 ### Keeping up with AWS
 
-**Events first.** The app listens to the queue all the time. **[P]** An event is a prompt to look, not the truth: the app reads that instance from AWS and then updates its state, tags and run. Repeated or out-of-order events therefore do no harm. A message is deleted only after it has been handled.
+**Events first.** The app listens to every queue all the time. Adding, changing or removing an account's queue counts without a restart. **[P]** An event is a prompt to look, not the truth: the app reads that instance from AWS and then updates its state, tags and run. Repeated or out-of-order events therefore do no harm. A message is deleted only after it has been handled.
 
 **Polling as the safety net.** If nothing has been heard from an account's region for a quiet period, the app reads all of that region's instances once, and the quiet period starts again.
 
 - The quiet period follows the Nyquist rule: check at least twice within the shortest time that matters. **[P]** That time is the 15-minute warning window, so the quiet period is 7 minutes.
 - **[P]** Every region is also polled when the app starts, and at least once an hour, because hearing about one instance doesn't prove that nothing was missed about another.
-- **[P]** With no queue configured, the app works on quiet-period polling alone. It can therefore be built and used before EventBridge is ready.
+- **[P]** An account with no queue is kept up to date by quiet-period polling alone. It can therefore be used before EventBridge is ready.
+- **[P]** A queue that is missing, or can't be read or emptied, is tried again every 30 seconds. The Accounts page says why, for that region. A central queue has no account, so its errors are only in the log. Polling carries on, so its instances have no warning symbol.
 
 If reading a region fails, nothing in it is marked `gone` or `external_stop`.
 
@@ -279,14 +291,14 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 1. **Instances** (home): grouped by tags as described below, with search and a filter for each grouping tag. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, and one Manage button. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what. Adding or editing a schedule takes the place of the controls, here and in the panel.
-3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
+3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
 4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
    - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, and the default time zone. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
    - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
    - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
-   - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when.
+   - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when. The app's version is at the bottom, and `CHANGELOG.md` has what is new in each one.
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
@@ -312,7 +324,7 @@ Opening an instance selects the choice that matches its current stop. Using a co
 
 **The state** is what AWS last reported, with one exception. From when AWS accepts a start until it reports a change, the state is "Starting", and in the same way "Stopping" after a stop, here and in the list. A dry run never shows either.
 
-**When AWS can't be read** for an account or a region, whatever the reason, every instance in it has a warning symbol next to its state in the list, unlike the one for a failed start or stop. The panel has it too, and says "Can't reach AWS. This is how it was today at 22:05." and the list says so once at the top, for the whole region. Everyone sees this, without the details of the account. It goes away when reading works again.
+**When AWS can't be read** for an account or a region, whatever the reason, every instance in it has a warning symbol next to its state in the list, unlike the one for a failed start or stop. The panel has it too, and says "Can't reach AWS, state is out of date, contact support. Last known state: today at 22:05." and the list says so once at the top, for the whole region. Everyone sees this, without the details of the account. It goes away when reading works again.
 
 **Minutes for testing:** with `MINUTES_FOR_TESTING` set to `true`, the second choice is **Add minutes** or **For some minutes**. It starts at 5 minutes and goes up and down by 1. It is off by default.
 
@@ -326,7 +338,9 @@ Opening an instance selects the choice that matches its current stop. Using a co
 
 **For readers with dyslexia**, on every page:
 
+- **[P]** A tab that is open while the app is upgraded loads its page again, because it would otherwise keep the old styling with the new page.
 - Nothing moves. Rows and messages have space kept for them, and live updates don't reorder the list or change a choice someone is making.
+- Every error message says what is wrong and what to do about it, and never only that something "may" be so.
 - Text is at least 18 pixels, with line height 1.5 and slightly wider spacing, left-aligned, on an off-white background, without italics or all capitals. Contrast is at least 4.5 to 1, except where an instance is greyed out.
 - State is always a word as well as a colour. Times are "today at 12:00" and not a full date, where they are near.
 
@@ -395,7 +409,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `MANAGED_TAG_VALUES` | `true,yes` |
 | `DEFAULT_RUN_MINUTES` * | 180 |
 | `WARN_MINUTES` * | 15 |
-| `EVENT_QUEUE_URLS` | None. Normally one, the central queue. Empty means polling only |
+| `EVENT_QUEUE_ARNS` | None. Only for a central queue. An account's own queue is set with the account |
 | `QUIET_POLL_MINUTES` * | 7 |
 | `FULL_POLL_MINUTES` * | 60 |
 | `ACTION_FIRST_WAIT_MINUTES` * | 2 |
@@ -501,6 +515,10 @@ Database tests run one at a time, because SQLite allows one writer.
 | S50 adding to ∞ | An instance that is kept on | A user adds hours or minutes and saves | They are asked first, with the time it will stop, counted from now. Nothing changes until they confirm, and Cancel leaves it kept on | U |
 | S51 settings | The settings from the environment | An account admin changes some, with and without a mistake, and the app restarts | They count at once and after the restart, and the page says who changed what. A mistake is explained and nothing is saved | D, U |
 | S52 settings are restricted | Someone who can't open the accounts | They open the settings page, or hold a live connection to it, or try to change a setting in any other way | They are refused with a 403, see no link, and nothing changes | D, A |
+| S53 an account's queue | Two accounts, one with a queue name | An event arrives in the queue of one of its regions, and then the other gets a queue name too | Each is read by ARN, with that account's own role, without a restart. Only the instance in the event is read. With the name taken away, the app stops reading the queue | D, U |
+| S54 a queue can't be read | A queue name that is wrong in one region | The app reads the queues and polls | The Accounts page says so for that region only, polling carries on, and no instance has the warning symbol. It clears when the queue can be read | D, U |
+| S55 upgraded meanwhile | A tab that was opened before an upgrade | It connects to the new version | It loads the same page again, once, and with the new styling | A |
+| S56 checked before it is saved | A new account, or an edit that changes what the app reaches | Someone saves it, and AWS accepts or refuses, or they leave meanwhile | It is stored only after AWS has accepted, and then polled. Otherwise nothing is stored, and the form says why without moving. A broken account can still be renamed | D, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -518,9 +536,9 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S52 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S56 |
 | 5. Slack | Warnings | S1, S18, S19 |
-| 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from another region: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
+| 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 
 ### Replacing an older scheduler
 

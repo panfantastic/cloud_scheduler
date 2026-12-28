@@ -49,7 +49,7 @@ defmodule CloudScheduler.Inventory.PollingTest do
       FakeClock.advance(minute: 1)
       event = FakeEventSource.event(account.account_ref, "eu-west-1", "i-1")
       FakeEventSource.send_events("queue", [event])
-      {:ok, 1} = Events.handle_batch("queue")
+      {:ok, 1} = Events.handle_batch(queue())
       assert status(account).last_error == "RequestLimitExceeded"
     end
 
@@ -92,7 +92,7 @@ defmodule CloudScheduler.Inventory.PollingTest do
       if minute == 4 do
         event = FakeEventSource.event(account.account_ref, "eu-west-2", "i-loud")
         FakeEventSource.send_events("queue", [event])
-        {:ok, 1} = Events.handle_batch("queue")
+        {:ok, 1} = Events.handle_batch(queue())
       end
 
       Tick.run()
@@ -117,7 +117,7 @@ defmodule CloudScheduler.Inventory.PollingTest do
       FakeClock.advance(minute: 1)
       event = FakeEventSource.event(account.account_ref, "eu-west-1", "i-1")
       FakeEventSource.send_events("queue", [event])
-      {:ok, 1} = Events.handle_batch("queue")
+      {:ok, 1} = Events.handle_batch(queue())
       Tick.run()
     end
 
@@ -163,7 +163,7 @@ defmodule CloudScheduler.Inventory.PollingTest do
     cloud_instance("i-new")
     event = &FakeEventSource.event(account.account_ref, "eu-west-1", &1)
     FakeEventSource.send_events("queue", [event.("i-1"), event.("i-new")])
-    {:ok, 2} = Events.handle_batch("queue")
+    {:ok, 2} = Events.handle_batch(queue())
 
     Observer.region_read(account, "eu-west-1", old, began)
     assert seen("i-1").observed_state == :stopped

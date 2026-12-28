@@ -100,4 +100,23 @@ defmodule CloudScheduler.SettingsTest do
 
     assert :ok = Settings.validate!(Keyword.put(@valid, :minutes_for_testing, true), :prod)
   end
+
+  test "EVENT_QUEUE_ARNS has ARNs of SQS queues" do
+    good = "arn:aws:sqs:eu-west-2:333333333333:scheduler"
+
+    for bad <- [
+          "https://sqs.eu-west-2.amazonaws.com/333333333333/scheduler",
+          "arn:aws:sns:eu-west-2:333333333333:scheduler",
+          "scheduler",
+          ""
+        ] do
+      settings = Keyword.put(@valid, :event_queue_arns, [good, bad])
+
+      assert_raise RuntimeError, ~r/EVENT_QUEUE_ARNS/, fn ->
+        Settings.validate!(settings, :prod)
+      end
+    end
+
+    assert :ok = Settings.validate!(Keyword.put(@valid, :event_queue_arns, [good]), :prod)
+  end
 end

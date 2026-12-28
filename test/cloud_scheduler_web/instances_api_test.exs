@@ -43,6 +43,7 @@ defmodule CloudSchedulerWeb.InstancesApiTest do
       assert conn.status in 400..499
       assert [%{"detail" => detail}] = json_response(conn, conn.status)["errors"]
       assert detail =~ "isn't managed by the scheduler"
+      assert detail =~ "tag to true"
     end
 
     assert FakeProvider.calls(:stop) == [] and FakeProvider.calls(:start) == []

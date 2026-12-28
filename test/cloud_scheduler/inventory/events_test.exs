@@ -20,7 +20,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
     FakeEventSource.event(ref, "eu-west-1", id, opts)
   end
 
-  defp left, do: FakeEventSource.receive_events("queue")
+  defp left, do: FakeEventSource.receive_events(queue())
 
   test "S27 events arrive: only that instance is read, through its own account", %{lab: lab} do
     Inventory.subscribe()
@@ -30,7 +30,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
     FakeEventSource.send_events("queue", [event("i-lab", "222222222222")])
     FakeClock.advance(second: 5)
 
-    assert {:ok, 1} = Events.handle_batch("queue")
+    assert {:ok, 1} = Events.handle_batch(queue())
 
     assert [%{call: :get_instance, instance_id: "i-lab", account_ref: "222222222222"}] =
              Enum.drop(FakeProvider.calls(), before)
@@ -47,7 +47,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
   test "S27 events arrive: a changed tag is noticed too" do
     FakeProvider.change_instance("i-1", tags: %{"InstanceScheduler" => "false"})
     FakeEventSource.send_events("queue", [event("i-1", "111111111111", kind: :tag_change)])
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
     refute seen("i-1").managed
   end
 
@@ -59,7 +59,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
     FakeProvider.change_instance("i-1", state: :stopped)
 
     FakeEventSource.send_events("queue", [stopped, started, stopped, started])
-    assert {:ok, 4} = Events.handle_batch("queue")
+    assert {:ok, 4} = Events.handle_batch(queue())
 
     assert seen("i-1").observed_state == :stopped
     assert left() == {:ok, []}
@@ -69,7 +69,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
     FakeProvider.change_instance("i-1", state: :running)
     FakeProvider.fail([call: :get_instance], "Unavailable")
     FakeEventSource.send_events("queue", [event("i-1")])
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
 
     assert {:ok, [_]} = left()
     assert seen("i-1").observed_state == :stopped
@@ -77,7 +77,7 @@ defmodule CloudScheduler.Inventory.EventsTest do
     assert %{last_error: "Unavailable", last_event_at: nil} = status
 
     FakeProvider.recover()
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
     assert seen("i-1").observed_state == :running
     assert left() == {:ok, []}
   end
@@ -85,23 +85,23 @@ defmodule CloudScheduler.Inventory.EventsTest do
   test "a library that breaks doesn't stop the listener" do
     FakeEventSource.send_events("queue", [event("i-1")])
     FakeProvider.fail([call: :get_instance], :exit)
-    assert {:ok, 1} = Events.handle_batch("queue")
+    assert {:ok, 1} = Events.handle_batch(queue())
     assert {:ok, [_]} = left()
 
     FakeEventSource.fail(:exit)
-    assert {:error, error} = Events.handle_batch("queue")
+    assert {:error, error} = Events.handle_batch(queue())
     assert error =~ "the_library_exited"
   end
 
   test "an instance that no longer exists is gone, and unknown accounts are ignored" do
     before = length(FakeProvider.calls())
     FakeEventSource.send_events("queue", [event("i-9", "999999999999")])
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
     assert length(FakeProvider.calls()) == before
 
     FakeProvider.remove_instance("i-1")
     FakeEventSource.send_events("queue", [event("i-1")])
-    {:ok, 1} = Events.handle_batch("queue")
+    {:ok, 1} = Events.handle_batch(queue())
     assert seen("i-1").observed_state == :gone
     assert listed() == ["i-2", "i-lab"]
     assert left() == {:ok, []}

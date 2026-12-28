@@ -89,8 +89,11 @@ defmodule CloudScheduler.Factory do
   def event_arrives(id, opts \\ []) do
     event = CloudScheduler.FakeEventSource.event(@main, "eu-west-1", id, opts)
     CloudScheduler.FakeEventSource.send_events("queue", [event])
-    {:ok, _count} = CloudScheduler.Inventory.Events.handle_batch("queue")
+    {:ok, _count} = CloudScheduler.Inventory.Events.handle_batch(queue())
   end
+
+  @doc "A queue for every account, with this for its ARN."
+  def queue(arn \\ "queue"), do: %CloudScheduler.EventSource.Queue{arn: arn}
 
   def listed(args \\ %{}), do: Enum.map(Inventory.list_instances!(args), & &1.external_id)
 

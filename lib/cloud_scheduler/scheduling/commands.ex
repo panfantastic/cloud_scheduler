@@ -6,7 +6,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   alias CloudScheduler.Operations.Delivery
   alias CloudScheduler.Scheduling.Transitions
 
-  @not_running "This instance isn't running."
+  @not_running "This instance isn't running. Start it instead."
   @stop_sent "The stop has already been sent. If you still need the instance, start it again."
 
   def start(args, user) do
@@ -72,7 +72,7 @@ defmodule CloudScheduler.Scheduling.Commands do
         with {:ok, stop} <- future(DateTime.shift(from, minute: args.minutes), now),
              do: {:ok, Transitions.adjust(run, instance, stop, now, user)}
       else
-        :indefinite -> refuse("This run has no stop time to extend.")
+        :indefinite -> refuse("This run has no stop time to extend. Set one instead.")
         refusal -> refusal
       end
     end)
@@ -150,17 +150,22 @@ defmodule CloudScheduler.Scheduling.Commands do
 
   @doc "`:ok`, or why the app may not touch an instance."
   def can_control(%{observed_state: state}) when state in [:shutting_down, :terminated, :gone],
-    do: refuse("This instance no longer exists.")
+    do: refuse("This instance no longer exists in AWS. Choose another.")
 
   def can_control(%{managed: false}) do
     refuse(
       "This instance isn't managed by the scheduler: its " <>
-        "#{Settings.managed_tag_key()} tag is missing or turned off."
+        "#{Settings.managed_tag_key()} tag is missing or turned off. " <>
+        "To manage it here, set that tag to #{hd(Settings.managed_tag_values())} in AWS."
     )
   end
 
   def can_control(%{controllable: false}),
-    do: refuse("The scheduler can't start or stop this instance.")
+    do:
+      refuse(
+        "The scheduler can't start or stop this instance, because it is a Spot instance, in an " <>
+          "Auto Scaling group or without an EBS root disk. Manage it in AWS."
+      )
 
   def can_control(_instance), do: :ok
 
@@ -186,7 +191,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   defp future(stop_at, now) do
     cond do
       not DateTime.after?(stop_at, now) ->
-        refuse("That stop time has already passed.")
+        refuse("That stop time has already passed. Choose a later one.")
 
       DateTime.after?(stop_at, DateTime.shift(now, year: 100)) ->
         refuse("That stop time is too far away. Choose no stop time instead.")

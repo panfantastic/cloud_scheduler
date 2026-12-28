@@ -27,7 +27,13 @@ defmodule CloudSchedulerWeb.ErrorHTML do
     """
   end
 
-  # "404.html" becomes "Not Found".
+  def render("404.html", _assigns),
+    do: "Not Found. There is no page at this address. Check it, or open the app's first page."
+
+  def render("500.html", _assigns),
+    do: "The app had a problem. Try again, and contact support if it happens again."
+
+  # "400.html" becomes "Bad Request".
   def render(template, _assigns) do
     Phoenix.Controller.status_message_from_template(template)
   end

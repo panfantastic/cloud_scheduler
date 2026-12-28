@@ -16,16 +16,13 @@ defmodule CloudScheduler.Application do
         CloudScheduler.Configuration,
         {Phoenix.PubSub, name: CloudScheduler.PubSub},
         {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
-        {Finch, name: CloudScheduler.Finch},
+        # Each queue holds a connection to its region open, and by default there are 50.
+        {Finch, name: CloudScheduler.Finch, pools: %{default: [size: 200]}},
         CloudScheduler.AWS.Session,
         CloudScheduler.Inventory.Checks
       ] ++
         demo() ++
-        Enum.map(
-          CloudScheduler.Settings.event_queue_urls(),
-          &{CloudScheduler.Inventory.EventListener, &1}
-        ) ++
-        ticker() ++
+        background() ++
         [CloudSchedulerWeb.Endpoint]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: CloudScheduler.Supervisor)
@@ -37,9 +34,11 @@ defmodule CloudScheduler.Application do
     :ok
   end
 
-  # Tests run ticks themselves.
-  defp ticker do
-    if Application.get_env(:cloud_scheduler, :ticker, true), do: [CloudScheduler.Ticker], else: []
+  # Tests run ticks and read queues themselves.
+  defp background do
+    if Application.get_env(:cloud_scheduler, :ticker, true),
+      do: [CloudScheduler.Inventory.EventListeners, CloudScheduler.Ticker],
+      else: []
   end
 
   # Development's made-up cloud. The module doesn't exist in other environments.

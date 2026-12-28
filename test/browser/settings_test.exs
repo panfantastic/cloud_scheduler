@@ -51,6 +51,7 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
       |> assert_has("#changes li", count: 3)
       |> assert_has("#changes", text: "15 to 10 minutes")
       |> assert_has("#changes", text: "sam@example.com")
+      |> assert_has("#version", text: "Version 0.")
       |> screenshot("s51_saved.png")
 
     assert Settings.warn_minutes() == 10

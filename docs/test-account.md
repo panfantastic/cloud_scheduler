@@ -146,9 +146,20 @@ Then change two of them:
 - `API_LOCAL_ADDR_RANGES`: the address or network of the computer you use. Everyone in it
   can start and stop your test instances, so keep it small.
 
-Without `SLACK_BOT_TOKEN` there are no warnings before a stop. Without `EVENT_QUEUE_URLS`
-the scheduler asks AWS instead, so a change made outside it can take about 7 minutes to
-show.
+Without `SLACK_BOT_TOKEN` there are no warnings before a stop. Without an event queue the
+scheduler asks AWS instead, so a change made outside it can take about 7 minutes to show.
+
+You can add a queue once the rest works. Set these first, in the terminal from step 2, with
+your test instance's region:
+
+```
+TARGET_ACCOUNT="$ACCOUNT"
+REGION=eu-west-1
+```
+
+Then follow [part 7 of the live-check guide](live-check.md#7-hear-about-changes-at-once).
+Its role `instance-scheduler-target` is your `instance-scheduler-test`, and its
+`check-tagged` is your test instance.
 
 ## 6. Start it, in a dry run
 
@@ -180,15 +191,15 @@ Open **Accounts**, click **Add account**, fill these in, and click **Save**:
 | Role ARN | `arn:aws:iam::ACCOUNT:role/instance-scheduler-test`, with the number filled in |
 | Regions, with commas between | The test instance's region, such as `eu-west-1` |
 
-Leave the rest as it is.
+Leave the rest as it is. The scheduler asks AWS before it saves. If that doesn't work, it
+saves nothing and says why under the button. The table below explains the errors.
 
 - [ ] Within a minute or two, **Last update** has a time and **Last error** is empty.
 - [ ] **Instances** lists your test instance as Stopped.
 - [ ] Click **Manage**, then **Turn on for 3 hours**. The log says "Dry run: would have
       sent a start to", and the instance is still stopped in the EC2 console.
 
-After you fix something, wait up to 7 minutes for the next poll, or restart the scheduler
-to check at once.
+After you fix something, press **Check** on the account to try again at once.
 
 | Last error says | What to do |
 |---|---|
@@ -234,7 +245,22 @@ role, as in the [live-check guide](live-check.md). Its credentials never run out
 
 ## Tidy up
 
-Stop the scheduler, and terminate the instance in the EC2 console. Then:
+Stop the scheduler, and terminate the instance in the EC2 console.
+
+If you made a queue, remove it first, with `REGION` and `ACCOUNT` set as before:
+
+```
+export AWS_PROFILE=scheduler-login
+for RULE in states tags; do
+  aws events remove-targets --region "$REGION" --rule "instance-scheduler-${RULE}" --ids queue
+  aws events delete-rule --region "$REGION" --name "instance-scheduler-${RULE}"
+done
+aws sqs delete-queue --region "$REGION" \
+  --queue-url "https://sqs.${REGION}.amazonaws.com/${ACCOUNT}/instance-scheduler"
+aws iam delete-role-policy --role-name instance-scheduler-test --policy-name read-events
+```
+
+Then remove the role, and sign out:
 
 ```
 export AWS_PROFILE=scheduler-login

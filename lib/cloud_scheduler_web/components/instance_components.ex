@@ -61,8 +61,8 @@ defmodule CloudSchedulerWeb.InstanceComponents do
     <span
       data-role="unreachable"
       role="img"
-      aria-label="Can't reach AWS, so this may be out of date"
-      title="Can't reach AWS, so this may be out of date"
+      aria-label="Can't reach AWS, state is out of date, contact support"
+      title="Can't reach AWS, state is out of date, contact support"
       class="text-amber-700 dark:text-amber-300"
     >
       <.icon name="hero-exclamation-triangle" class="size-5" />

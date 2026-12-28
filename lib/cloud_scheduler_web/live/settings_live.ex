@@ -201,6 +201,8 @@ defmodule CloudSchedulerWeb.SettingsLive do
           </li>
         </ul>
       </section>
+
+      <p id="version" class="pt-6">Version {Application.spec(:cloud_scheduler, :vsn)}</p>
     </Layouts.app>
     """
   end

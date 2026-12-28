@@ -23,6 +23,18 @@ defmodule CloudScheduler.EventSource do
     defstruct @enforce_keys
   end
 
+  defmodule Queue do
+    @moduledoc """
+    A queue with its ARN. It belongs to an account, which is read with that account's
+    role, or it is a central one that the app reads as itself.
+    """
+
+    @type t :: %__MODULE__{arn: String.t(), account: struct() | nil, region: String.t() | nil}
+
+    @enforce_keys [:arn]
+    defstruct [:arn, :account, :region]
+  end
+
   @doc "Where events come from: `SQSEventSource`, or a fake in development and tests."
   def impl, do: Application.fetch_env!(:cloud_scheduler, :event_source)
 
@@ -41,6 +53,15 @@ defmodule CloudScheduler.EventSource do
     kind, reason -> {:error, Exception.format_banner(kind, reason, __STACKTRACE__)}
   end
 
-  @callback receive_events(queue :: String.t()) :: {:ok, [Event.t()]} | {:error, String.t()}
-  @callback delete_event(queue :: String.t(), Event.t()) :: :ok | {:error, String.t()}
+  @doc "Like the callback of the same name, on the source in use."
+  def check(queue) do
+    impl().check(queue)
+  catch
+    kind, reason -> {:error, Exception.format_banner(kind, reason, __STACKTRACE__)}
+  end
+
+  @callback receive_events(Queue.t()) :: {:ok, [Event.t()]} | {:error, String.t()}
+  @doc "Whether the queue can be read, without taking anything from it."
+  @callback check(Queue.t()) :: :ok | {:error, String.t()}
+  @callback delete_event(Queue.t(), Event.t()) :: :ok | {:error, String.t()}
 end

@@ -157,6 +157,7 @@ defmodule CloudScheduler.Operations.Delivery do
         "AWS didn't report the instance as #{wanted} within " <>
           "#{Settings.action_give_up_minutes()} minutes."
 
+    error = String.trim_trailing(error, ".") <> ". Try again, or contact support."
     Logger.warning("Gave up on a #{action.action} of #{label(instance)}: #{error}")
     Transitions.give_up(action, run, instance, error, Clock.now())
   end

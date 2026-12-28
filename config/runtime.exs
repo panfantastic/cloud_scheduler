@@ -46,7 +46,7 @@ if config_env() != :test do
 
   for {name, key} <- [
         {"MANAGED_TAG_VALUES", :managed_tag_values},
-        {"EVENT_QUEUE_URLS", :event_queue_urls},
+        {"EVENT_QUEUE_ARNS", :event_queue_arns},
         {"ACCOUNT_ADMIN_EMAILS", :account_admin_emails},
         {"TRUSTED_PROXIES", :trusted_proxies},
         {"API_LOCAL_ADDR_RANGES", :api_local_addr_ranges}

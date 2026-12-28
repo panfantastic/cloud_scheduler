@@ -89,7 +89,7 @@ defmodule CloudScheduler.Inventory.Poller do
     error =
       case failure do
         {:ok, {:error, error}} -> to_string(error)
-        {:exit, _timeout} -> "AWS took too long to answer"
+        {:exit, _timeout} -> "AWS took too long to answer. The app keeps trying."
       end
 
     Logger.warning("Can't read #{account.name} #{region}: #{error}")

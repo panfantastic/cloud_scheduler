@@ -40,7 +40,9 @@ defmodule CloudSchedulerWeb.Gate do
         :proxy
 
       not Network.member?(ip, Settings.api_local_addr_ranges()) ->
-        {:refused, "You are connecting from #{address}, which may not use this app."}
+        {:refused,
+         "You are connecting from #{address}, which may not use this app. " <>
+           "If it should, ask support to add it."}
 
       Enum.any?(headers, fn {name, _value} -> proxy_header?(name) end) ->
         {:refused,
@@ -74,7 +76,9 @@ defmodule CloudSchedulerWeb.Gate do
   defp check_origin(conn, allowed?) do
     if conn |> get_req_header("origin") |> Enum.all?(allowed?),
       do: :ok,
-      else: {:refused, "Another website sent this request."}
+      else:
+        {:refused,
+         "Another website sent this request. Open the app in its own tab and try again."}
   end
 
   defp same_site?(origin, conn) do

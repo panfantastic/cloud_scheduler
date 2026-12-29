@@ -4,10 +4,6 @@ defmodule CloudScheduler.Inventory.CloudAccountTest do
   alias CloudScheduler.Inventory
   alias CloudScheduler.Inventory.Poller
 
-  test "defaults to grouping by environment, then client" do
-    assert account().group_tag_keys == ["environment", "client"]
-  end
-
   test "refuses what could never work" do
     account()
     role = "arn:aws:iam::333333333333:role/x"

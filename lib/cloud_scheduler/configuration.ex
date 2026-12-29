@@ -7,6 +7,7 @@ defmodule CloudScheduler.Configuration do
   use Ash.Domain, otp_app: :cloud_scheduler
 
   alias CloudScheduler.{Clock, Inventory, Repo, Settings}
+  alias CloudScheduler.Inventory.ListLayout
   alias CloudScheduler.Configuration.{Rules, SettingChange}
 
   resources do
@@ -36,6 +37,11 @@ defmodule CloudScheduler.Configuration do
 
   defp put(:default_timezone, value),
     do: Application.put_env(:cloud_scheduler, :default_timezone, value)
+
+  defp put(:list_layout, value) do
+    {:ok, layout} = ListLayout.decode(value)
+    Application.put_env(:cloud_scheduler, :list_layout, layout)
+  end
 
   defp put(name, value),
     do: Application.put_env(:cloud_scheduler, name, String.to_integer(value))
@@ -67,6 +73,46 @@ defmodule CloudScheduler.Configuration do
       else: {:error, :forbidden}
   end
 
+  @doc """
+  Saves how the instances list is arranged. `seen` is what the user was shown as saved, if
+  that matters. Returns `:ok`, `{:error, :forbidden}`, or `{:error, :changed}` when someone
+  else has saved another arrangement since.
+  """
+  def change_list(%ListLayout{} = layout, user, seen \\ nil) do
+    if user != nil and Settings.account_admin?(user.email),
+      do: save_list(layout, user, seen),
+      else: {:error, :forbidden}
+  end
+
+  defp save_list(layout, user, seen) do
+    saved =
+      Repo.transact(fn ->
+        :ok = load()
+        current = ListLayout.encode(Settings.list_layout())
+        value = ListLayout.encode(layout)
+
+        if seen != nil and ListLayout.encode(seen) != current do
+          {:error, :changed}
+        else
+          if value != current, do: record(:list_layout, current, value, user)
+          :ok = load()
+          {:ok, :saved}
+        end
+      end)
+
+    with {:ok, :saved} <- saved, do: Inventory.broadcast_change()
+  end
+
+  defp record(name, old_value, value, user) do
+    create_change!(%{
+      name: name,
+      old_value: old_value,
+      value: value,
+      changed_by_id: user.id,
+      changed_at: Clock.now()
+    })
+  end
+
   # The database has one connection, so two of these never overlap.
   defp save(changes, user) do
     saved =
@@ -76,13 +122,7 @@ defmodule CloudScheduler.Configuration do
 
         with {:ok, values} <- Rules.read(Map.merge(current, changes)) do
           for {name, value} <- values, to_string(value) != current[name] do
-            create_change!(%{
-              name: name,
-              old_value: current[name],
-              value: to_string(value),
-              changed_by_id: user.id,
-              changed_at: Clock.now()
-            })
+            record(name, current[name], to_string(value), user)
           end
 
           # In here, so that two who save at once can't put an older value in use.

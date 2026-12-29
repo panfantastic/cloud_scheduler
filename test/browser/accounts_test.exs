@@ -515,7 +515,6 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> click_button("Save")
       |> assert_has("h2", text: "Main")
       |> assert_has("[data-region]", count: 2)
-      |> assert_has("dd", text: "environment, client")
 
     Tick.run()
 

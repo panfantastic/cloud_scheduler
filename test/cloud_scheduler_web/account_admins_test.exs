@@ -62,6 +62,15 @@ defmodule CloudSchedulerWeb.AccountAdminsTest do
     assert {:error, {:redirect, %{to: "/settings"}}} = live(page)
   end
 
+  test "S70 the list's settings: only listed people can open them", ctx do
+    put_setting(:account_admin_emails, ["boss@example.com"])
+    assert_error_sent(403, fn -> ctx.conn |> signed_in() |> get("/settings/list") end)
+    page = ctx.conn |> signed_in("boss@example.com") |> get("/settings/list")
+    assert html_response(page, 200) =~ "Instances list settings"
+    put_setting(:account_admin_emails, [])
+    assert {:error, {:redirect, %{to: "/settings/list"}}} = live(page)
+  end
+
   test "S32 accounts are restricted: a live connection is checked too", ctx do
     page = ctx.conn |> signed_in("sam@example.com") |> get("/accounts")
     assert html_response(page, 200)

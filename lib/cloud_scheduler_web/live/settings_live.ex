@@ -9,7 +9,8 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings"}}
 
-  alias CloudScheduler.{Clock, Configuration, Inventory}
+  alias CloudScheduler.{Clock, Configuration, Inventory, Settings}
+  alias CloudScheduler.Inventory.ListLayout
   alias CloudSchedulerWeb.{Times, Viewer, Zones}
 
   # In the order of the page: a label, and what it is for.
@@ -50,6 +51,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        # As they were when they were last looked at, and with what is typed.
        current: current,
        form: current,
+       arrangement: Settings.list_layout(),
        message: nil,
        history: Configuration.history()
      )}
@@ -126,6 +128,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
      assign(socket,
        current: current,
        form: form,
+       arrangement: Settings.list_layout(),
        history: Configuration.history(),
        now: Clock.now()
      )}
@@ -137,8 +140,17 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp changes(%{form: form, current: current}),
     do: Map.filter(form, fn {name, text} -> String.trim(text) != current[name] end)
 
+  defp who(%{changed_by: nil}), do: "From the accounts' own grouping, by an update of the app"
+  defp who(%{changed_by: user}), do: user.email
+
+  defp label(:list_layout), do: "Instances list"
   defp label(:default_timezone), do: @zone_label
   defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
+
+  defp from_to(%{name: :list_layout, value: value}) do
+    {:ok, layout} = ListLayout.decode(value)
+    layout |> ListLayout.describe() |> Enum.join(" ")
+  end
 
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
   defp from_to(change), do: "#{change.old_value} to #{change.value} #{unit(change.name)}"
@@ -162,6 +174,19 @@ defmodule CloudSchedulerWeb.SettingsLive do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
       <h1 class="text-2xl font-bold">Settings</h1>
+      <section
+        id="list-summary"
+        aria-labelledby="list-heading"
+        class="surface max-w-3xl flex items-center justify-between gap-4 rounded-lg border-2 border-base-content/50 p-4"
+      >
+        <div class="wrap-anywhere">
+          <h2 id="list-heading" class="font-bold">Instances list</h2>
+          <p :for={line <- ListLayout.describe(@arrangement)}>{line}</p>
+        </div>
+        <.link navigate={~p"/settings/list"} class="btn btn-plain">
+          Edit<span class="sr-only"> how the list is arranged</span>
+        </.link>
+      </section>
       <p>Runs and schedules that are already there keep their times.</p>
 
       <form id="settings" phx-change="change" phx-auto-recover="recover" class="max-w-3xl">
@@ -238,7 +263,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
         <ul id="changes" class="mt-2 space-y-3">
           <li :for={change <- @history} class="border-l-2 border-base-300 pl-4">
             <p class="font-bold">{label(change.name)}: {from_to(change)}</p>
-            <p>{change.changed_by.email}, {Times.phrase(change.changed_at, @now, @timezone)}</p>
+            <p>{who(change)}, {Times.phrase(change.changed_at, @now, @timezone)}</p>
           </li>
         </ul>
       </section>

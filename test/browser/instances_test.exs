@@ -1,10 +1,15 @@
 defmodule CloudSchedulerWeb.Browser.InstancesTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{FakeEventSource, FakeProvider, Inventory, Tick}
-  alias CloudScheduler.Inventory.Events
+  alias CloudScheduler.{Configuration, FakeEventSource, FakeProvider, Inventory, Tick}
+  alias CloudScheduler.Inventory.{Events, ListLayout}
 
   @moduletag :capture_log
+
+  setup do
+    put_setting(:list_layout, nil)
+    put_setting(:account_admin_emails, ["sam@example.com"])
+  end
 
   defp open(conn, path \\ "/") do
     conn |> visit(path) |> assert_has("[data-phx-main].phx-connected")
@@ -73,7 +78,7 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
   end
 
   test "S25 grouping: by environment then client, then by client alone", %{conn: conn} do
-    account = account()
+    account()
     cloud_instance("i-acme", tags: %{"environment" => "prod", "client" => "acme"})
     cloud_instance("i-globex", tags: %{"environment" => "prod", "client" => "globex"})
     cloud_instance("i-bastion", tags: %{"environment" => "prod"})
@@ -98,13 +103,10 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
       |> assert_has(row("i-upper"))
       |> select("Client", option: "All")
 
+    # An open page follows what an admin saves.
+    :ok = Configuration.change_list(%ListLayout{groups: [{"client", :asc}]}, user())
+
     conn
-    |> visit("/accounts/#{account.id}/edit")
-    |> assert_has("[data-phx-main].phx-connected")
-    |> fill_in("Group by these tags, in order, with commas between", with: "client, Cost Centre")
-    |> click_button("Save")
-    |> assert_has("dd", text: "client, Cost Centre")
-    |> click_link("Instances")
     |> assert_has("#{group(["acme"])} > ul > #{row("i-upper")}")
     |> assert_has("#instances > section:last-child > h2", text: "No client")
     |> assert_has("#{group(["No client"])} #{row("i-dev")}")

@@ -263,7 +263,6 @@ Open **Accounts**, then **Add account**:
 | Role ARN | `arn:aws:iam::TARGET_ACCOUNT:role/instance-scheduler-target`, with the number filled in |
 | STS external ID | Empty, unless your trust policy asks for one |
 | Regions, with commas between | The test instances' region |
-| Group by these tags | Leave it as it is |
 | Tag that names a Slack channel | Your tag's key, such as `slack_channel` |
 | Default Slack channel | The channel you tested in the Slack guide |
 

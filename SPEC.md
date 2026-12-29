@@ -67,7 +67,6 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `sts_external_id` | Optional, for roles that ask for one |
 | `regions` | List |
 | `event_queue_name` | Optional. The name of the account's SQS queue, the same in each of its regions. Empty means polling only |
-| `group_tag_keys` | Ordered list of tag keys, default `environment, client`. Edited with the account. See "Grouping" in section 8 |
 | `slack_tag_key` | Instance tag that names a Slack channel |
 | `default_slack_channel` | **[P]** Used when an instance has no channel of its own |
 | `last_event_at`, `last_polled_at`, `last_error` | **[P]** Recorded per region. The first two decide when to poll |
@@ -144,7 +143,7 @@ An instance has **at most one open run** (`starting`, `running`, `stopping` or `
 
 ### Configuration
 
-**SettingChange** (append only): `name`, `old_value`, `value`, `changed_by` (user), `changed_at`. The latest row for a name is its value, and the rows together are the history. A name with no row has the value from the environment, or its default.
+**SettingChange** (append only): `name`, `old_value`, `value`, `changed_by` (user, or nobody if an update of the app did it), `changed_at`. The latest row for a name is its value, and the rows together are the history. A name with no row has the value from the environment, or its default. The arrangement of the instances list is one of them, and is never in the environment.
 
 ### Accounts
 
@@ -352,7 +351,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 ### Screens [P]
 
-1. **Instances** (home): grouped by tags as described below, with search and a filter for each grouping tag. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, and one Manage button. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
+1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, and one Manage button. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what.
 3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
@@ -365,6 +364,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
    - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times. Keeping events for fewer days asks first, because older ones are then deleted.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
    - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when. The app's version is at the bottom, and `CHANGELOG.md` has what is new in each one.
+   - **Instances list**, first on the page, says in words how the list is arranged, and **Edit** opens a page of its own for that. See "Grouping, sorting, search and filters" below. That is the only way there.
 5. **Your details**, for everyone, and only ever about oneself. There is no API for it. **[P]** It has one field, for an email or a member ID on Slack. Empty means the email they sign in with.
    - It is saved only once Slack knows it, and then the page says whom Slack found. If the field is emptied and their own email isn't on Slack either, that is saved, and the page says that warnings go to the instance's channel.
    - **Send a test message** sends a direct message to what is saved, also in a dry run.
@@ -431,9 +431,9 @@ Escape does what Cancel or Close does, and clicking outside does nothing, so not
 
 Pages update by themselves whenever something changes. Times show in the viewer's time zone. They are always shown and typed on a 24-hour clock, such as 14:30, whatever language the browser uses. When typing, `9:30`, `09.30` and `0930` are understood too. Anything else, such as `2:30 PM`, is explained and never saved as a different time. Unmanaged instances are hidden by default. "Show unmanaged" lists them without actions, with their tag value or "no tag".
 
-### Grouping
+### Grouping, sorting, search and filters
 
-The instance list is grouped by the account's `group_tag_keys`, in order. By default that is `environment`, expected to be `dev`, `infra` or `prod`, and then `client` within each environment. Each group has one flat heading, so that columns line up everywhere.
+One arrangement holds for everyone and every account. By default the list is grouped by `environment`, expected to be `dev`, `infra` or `prod`, and then by `client` within each environment, and sorted by name. Each group has one flat heading, so that columns line up everywhere.
 
 ```
 dev               build-1, build-2
@@ -442,20 +442,33 @@ prod, globex      db-1
 prod, No client   bastion
 ```
 
+**Instances list settings** is a page under Settings, only for account admins, with the choices next to a preview:
+
+- **Groups:** up to three tags, each from A to Z or Z to A. Choosing a tag that another row has swaps the two. Choosing "No tag" moves the rows after it up, and none at all means one list. A row can't be used until the one above it has a tag.
+- **Inside each group:** sorted by name, by running or stopped, or by stop time, either way round.
+- **Search and filters:** for each tag, whether the search box looks in it, and whether it has a menu above the list. Search always looks in the name and ID. By default `client` and `environment` have menus.
+- **The tags to choose from** are all that any instance has, managed or not, in every account and region that is switched on, as last read from AWS. `Name` is left out. They are from A to Z, with those that AWS adds itself (`aws:`) last. One that is in use here stays, even once no instance has it.
+- **The preview** is the real list as these choices would show it, with a search box and filters that work. It changes at once and keeps its size.
+- Nothing counts until **Save list settings**. **Undo changes** goes back to what is saved. A line above them says which of the two holds. Following a link or going back in the browser with unsaved changes asks first, in a modal, and the browser asks before the tab is closed. If someone else saves meanwhile, a page without changes follows, and one with changes keeps them and says so.
+- Who changed it is in the list of changes on the Settings page.
+
 **[P]** The details:
 
-- Any number of keys works, so a further level can be added later without code changes. An empty list means no grouping.
 - Values come from the tags as they are. An environment other than the three expected still gets its own group.
-- Groups are in alphabetical order. Instances without the tag come last, under "No environment" or "No client". If nothing in a group has the next tag, that level is left out, as in `dev` above.
+- Instances without the tag come last in either order, under "No environment" or "No client". If nothing in a group has the next tag, that level is left out, as in `dev` above.
 - Tag keys must match AWS exactly, including case. Values that differ only in case, such as `Prod` and `prod`, share a group.
-- With more than one account, the account comes first in the heading.
-- Grouping is only for viewing and filtering. It never affects what is managed, and schedules are set per instance.
+- Sorting ignores case and takes numbers as numbers, so `web-2` comes before `web-10`. Instances that are alike are sorted by name, A to Z. By stop time, those without one come last in either order.
+- A row doesn't move while someone looks at it. When an instance starts, stops or gets another stop time, its row stays where it is until the page is opened again, a filter is changed, or an admin saves another arrangement.
+- With more than one account, the account comes first in the heading, from A to Z.
+- A filter offers All, the values in use, and "No client" if an instance lacks the tag. A filter that is switched off no longer counts for anyone who was using it, so nothing is hidden unseen.
+- All of this is only for viewing. It never affects what is managed, and schedules are set per instance.
+- Accounts used to have their own `group_tag_keys`. The update takes the groups of the first account that had changed them, and gives a filter to every tag that some account was grouped by.
 
 ### API [P]
 
 A JSON API at `/api`, built with `ash_json_api` 1.9 from the same Ash actions as the pages, so the two can't behave differently. Access is the same as for the pages (section 7). There is no other way in, and no separate account for scripts.
 
-- **Instances:** list and read, including any schedule, its next start and any error, with a filter on any tag.
+- **Instances:** list and read, including any schedule, its next start and any error, with a filter on any tag. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
 - **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend, follow the schedule, stop now, lock, unlock. An admin who changes an instance that someone else has locked, or its schedules, gives `override_lock`.
 - **Schedules:** list, create, edit, delete. Give either `cron` or `start_at`. Giving a saved schedule the other one changes its kind.
 - **Errors:** a refused action returns a 4xx status with a message a person can act on.
@@ -557,7 +570,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S4 not managed | Running instances with no `InstanceScheduler` tag and with it set to `false` | Any amount of time passes, or a user asks to stop one | No start or stop is ever sent, the API refuses, and the list hides both until "Show unmanaged" is on, then offers no actions | D, A, U |
 | S22 tag values | Instances tagged `InstanceScheduler` with words for yes such as `true`, `Yes`, `on` and `1`, with `false` or an unknown word, and with an empty value | The app reads them, then reads them again with a different key and values configured | First only the words for yes are managed, then only those matching the new settings | D |
 | S23 taken off the scheduler | A managed instance with an open run and a stop about to be due | Its tag is changed to `false` | The run ends as `unmanaged`, no stop is sent, and the instance leaves the default list | D, U |
-| S25 grouping | Instances tagged `prod` with clients `acme` and `globex`, `prod` with no client, `Prod` with `acme`, `dev` with no client, and one with no environment | A user opens the list, then changes `group_tag_keys` to `client` | First they are grouped as section 8 describes, with `Prod` and `prod` together and "No environment" last. Then they are grouped by client alone | D, U |
+| S25 grouping | Instances tagged `prod` with clients `acme` and `globex`, `prod` with no client, `Prod` with `acme`, `dev` with no client, and one with no environment | A user opens the list, then an admin changes the groups to `client` alone | First they are grouped as section 8 describes, with `Prod` and `prod` together and "No environment" last. Then they are grouped by client alone | D, U |
 | S5 indefinite | A run due to stop at 18:00 | A user sets it to ∞ | The page shows ∞, the API returns `stop_mode` `indefinite` and no `stop_at`, and at 18:01 no stop or warning has been sent | D, A, U |
 | S6 schedule during ∞ | An ∞ run | A schedule fires | The run stays ∞ and no second run is created | D |
 | S7 latest stop wins | A run due to stop at 18:00 | A schedule fires that would end at 17:00 | The stop stays 18:00 | D |
@@ -619,6 +632,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S67 what a poll finds | Instances that the app knows, managed and not | Some are created, terminated, started or stopped in AWS without an event, and the app polls | The account's log has one line for each, which says that polling found it and what the app did. Starts and stops count for managed ones only. There is no line for what the app did itself, for what an event already showed, or for the first look at a region | D, U |
 | S68 finding a time zone | The schedule editor, and the settings | Someone types part of a time zone's name, and chooses one, or types what no name has, or leaves | The list has only the names with that text. Only a choice or a whole name changes the zone, and anything else puts back the one before. Nothing moves | U |
 | S69 test users | `TEST_USERS` names some people, or nobody | Someone on an admin network switches to one, and back, and others try to | Pages, live connections and the API act as that person, and every page says so. Nobody can become anyone else, or switch from elsewhere, and nobody can sign in through the proxy. With nobody named there is no strip, and an earlier choice no longer counts | A, U |
+| S70 the list's settings | Instances with several tags, in several states | An admin changes the groups, order, search and filters, and saves, undoes or leaves, and someone else tries to | The preview follows at once, and the list only once it is saved, for everyone and after a restart. Leaving with changes asks first. Nothing on the page moves. Someone who isn't an admin gets a 403 | D, A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -636,7 +650,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S69 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S70 |
 | 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

@@ -32,8 +32,7 @@ defmodule CloudScheduler.Demo do
       account(%{
         name: "Lab",
         account_ref: @lab,
-        regions: ["eu-west-1"],
-        group_tag_keys: ["client"]
+        regions: ["eu-west-1"]
       })
     end
 

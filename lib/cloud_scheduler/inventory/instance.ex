@@ -41,7 +41,13 @@ defmodule CloudScheduler.Inventory.Instance do
 
       argument :tags, :map,
         default: %{},
-        description: "Tag values to match, such as `tags[environment]=prod`. Ignores case."
+        description:
+          "Tag values to match, such as `tags[environment]=prod`. Ignores case. " <>
+            "`(none)` matches instances without the tag."
+
+      argument :search_tags, {:array, :string},
+        default: [],
+        description: "Tags whose values `search` looks in too."
 
       filter expr(observed_state != :gone and account.status == :on)
       filter expr(managed == true or ^arg(:show_unmanaged) == true)
@@ -163,6 +169,9 @@ defmodule CloudScheduler.Inventory.Instance do
     """
     use Ash.Resource.Preparation
 
+    @none "(none)"
+    def none, do: @none
+
     @impl true
     def prepare(query, _opts, _context) do
       search = query |> Ash.Query.get_argument(:search) |> normalize()
@@ -172,23 +181,29 @@ defmodule CloudScheduler.Inventory.Instance do
             normalize(value) != "",
             do: {to_string(key), normalize(value)}
 
+      search_tags = Ash.Query.get_argument(query, :search_tags)
+
       Ash.Query.after_action(query, fn _query, instances ->
         {:ok,
          instances
          |> Ash.load!(:account)
          # A region that was taken off its account is no longer read.
          |> Enum.filter(&(&1.region in &1.account.regions))
-         |> Enum.filter(&matches_search?(&1, search))
+         |> Enum.filter(&matches_search?(&1, search, search_tags))
          |> Enum.filter(fn instance ->
-           Enum.all?(wanted, fn {key, value} -> normalize(instance.tags[key]) == value end)
+           Enum.all?(wanted, fn {key, value} ->
+             normalize(instance.tags[key]) == if(value == @none, do: "", else: value)
+           end)
          end)
          |> Enum.sort_by(&{normalize(&1.name || &1.external_id), &1.external_id})}
       end)
     end
 
-    defp matches_search?(instance, search) do
-      String.contains?(normalize(instance.name), search) or
-        String.contains?(instance.external_id, search)
+    defp matches_search?(instance, search, tags) do
+      Enum.any?(
+        [instance.name, instance.external_id | Enum.map(tags, &instance.tags[&1])],
+        &String.contains?(normalize(&1), search)
+      )
     end
 
     defp normalize(nil), do: ""

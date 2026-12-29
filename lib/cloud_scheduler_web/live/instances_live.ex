@@ -1,13 +1,14 @@
 defmodule CloudSchedulerWeb.InstancesLive do
-  @moduledoc "The home page: every instance, grouped by its account's tags."
+  @moduledoc "The home page: every instance, grouped by their tags."
   use CloudSchedulerWeb, :live_view
 
   import CloudSchedulerWeb.InstanceComponents
+  import CloudSchedulerWeb.ListFilters
   import CloudSchedulerWeb.SchedulesModal
 
   alias CloudScheduler.{Clock, Inventory, Settings}
   alias CloudScheduler.Inventory.Grouping
-  alias CloudSchedulerWeb.{ManageComponent, Times, Viewer}
+  alias CloudSchedulerWeb.{ListFilters, ManageComponent, Viewer}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -23,11 +24,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   # reload and can be shared.
   @impl true
   def handle_params(params, _uri, socket) do
-    filters = %{
-      search: text(params["search"]),
-      show_unmanaged: params["show_unmanaged"] == "true",
-      tags: tags(params["tags"])
-    }
+    filters = ListFilters.read(params)
 
     # Pressing Manage again brings the choices back.
     if params == socket.assigns[:params] and params["manage"] do
@@ -48,11 +45,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
 
   @impl true
   def handle_event("filter", params, socket) do
-    filters = %{
-      search: text(params["search"]),
-      show_unmanaged: params["show_unmanaged"] == "true",
-      tags: tags(params["tags"])
-    }
+    filters = ListFilters.read(params)
 
     {:noreply,
      push_patch(socket, to: address(filters, socket.assigns.manage, socket.assigns.schedule))}
@@ -82,32 +75,38 @@ defmodule CloudSchedulerWeb.InstancesLive do
   def handle_info({:schedule, said}, socket), do: {:noreply, assign(socket, :said, said)}
 
   defp load(socket) do
-    %{filters: filters} = socket.assigns
+    layout = Settings.list_layout()
+    filters = ListFilters.only_offered(socket.assigns.filters, layout)
     accounts = Inventory.list_accounts!()
-
-    shown = Inventory.list_instances!(filters, load: details())
-
-    # The choices don't shrink as filters are picked.
-    all = Inventory.list_instances!(%{show_unmanaged: filters.show_unmanaged})
+    shown = ListFilters.instances(filters, layout, details())
 
     assign(socket,
       accounts: accounts,
       all_off?: accounts == [] and Inventory.list_kept_accounts!() != [],
       now: Clock.now(),
-      groups: shown |> Grouping.group(length(accounts)) |> flatten([]),
+      arrangement: layout,
+      shown_for: filters,
+      filters: filters,
+      all: Inventory.list_instances!(%{show_unmanaged: filters.show_unmanaged}),
+      groups:
+        shown |> Grouping.sections(length(accounts), layout) |> hold(socket, layout, filters),
       managed: managed(socket.assigns.manage),
       count: length(shown),
-      choices: choices(accounts, all, filters.tags),
       problems: problems(accounts)
     )
   end
 
-  # Each group with its whole path as one label, so that every row lines up.
-  defp flatten({:instances, []}, _path), do: []
-  defp flatten({:instances, instances}, path), do: [{Enum.join(path, ", "), instances}]
+  # The order is worked out again only when someone filters, or the settings change.
+  defp hold(
+         sections,
+         %{assigns: %{groups: before, arrangement: layout, shown_for: filters}},
+         layout,
+         filters
+       )
+       when elem(layout.sort, 0) != :name,
+       do: Grouping.hold(sections, before)
 
-  defp flatten({:groups, groups}, path),
-    do: Enum.flat_map(groups, fn {label, tree} -> flatten(tree, path ++ [label]) end)
+  defp hold(sections, _socket, _layout, _filters), do: sections
 
   # The instance in the panel stays there while the filters hide its row.
   defp managed(nil), do: nil
@@ -118,21 +117,6 @@ defmodule CloudSchedulerWeb.InstancesLive do
       instance
     else
       _gone -> nil
-    end
-  end
-
-  # A choice of values for each tag that some account groups by.
-  defp choices(accounts, instances, chosen) do
-    for key <- accounts |> Enum.flat_map(& &1.group_tag_keys) |> Enum.uniq() do
-      values =
-        instances
-        |> Enum.map(& &1.tags[key])
-        |> Enum.reject(&(&1 in [nil, ""]))
-        |> Enum.map(&String.downcase/1)
-
-      # A chosen value stays on offer, even once nothing has it.
-      picked = chosen |> Map.get(key, "") |> String.downcase()
-      {key, picked, [picked | values] |> Enum.reject(&(&1 == "")) |> Enum.uniq() |> Enum.sort()}
     end
   end
 
@@ -158,15 +142,6 @@ defmodule CloudSchedulerWeb.InstancesLive do
       few -> few
     end
   end
-
-  defp text(value) when is_binary(value), do: value
-  defp text(_value), do: ""
-
-  defp tags(tags) when is_map(tags) do
-    Map.filter(tags, fn {_key, value} -> is_binary(value) and value != "" end)
-  end
-
-  defp tags(_tags), do: %{}
 
   @impl true
   def render(assigns) do
@@ -197,41 +172,15 @@ defmodule CloudSchedulerWeb.InstancesLive do
         </div>
       </div>
 
-      <form
+      <.list_filters
         :if={@accounts != []}
         id="filters"
+        layout={@arrangement}
+        filters={@filters}
+        instances={@all}
         phx-change="filter"
         phx-submit="filter"
-        class="flex flex-wrap items-end gap-4"
-      >
-        <label class="flex flex-col gap-1">
-          Search
-          <input
-            type="search"
-            name="search"
-            value={@filters.search}
-            phx-debounce="200"
-            placeholder="Name or ID"
-            class="input"
-          />
-        </label>
-        <div :for={{key, picked, values} <- @choices} class="flex flex-col gap-1">
-          <label for={"filter-#{key}"}>{Times.capitalize(key)}</label>
-          <select id={"filter-#{key}"} name={"tags[#{key}]"} class="select">
-            <option value="">All</option>
-            <option :for={value <- values} value={value} selected={value == picked}>{value}</option>
-          </select>
-        </div>
-        <label class="flex items-center gap-2 h-11">
-          <input
-            type="checkbox"
-            name="show_unmanaged"
-            value="true"
-            checked={@filters.show_unmanaged}
-            class="toggle"
-          /> Show unmanaged
-        </label>
-      </form>
+      />
 
       <p :if={@accounts == []} class="text-base-content/70">
         {if @all_off?, do: "Every account is switched off.", else: "No accounts yet."}

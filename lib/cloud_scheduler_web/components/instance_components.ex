@@ -3,6 +3,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   use CloudSchedulerWeb, :html
 
   alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.Inventory.PowerState
   alias CloudScheduler.Scheduling.{Commands, Lock}
   alias CloudScheduler.Settings
   alias CloudSchedulerWeb.Times
@@ -29,7 +30,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   attr :mark?, :boolean, default: true, doc: "whether to say here that AWS can't be read"
 
   def state(assigns) do
-    assigns = assign(assigns, :state, shown_state(assigns.instance))
+    assigns = assign(assigns, :state, PowerState.shown(assigns.instance))
 
     ~H"""
     <span data-role="state" class="flex items-center gap-2">
@@ -77,23 +78,6 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       account.status == :on and
         Enum.any?(account.region_statuses, &(&1.region == region and &1.last_error != nil))
 
-  # AWS can accept a start or stop and still report the old state for a while.
-  defp shown_state(%{open_run: run, observed_state: observed}) do
-    cond do
-      observed == :stopped and run != nil and run.status == :starting and accepted?(run, :start) ->
-        :pending
-
-      observed == :running and run != nil and run.status == :stopping and accepted?(run, :stop) ->
-        :stopping
-
-      true ->
-        observed
-    end
-  end
-
-  defp accepted?(run, action),
-    do: Enum.any?(run.power_actions, &(&1.action == action and &1.status == :sent and !&1.error))
-
   defp state_word(:pending), do: "Starting"
 
   defp state_word(state),
@@ -112,7 +96,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       <% run -> %>
         <span data-role="stop">
           <%= cond do %>
-            <% run.status == :stopping and not accepted?(run, :stop) -> %>
+            <% run.status == :stopping and not PowerState.accepted?(run, :stop) -> %>
               Stop is due
             <% run.status == :stopping -> %>
               Stop sent

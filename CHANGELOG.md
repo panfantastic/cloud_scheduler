@@ -2,6 +2,19 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.12.0 (build 12, 29 December 2026)
+
+- **Admins can choose how the instances list looks for everyone**, on a new page under
+  Settings: which tags it is grouped by, how each group is sorted (by name, by running or
+  stopped, or by stop time), which tags the search box looks in, and which have a filter.
+- The choices are next to a preview of the real list, and nothing counts until it is saved.
+- Filters can also find the instances without a tag, such as "No client".
+- `web-2` now comes before `web-10`.
+- This replaces "Group by these tags" on each account. The update carries over the groups of
+  the first account that had changed them, and keeps every filter.
+- An older version can't use the database once this one has started. Copy the database file
+  first if you may want to go back.
+
 ## 0.11.0 (build 11, 29 December 2026)
 
 - **Find a time zone by typing part of its name**, such as "syd" or "new york", for a schedule

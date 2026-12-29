@@ -2,6 +2,7 @@ defmodule CloudScheduler.Settings do
   @moduledoc "The app's settings, and a check at start for any that would make it unsafe."
 
   alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.Inventory.ListLayout
   alias CloudScheduler.Network
 
   require Logger
@@ -36,6 +37,9 @@ defmodule CloudScheduler.Settings do
 
   @doc "For how many days an event stays in its account's log after it last came."
   def event_log_days, do: fetch!(:event_log_days)
+
+  @doc "How the instances list is arranged. Only the Settings page changes it."
+  def list_layout, do: fetch!(:list_layout) || %ListLayout{}
 
   def warn_minutes, do: fetch!(:warn_minutes)
 

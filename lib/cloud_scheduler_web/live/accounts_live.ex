@@ -16,7 +16,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
   # Typed as text with commas between.
-  @lists ["regions", "group_tag_keys"]
+  @lists ["regions"]
 
   @reached [:name, :account_ref, :role_arn, :sts_external_id, :regions, :event_queue_name]
 
@@ -431,7 +431,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
             label="Event queue"
             value={account.event_queue_name && "#{account.event_queue_name}, in every region"}
           />
-          <.detail label="Grouped by" value={joined(account.group_tag_keys)} />
           <.detail label="Slack channel tag" value={account.slack_tag_key} />
           <.detail label="Default Slack channel" value={account.default_slack_channel} />
         </dl>
@@ -568,11 +567,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
           <.input
             field={@form[:event_queue_name]}
             label="SQS event queue name (leave empty for polling only)"
-          />
-          <.input
-            field={@form[:group_tag_keys]}
-            value={joined(@form[:group_tag_keys].value)}
-            label="Group by these tags, in order, with commas between"
           />
           <.input field={@form[:slack_tag_key]} label="Tag that names a Slack channel" />
           <.input field={@form[:default_slack_channel]} label="Default Slack channel" />

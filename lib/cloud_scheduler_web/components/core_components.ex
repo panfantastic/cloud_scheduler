@@ -134,6 +134,7 @@ defmodule CloudSchedulerWeb.CoreComponents do
   attr :title, :string, required: true
   attr :confirm, :string, required: true, doc: "the words on the button that goes ahead"
   attr :on_confirm, JS, required: true
+  attr :cancel, :string, default: "Cancel"
   attr :kind, :string, default: "btn-error", values: ~w(btn-error btn-primary)
   slot :inner_block, required: true
 
@@ -162,7 +163,7 @@ defmodule CloudSchedulerWeb.CoreComponents do
           phx-click={JS.dispatch("confirm:close", to: "##{@id}")}
           class="btn btn-plain"
         >
-          Cancel
+          {@cancel}
         </button>
       </div>
     </dialog>

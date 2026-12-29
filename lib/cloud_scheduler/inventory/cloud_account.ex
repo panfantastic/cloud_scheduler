@@ -29,7 +29,6 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       :sts_external_id,
       :regions,
       :event_queue_name,
-      :group_tag_keys,
       :slack_tag_key,
       :default_slack_channel
     ]
@@ -117,13 +116,6 @@ defmodule CloudScheduler.Inventory.CloudAccount do
     attribute :event_queue_name, :string do
       description "The SQS queue with the account's events, in each region. Nil means polling only."
       public? true
-    end
-
-    attribute :group_tag_keys, {:array, :string} do
-      allow_nil? false
-      public? true
-      default ["environment", "client"]
-      constraints remove_nil_items?: true
     end
 
     attribute :slack_tag_key, :string, public?: true

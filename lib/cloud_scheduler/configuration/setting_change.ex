@@ -28,7 +28,7 @@ defmodule CloudScheduler.Configuration.SettingChange do
 
     attribute :name, :atom do
       allow_nil? false
-      constraints one_of: CloudScheduler.Configuration.Rules.names()
+      constraints one_of: CloudScheduler.Configuration.Rules.names() ++ [:list_layout]
     end
 
     attribute :old_value, :string, allow_nil?: false
@@ -37,6 +37,7 @@ defmodule CloudScheduler.Configuration.SettingChange do
   end
 
   relationships do
-    belongs_to :changed_by, CloudScheduler.Accounts.User, allow_nil?: false
+    # Nil only for an arrangement of the list that came from the accounts' old grouping.
+    belongs_to :changed_by, CloudScheduler.Accounts.User
   end
 end

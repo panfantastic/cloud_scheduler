@@ -56,9 +56,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   end
 
   defp request_start(instance, attrs, now, stop, user) do
-    attrs =
-      Map.merge(attrs, %{status: :starting, told_holder_id: told(instance, stop, now, user)})
-
+    attrs = attrs |> Map.put(:status, :starting) |> Map.merge(knows(instance, stop, now, user))
     run = open(instance, attrs, stop)
     request(run, :start, now, user)
     run
@@ -97,12 +95,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
     telling =
       if stop == stop_of(run),
         do: %{},
-        else: %{
-          warned_at: nil,
-          warn_error: nil,
-          told_holder_id: told(instance, stop, now, user),
-          dm_error: nil
-        }
+        else: Map.merge(untold(), knows(instance, stop, now, user))
 
     attrs = %{
       status: if(run.status == :stop_failed, do: :running, else: run.status),
@@ -113,24 +106,48 @@ defmodule CloudScheduler.Scheduling.Transitions do
   end
 
   @doc "The holder of a lock is about to be `user`, who sees the stop as it is now."
+  def locked(%{told_holder_id: id} = run, _now, %{id: id}), do: run
+
   def locked(run, now, user) do
-    told = if near?(stop_of(run), now, user), do: user.id
-    Scheduling.update_run!(run, %{told_holder_id: told, dm_error: nil})
+    attrs = knows(%{locked_by_id: user.id}, stop_of(run), now, user)
+    Scheduling.update_run!(run, Map.put(attrs, :dm_error, nil))
   end
 
-  # Whoever holds the lock and sets a stop that near knows about it already.
-  defp told(%{locked_by_id: id}, stop, now, %{id: id} = user),
-    do: if(near?(stop, now, user), do: id)
-
-  defp told(_instance, _stop, _now, _user), do: nil
-
-  defp near?(:indefinite, _now, _user), do: false
-
-  # Read afresh, because a page can have been open since before they chose another time.
-  defp near?({:at, at}, now, user) do
-    minutes = user.email |> Accounts.get_user!() |> User.warn_minutes()
-    DateTime.diff(at, now) < minutes * 60
+  @doc """
+  The stop is only now beginning, long after its time. People are told so, whatever they
+  were told before.
+  """
+  def late(run, instance, now) do
+    attrs = Map.merge(untold(), %{late_stop_at: now, late_holder_id: instance.locked_by_id})
+    Scheduling.update_run!(run, attrs)
   end
+
+  defp untold do
+    %{
+      warned_at: nil,
+      warn_error: nil,
+      told_holder_id: nil,
+      knew_holder_id: nil,
+      dm_error: nil,
+      late_stop_at: nil,
+      late_holder_id: nil
+    }
+  end
+
+  # Whoever holds the lock and sets a near stop knows about it already. If it is nearer than
+  # their own time but not than the channel's, they get their message with the channel's.
+  defp knows(%{locked_by_id: id}, {:at, at}, now, %{id: id} = user) do
+    # Read afresh, because a page can have been open since before they chose another time.
+    own = user.email |> Accounts.get_user!() |> User.warn_minutes()
+    near? = &(DateTime.diff(at, now) < &1 * 60)
+
+    %{
+      knew_holder_id: if(near?.(own), do: id),
+      told_holder_id: if(near?.(min(own, Settings.warn_minutes())), do: id)
+    }
+  end
+
+  defp knows(_instance, _stop, _now, _user), do: %{knew_holder_id: nil, told_holder_id: nil}
 
   @doc "Asks for a stop. The caller has made the run `stopping`, or this does."
   def request_stop(run, instance, now, user) do
@@ -141,7 +158,11 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
     clear_error(instance)
     request(run, :stop, now, user)
-    if run.status == :stopping, do: run, else: Scheduling.update_run!(run, %{status: :stopping})
+
+    # One that a user asks for isn't late, even if the app's own was and then failed.
+    if run.status == :stopping,
+      do: run,
+      else: Scheduling.update_run!(run, %{status: :stopping, late_stop_at: nil})
   end
 
   @doc "Ends a run that was asked to stop before its start was ever sent."
@@ -157,7 +178,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
     if run.status == :starting do
       clear_error(instance)
-      Scheduling.update_run!(run, %{status: :running})
+      Scheduling.update_run!(run, %{status: :running, came_on_at: Clock.now()})
     end
   end
 

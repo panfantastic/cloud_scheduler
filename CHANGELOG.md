@@ -2,6 +2,17 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.16.0 (build 16, 29 December 2026)
+
+- **A direct message that never came:** if you locked an instance that was due to stop sooner
+  than your own warning time, you got no message. Now you get it when the channel does,
+  normally 15 minutes before the stop.
+- If the stop is even nearer than that, you still get no message, and the lock now says "It
+  stops too soon for Slack to warn you."
+- **A stop that is late is no longer silent.** If the scheduler was offline when an instance
+  was due to stop, it still stops it as soon as it is back. Now it also tells the channel and
+  whoever has locked the instance.
+
 ## 0.15.0 (build 15, 29 December 2026)
 
 - **The Slack channel is now always told before a stop.** Whoever has locked the instance also

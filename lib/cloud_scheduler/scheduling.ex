@@ -72,6 +72,7 @@ defmodule CloudScheduler.Scheduling do
         not_found_error?: false
 
       define :list_runs_to_warn, action: :to_warn, args: [:now, :until]
+      define :list_late_runs, action: :late, args: [:since]
       define :record_warning, args: [:seen_stop_at]
       define :create_run, action: :create
       define :begin_due_stop, args: [:now]

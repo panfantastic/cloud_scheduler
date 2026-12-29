@@ -127,6 +127,9 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
 | `warned_at`, `warn_error` | When the channel was told about the stop, or why it couldn't be. Cleared whenever the stop time changes |
 | `told_holder_id`, `dm_error` | The holder of a lock who needs no more messages about this stop, because they got theirs or knew. Or why it didn't arrive. Cleared in the same way |
+| `knew_holder_id` | The holder of a lock who set this stop, or locked the instance, when it was nearer than their own time. Their message comes with the channel's. Cleared in the same way |
+| `came_on_at` | When its start was confirmed. A stop can't begin before that |
+| `late_stop_at`, `late_holder_id` | When a stop began that was late, and who held the lock then |
 | `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
 
 An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Finished runs are kept as history.
@@ -314,9 +317,10 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 ## 6. Slack
 
 - **The channel is always told**, 15 minutes before a stop. It is the one in the instance's Slack tag, or else the account's default channel, also if the first doesn't work. **[P]** A stop that is set for sooner is told at once.
-- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. If the stop was already nearer than that when they locked the instance, or when they set the stop themselves, they get none for that stop. If someone else or a schedule set it, they do.
+- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. If the stop was already nearer than their own time when they locked the instance, or when they set the stop themselves, it comes with the channel's. If it was nearer than both times, they get none, because they have just seen it, and the lock's words say so. If someone else or a schedule set it, they are told at once.
 - Each stop has one message to the channel and one to the holder. A stop that is moved is another one.
 - **[P]** One that doesn't arrive is tried again each minute until the stop, and doesn't hold up the other. If there is no channel to send to, the app says so.
+- **A stop that is late**, because the app was off at its time, is still sent at once. Then the channel is told so, and whoever held the lock when the stop began, whatever they were told before. **[P]** That is for one that begins more than a minute late. It is tried for an hour, and nothing is said while AWS refuses the stop, or about an instance that someone else had stopped meanwhile or that is on again. A stop that had to wait for a slow start isn't late. The first line is "db-1 was due to stop at 18:00 today (London time) and is stopping now", or "and has now stopped". The second is "It is late because the scheduler was offline or busy." The link says "Open db-1".
 - **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
 - Someone whose email on Slack is another one can say so on **Account**. Then that email, or their member ID, is used in place of the one they sign in with. **[P]** A member ID is checked with [`users.info`](https://docs.slack.dev/reference/methods/users.info) (scope `users:read`). Someone who has left Slack, or a bot, counts as not found.
 - **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
@@ -325,8 +329,8 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   2. Only if it is locked: "Locked by Priya. Only Priya or an admin can add time." The direct message says "You locked it. Only you or an admin can add time." The name is made from their email. Someone on an admin network is "an admin".
   3. One link to the instance in the app: "Add time to db-1", or "Open db-1" in the channel if it is locked. Opening it changes nothing.
   4. In small text, the account and the tags that the list is grouped by: "Main account, prod, acme".
-- The time is on a 24-hour clock in the time zone of the instance's AWS region, or in the fallback time zone if the app doesn't know the region. It isn't "in 15 minutes", which is wrong as soon as someone reads it late, nor Slack's own date format, which can show AM and PM. After midnight it says "tomorrow".
-- A Slack failure is logged. When the channel or the holder couldn't be told, the app shows why with the instance. It never delays a stop.
+- The time is on a 24-hour clock in the time zone of the instance's AWS region, or in the fallback time zone if the app doesn't know the region. It isn't "in 15 minutes", which is wrong as soon as someone reads it late, nor Slack's own date format, which can show AM and PM. It says "today" or "tomorrow", and for one that is late also "yesterday" or the date.
+- A Slack failure is logged. When the channel or the holder couldn't be told, the app shows why with the instance until it has stopped. It never delays a stop.
 - **[P]** In `dry_run` the warning is only logged, because nothing will be stopped. Without `SLACK_BOT_TOKEN` there are no warnings.
 
 ## 7. Sign-in and safety
@@ -671,6 +675,8 @@ Database tests run one at a time, because SQLite allows one writer.
 | S79 one's own warning time | Someone who has chosen none | They choose one and save it, also without Slack | Until then the setting counts, and then theirs. Nothing on the page moves | D, U |
 | S80 help | Every "i" | Someone opens it, plays its picture, presses Escape or somewhere else, asked for less movement, or is kept out by a lock | One box at a time, over the page, and nothing moves or changes. The picture plays once by itself, or step by step with reduced motion | U |
 | S81 no Slack channel | Accounts with and without a default channel | An admin opens Provider accounts | Only those without one have the notice, and none has it when there is no Slack | U |
+| S82 nearer than one's own time | Someone whose own time is 2 hours | They lock an instance that stops in 90 minutes, or set such a stop, or one nearer than the channel's time | Their message comes with the channel's. For the last there is none, and the panel says so without moving | D, U |
+| S83 off at the stop | A run whose stop passes while the app is off | It comes back a minute, half an hour or days later, also with Slack down, or after someone else stopped the instance | The stop is sent at once. If it is over a minute late, the channel and the lock's holder are told, and otherwise nobody is | D |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -689,7 +695,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
 | 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76, S80 |
-| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 |
+| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 
 ### Replacing an older scheduler

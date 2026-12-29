@@ -1,6 +1,6 @@
 defmodule CloudScheduler.Scheduling.StopAlert do
   @moduledoc """
-  The words of the message before a stop. SPEC.md, section 6.
+  The words of the message before a stop, or about one that is late. SPEC.md, section 6.
 
   It has the time of the stop and not how long that is away, which is wrong as soon as
   someone reads it late.
@@ -16,14 +16,26 @@ defmodule CloudScheduler.Scheduling.StopAlert do
   def message(%{instance: instance} = run, whom, now) do
     name = instance.name || instance.external_id
     url = "#{CloudSchedulerWeb.Endpoint.url()}/instances/#{instance.id}"
-    title = "#{name} stops at #{time(run.stop_at, now, zone(instance.region))}"
+    time = time(run.stop_at, now, zone(instance.region))
+    {title, text, verb} = words(run, whom, time)
+    title = "#{name} #{title}"
 
     %Message{
       title: if(whom == :holder, do: "Your instance #{title}", else: title),
-      text: locked(instance.locked_by, whom),
-      link: {"#{verb(instance.locked_by, whom)} #{name}", url},
+      text: text,
+      link: {"#{verb} #{name}", url},
       small: Enum.join([account(instance.account.name) | groups(instance)], ", ")
     }
+  end
+
+  defp words(%{late_stop_at: nil, instance: %{locked_by: holder}}, whom, time),
+    do: {"stops at #{time}", locked(holder, whom), verb(holder, whom)}
+
+  defp words(run, _whom, time) do
+    now = if run.status == :ended, do: "has now stopped", else: "is stopping now"
+
+    {"was due to stop at #{time} and #{now}",
+     "It is late because the scheduler was offline or busy.", "Open"}
   end
 
   defp locked(nil, _whom), do: nil
@@ -50,8 +62,17 @@ defmodule CloudScheduler.Scheduling.StopAlert do
   defp time(at, now, zone) do
     at = DateTime.shift_zone!(at, zone)
     today = now |> DateTime.shift_zone!(zone) |> DateTime.to_date()
-    day = if DateTime.to_date(at) == today, do: "today", else: "tomorrow"
+    day = day(DateTime.to_date(at), today)
     "#{Calendar.strftime(at, "%H:%M")} #{day} (#{place(zone)})"
+  end
+
+  defp day(date, today) do
+    case Date.diff(date, today) do
+      0 -> "today"
+      1 -> "tomorrow"
+      -1 -> "yesterday"
+      _longer_ago -> "on #{Calendar.strftime(date, "%-d %B")}"
+    end
   end
 
   defp place(zone) when zone in ["Etc/UTC", "UTC"], do: "UTC"

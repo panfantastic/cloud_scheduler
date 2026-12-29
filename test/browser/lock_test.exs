@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.Browser.LockTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{FakeProvider, Inventory, Scheduling, Tick}
+  alias CloudScheduler.{FakeClock, FakeProvider, Inventory, Scheduling, Tick}
 
   @moduletag :capture_log
   @moduletag browser_context_opts: [
@@ -86,6 +86,27 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     |> click_link("Manage i-off")
     |> assert_has("#lock[disabled]")
     |> assert_has("#lock-box", text: "You can lock it once it is running.")
+  end
+
+  test "S82 a stop nearer than one's own time: the lock says when no message will come",
+       %{conn: conn, id: id} do
+    conn = manage(conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> click_button("#lock", "Lock")
+      |> assert_has("#lock-box", text: "Slack warns you before it stops.")
+
+    # Nearer than the 15 minutes at which the channel is told.
+    near = DateTime.shift(FakeClock.now(), minute: 5)
+    Scheduling.set_stop_time!(id, %{stop_at: near}, actor: user())
+
+    conn
+    |> assert_has("#lock-box", text: "It stops too soon for Slack to warn you.")
+    |> screenshot("s82_too_soon.png")
+
+    assert places(conn) == before
   end
 
   test "S64 a lock: someone else's turns the controls off, where they are", %{conn: conn, id: id} do

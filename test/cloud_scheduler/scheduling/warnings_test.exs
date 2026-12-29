@@ -125,9 +125,9 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     on_exit(fn -> Application.delete_env(:cloud_scheduler, :swap) end)
     tick_until("09:43")
 
-    # Alex locked it when the stop was near, so needs no message, and Sam's error isn't theirs.
-    assert %{dm_error: nil, told_holder_id: told} = open_run("i-1")
-    assert told == alex.id
+    # Alex locked it when the stop was near, and Sam's error isn't theirs.
+    assert %{dm_error: nil, told_holder_id: nil, knew_holder_id: knew} = open_run("i-1")
+    assert knew == alex.id
   end
 
   defmodule Swapping do
@@ -153,25 +153,222 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     assert open_run("i-1").dm_error == nil
   end
 
-  test "S77 who is alerted: no message to a holder who set or locked it when it was near", ctx do
+  test "S82 a stop nearer than one's own time: the message comes with the channel's", ctx do
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 120)
+    # Sam locks it when the stop is 90 minutes away.
+    start(ctx.user, %{minutes: 91})
+    tick_until("08:59")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    tick_until("10:28")
+
+    both = [{"10:14", {:channel, "team-web"}}, {"10:14", {:user, "sam@example.com"}}]
+    assert Enum.sort(warned()) == both
+
+    # And then sets a stop that is nearer than two hours.
+    Scheduling.extend_run!(seen("i-1").id, 60, actor: ctx.user)
+    tick_until("11:28")
+
+    assert Enum.sort(warned()) ==
+             both ++ [{"11:14", {:channel, "team-web"}}, {"11:14", {:user, "sam@example.com"}}]
+  end
+
+  test "S82 a stop nearer than one's own time: one that is shorter than the channel's", ctx do
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 5)
+    start(ctx.user, %{minutes: 12})
+    tick_until("08:59")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    tick_until("09:09")
+    assert warned() == [{"08:59", {:channel, "team-web"}}, {"09:05", {:user, "sam@example.com"}}]
+  end
+
+  test "S82 a stop nearer than one's own time: none if it is nearer than the channel's too",
+       ctx do
     CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 60)
     start(ctx.user, %{minutes: 50})
-    tick_until("09:00")
+    tick_until("09:40")
     Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
-    tick_until("09:02")
-    Scheduling.extend_run!(seen("i-1").id, 5, actor: ctx.user)
-    tick_until("09:52")
-    assert warned() == [{"09:38", {:channel, "team-web"}}]
+    tick_until("09:41")
+    Scheduling.extend_run!(seen("i-1").id, 2, actor: ctx.user)
+    tick_until("09:49")
 
-    # But they are told about one that an admin moves closer.
+    assert Enum.sort(warned()) == [
+             {"09:33", {:channel, "team-web"}},
+             {"09:42", {:channel, "team-web"}}
+           ]
+
+    # But they are told about one that an admin moves.
     put_setting(:account_admin_emails, ["boss@example.com"])
     boss = user("boss@example.com")
     id = seen("i-1").id
     Scheduling.set_stop_time!(id, %{stop_at: utc("09:58"), override_lock: true}, actor: boss)
     tick_until("09:54")
 
-    assert [_first, {"09:53", _}, {"09:53", _}] = warned()
-    assert {"09:53", {:user, "sam@example.com"}} in warned()
+    assert [_first, _second, {"09:50", _}, {"09:50", _}] = warned()
+    assert {"09:50", {:user, "sam@example.com"}} in warned()
+  end
+
+  test "S82 a stop nearer than one's own time: locked again, it is told once", ctx do
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 120)
+    start(ctx.user, %{minutes: 180})
+    tick_until("08:59")
+    id = seen("i-1").id
+    Inventory.lock_instance!(id, actor: ctx.user)
+    tick_until("10:00")
+    Inventory.unlock_instance!(id, actor: ctx.user)
+    Inventory.lock_instance!(id, actor: ctx.user)
+    tick_until("11:57")
+    assert warned() == [{"09:58", {:user, "sam@example.com"}}, {"11:43", {:channel, "team-web"}}]
+  end
+
+  # The app is off until `time`.
+  defp back_at(time) do
+    at(time)
+    Tick.start()
+    Tick.run()
+  end
+
+  defp titles, do: for(m <- FakeNotifier.messages(), do: {m.target, m.message.title})
+
+  test "S83 off at the stop: it stops at once, and everyone who should know is told", ctx do
+    start(ctx.user, %{minutes: 60})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    tick_until("09:40")
+    back_at("10:30")
+    assert sent(:stop) == ["10:30"]
+    tick_until("10:35")
+
+    # The lock ended with the stop, and Sam is told all the same.
+    assert seen("i-1").locked_by_id == nil
+    words = "web-1 was due to stop at 09:58 today (Dublin time) and "
+
+    assert [
+             {{:channel, "team-web"}, ^words <> channel_end},
+             {{:user, "sam@example.com"}, "Your instance " <> holder_title}
+           ] = Enum.sort(titles())
+
+    assert channel_end in ["is stopping now", "has now stopped"]
+    assert holder_title == words <> channel_end
+
+    for %{message: message} <- FakeNotifier.messages() do
+      assert message.text == "It is late because the scheduler was offline or busy."
+      assert {"Open web-1", _url} = message.link
+    end
+  end
+
+  test "S83 off at the stop: also told about if there was a warning before", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:50")
+    back_at("10:30")
+    tick_until("10:35")
+    assert [{"09:43", _}, {"10:30", {:channel, "team-web"}}] = warned()
+  end
+
+  test "S83 off at the stop: nothing is said about one that is hardly late", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:50")
+    back_at("09:59")
+    tick_until("10:05")
+    assert [{"09:43", _}] = warned()
+  end
+
+  test "S83 off at the stop: tried again while Slack is down, for an hour", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:40")
+    FakeNotifier.fail("down")
+    back_at("10:30")
+    tick_until("10:40")
+    FakeNotifier.recover()
+    tick_until("10:45")
+    assert [{"10:41", {:channel, "team-web"}}] = warned()
+
+    assert [{_, "web-1 was due to stop at 09:58 today (Dublin time) and has now stopped"}] =
+             titles()
+
+    start(user, %{minutes: 60})
+    tick_until("10:46")
+    FakeNotifier.fail("down")
+    back_at("12:00")
+    tick_until("13:01")
+    FakeNotifier.recover()
+    tick_until("13:05")
+    assert length(warned()) == 1
+  end
+
+  test "S83 off at the stop: nothing is said if someone had stopped it meanwhile", ctx do
+    start(ctx.user, %{minutes: 60})
+    tick_until("09:40")
+    cloud_instance("i-1", state: :stopped, tags: %{"Name" => "web-1", "slack" => "team-web"})
+    back_at("10:30")
+    tick_until("10:35")
+    assert sent(:stop) == []
+    assert warned() == []
+  end
+
+  test "S83 off at the stop: nor if that is only seen as the stop is sent", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:40")
+    cloud_instance("i-1", state: :stopped, tags: %{"Name" => "web-1", "slack" => "team-web"})
+    at("10:30")
+    Tick.look()
+    tick_until("10:35")
+    assert sent(:stop) == []
+    assert warned() == []
+  end
+
+  test "S83 off at the stop: a start that took too long isn't a late stop", %{user: user} do
+    FakeProvider.lag(:start, 8)
+    start(user, %{minutes: 5})
+    tick_until("09:15")
+    assert [_one] = sent(:stop)
+    assert warned() == []
+  end
+
+  test "S83 off at the stop: nothing is said once it is on again", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:40")
+    FakeNotifier.fail("down")
+    back_at("10:30")
+    tick_until("10:35")
+    start(user, %{minutes: 60})
+    tick_until("10:37")
+    FakeNotifier.recover()
+    tick_until("10:45")
+    assert warned() == []
+  end
+
+  test "S83 off at the stop: nothing is said while AWS refuses the stop, or after a user's own",
+       %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:40")
+    FakeProvider.fail([call: :stop], "UnauthorizedOperation")
+    back_at("10:30")
+    tick_until("10:50")
+    assert open_run("i-1").status == :stop_failed
+    FakeProvider.recover()
+    FakeProvider.lag(:stop, 3)
+    Scheduling.stop_run!(seen("i-1").id, %{}, actor: user)
+    tick_until("10:58")
+    assert open_run("i-1") == nil
+    assert warned() == []
+  end
+
+  test "S83 off at the stop: the day, when it wasn't today", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:40")
+    FakeClock.set(~U[2026-01-06 09:00:00Z])
+    Tick.start()
+    Tick.run()
+    assert [{_, "web-1 was due to stop at 09:58 yesterday (Dublin time) and " <> _}] = titles()
+
+    start(user, %{stop_at: ~U[2026-01-06 12:00:00Z]})
+    Tick.run()
+    FakeClock.set(~U[2026-01-09 09:00:00Z])
+    Tick.start()
+    Tick.run()
+
+    assert {_, "web-1 was due to stop at 12:00 on 6 January (Dublin time) and " <> _} =
+             List.last(titles())
   end
 
   test "S78 the alert: an instance that nobody has locked", %{user: user} do

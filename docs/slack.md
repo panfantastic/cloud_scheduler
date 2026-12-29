@@ -151,11 +151,17 @@ stop, so it only writes "Dry run: would warn" to its log. The
 [live-check guide](live-check.md) goes through a real warning on a throwaway instance.
 
 The channel is told at once about a stop that is set for less than 15 minutes ahead. Whoever
-has locked the instance and sets such a stop gets no direct message, because they know.
+has locked the instance and sets a stop also gets their message, at their own time or, if
+that has passed, with the channel's. If the stop is nearer than both, they get none, because
+they know.
+
+If the scheduler was off when an instance should have stopped, it stops the instance as soon
+as it is back. Then it tells the channel, and whoever has locked the instance, that it is late.
 
 ## If something goes wrong
 
-When a message couldn't be sent, the scheduler shows why with the instance.
+When a message couldn't be sent, the scheduler shows why with the instance until it stops.
+The log has it too.
 
 | Slack's error | What to do |
 |---|---|

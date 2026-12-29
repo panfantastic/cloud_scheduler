@@ -4,6 +4,8 @@ defmodule CloudScheduler.Scheduling.Warnings do
   message whoever has locked it, each at their own time. SPEC.md, section 6.
 
   One that didn't arrive is tried again at the next tick, until the stop.
+
+  It also tells them that a stop is late, because the app was off or busy at its time.
   """
 
   require Logger
@@ -12,6 +14,9 @@ defmodule CloudScheduler.Scheduling.Warnings do
   alias CloudScheduler.{Inventory, Repo, Scheduling, Settings}
   alias CloudScheduler.Notifier.Message
   alias CloudScheduler.Scheduling.StopAlert
+
+  # Minutes. After that, news of a late stop is of no use.
+  @late_for 60
 
   def run(now, scope \\ :all) do
     if Settings.slack_bot_token() do
@@ -23,21 +28,54 @@ defmodule CloudScheduler.Scheduling.Warnings do
         [load: [instance: [:account, :locked_by]]] ++ Inventory.only(scope)
       )
       |> Enum.flat_map(&due(&1, now))
+      |> Enum.concat(late(now, scope))
       |> send_all(now)
     end
   end
+
+  defp late(now, scope) do
+    load = [:late_holder, :power_actions, instance: [:account, :locked_by, :open_run]]
+
+    now
+    |> DateTime.shift(minute: -@late_for)
+    |> Scheduling.list_late_runs!([load: load] ++ Inventory.only(scope))
+    |> Enum.filter(&stopped_by_app?/1)
+    |> Enum.flat_map(fn %{late_holder: holder} = run ->
+      channel? = run.warned_at == nil
+      holder? = tell?(run, holder)
+      if(channel?, do: [{run, :channel}], else: []) ++ if holder?, do: [{run, :holder}], else: []
+    end)
+  end
+
+  # Someone can have stopped it while the app was off, and then no stop is ever sent. Nor
+  # is it news once the instance is on again.
+  defp stopped_by_app?(%{status: :ended} = run),
+    do: run.end_reason in [:scheduled_stop, :dry_run] and run.instance.open_run == nil
+
+  # Until AWS has accepted it, it isn't stopping.
+  defp stopped_by_app?(run),
+    do: Enum.any?(run.power_actions, &(&1.action == :stop and &1.status == :sent))
 
   # Who is to be told now: the channel, and whoever holds the lock.
   defp due(%{instance: %{locked_by: holder}} = run, now) do
     channel? = run.warned_at == nil and near?(run, now, Settings.warn_minutes())
 
-    # Someone who connects straight from an admin network can't be found on Slack.
-    holder? =
-      holder != nil and run.told_holder_id != holder.id and not DirectAdmin.email?(holder.email) and
-        near?(run, now, User.warn_minutes(holder))
+    holder? = tell?(run, holder) and near?(run, now, holder_minutes(run, holder))
 
     if(channel?, do: [{run, :channel}], else: []) ++ if holder?, do: [{run, :holder}], else: []
   end
+
+  # Someone who connects straight from an admin network can't be found on Slack.
+  defp tell?(_run, nil), do: false
+
+  defp tell?(run, holder),
+    do: run.told_holder_id != holder.id and not DirectAdmin.email?(holder.email)
+
+  # Their own time had passed when they set the stop, so theirs comes with the channel's.
+  defp holder_minutes(%{knew_holder_id: id}, %{id: id} = holder),
+    do: min(User.warn_minutes(holder), Settings.warn_minutes())
+
+  defp holder_minutes(_run, holder), do: User.warn_minutes(holder)
 
   defp near?(run, now, minutes),
     do: not DateTime.after?(run.stop_at, DateTime.shift(now, minute: minutes))
@@ -67,8 +105,10 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   defp arrived({run, :channel}, now), do: record(run, %{warned_at: now, warn_error: nil})
 
-  defp arrived({run, :holder}, _now),
-    do: record_holder(run, %{told_holder_id: run.instance.locked_by_id, dm_error: nil})
+  defp arrived({run, :holder}, _now) do
+    attrs = %{told_holder_id: holder(run).id, knew_holder_id: nil, dm_error: nil}
+    record_holder(run, attrs)
+  end
 
   defp failed({run, :channel}, error), do: record(run, %{warn_error: error})
   defp failed({run, :holder}, error), do: record_holder(run, %{dm_error: error})
@@ -78,6 +118,11 @@ defmodule CloudScheduler.Scheduling.Warnings do
     Logger.warning("Can't warn about #{run.instance.external_id}: #{error}")
     failed(alert, error)
   end
+
+  defp holder(%{late_stop_at: nil} = run), do: run.instance.locked_by
+  defp holder(run), do: run.late_holder
+
+  defp record_holder(%{late_stop_at: at} = run, attrs) when at != nil, do: record(run, attrs)
 
   # Someone else can have locked it meanwhile, and then this says nothing about them.
   defp record_holder(%{instance: %{locked_by_id: holder_id}} = run, attrs) do
@@ -94,7 +139,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   defp send_one({run, whom}, now) do
     message = StopAlert.message(run, whom, now)
-    targets = targets(run.instance, whom)
+    targets = targets(run, whom)
 
     if Settings.power_actions_live?() do
       first_that_works(targets, message)
@@ -104,9 +149,9 @@ defmodule CloudScheduler.Scheduling.Warnings do
     end
   end
 
-  defp targets(instance, :holder), do: [{:user, instance.locked_by.email}]
+  defp targets(run, :holder), do: [{:user, holder(run).email}]
 
-  defp targets(%{account: account, tags: tags}, :channel) do
+  defp targets(%{instance: %{account: account, tags: tags}}, :channel) do
     [tags[account.slack_tag_key], account.default_slack_channel]
     |> Enum.map(&String.trim(&1 || ""))
     |> Enum.reject(&(&1 == ""))

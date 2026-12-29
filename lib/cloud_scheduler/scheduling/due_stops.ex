@@ -4,6 +4,9 @@ defmodule CloudScheduler.Scheduling.DueStops do
   alias CloudScheduler.{Inventory, Repo, Scheduling}
   alias CloudScheduler.Scheduling.Transitions
 
+  # Seconds. A stop that begins later than this is one that people are told about.
+  @late 60
+
   def run(now, scope \\ :all) do
     case Scheduling.list_due_runs!(now, Inventory.only(scope)) do
       [] ->
@@ -19,8 +22,18 @@ defmodule CloudScheduler.Scheduling.DueStops do
     Repo.transact(fn ->
       # One conditional update, so an extension that was saved first wins.
       with {:ok, run} <- Scheduling.begin_due_stop(run, now) do
-        {:ok, Transitions.request_stop(run, Inventory.get_instance!(run.instance_id), now, nil)}
+        instance = Inventory.get_instance!(run.instance_id)
+
+        run =
+          if late?(run, now),
+            do: Transitions.late(run, instance, now),
+            else: run
+
+        {:ok, Transitions.request_stop(run, instance, now, nil)}
       end
     end)
   end
+
+  defp late?(%{stop_at: stop_at, came_on_at: on}, now),
+    do: DateTime.diff(now, Enum.max([stop_at, on || stop_at], DateTime)) > @late
 end

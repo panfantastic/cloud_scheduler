@@ -30,6 +30,16 @@ defmodule CloudScheduler.FakeNotifier do
   def attempts, do: Agent.get(__MODULE__, &Enum.reverse(&1.attempts))
 
   @impl true
+  def find(who) do
+    state = Agent.get(__MODULE__, & &1)
+
+    if state.error && state.fails?.({:find, who}),
+      do: {:error, state.error},
+      else:
+        {:ok, %{id: "U-" <> who, name: who |> String.split("@") |> hd() |> String.capitalize()}}
+  end
+
+  @impl true
   def notify(target, message) do
     at = CloudScheduler.Clock.now()
 

@@ -28,7 +28,7 @@ What the scopes allow:
 |---|---|
 | `chat:write` | Send messages |
 | `chat:write.public` | Send to public channels without being added to them |
-| `users:read` and `users:read.email` | Find someone on Slack by their email address. Slack only gives these two together |
+| `users:read` and `users:read.email` | Find someone on Slack by their email address or member ID. Slack only gives these two together |
 
 It can't read any messages.
 
@@ -114,7 +114,9 @@ token. It writes its warnings to its log.
 The scheduler tries these in order, and stops at the first that works:
 
 1. A direct message to the person who last started the instance or changed its stop time.
-   Their email in the scheduler must be the same as in Slack. Someone who connects
+   Their email in the scheduler must be the same as in Slack. If it isn't, they can open
+   **Your details** in the scheduler and type the other one, or their Slack member ID. The
+   same page can send them a test message. Someone who connects
    straight from an admin network has no email, so this one is skipped.
 2. The channel named in a tag on the instance.
 3. The default channel of its AWS account.
@@ -156,7 +158,7 @@ When nobody could be warned, the scheduler shows why with the instance.
 | `channel_not_found` | Check the spelling. For a private channel, see part 5 |
 | `not_in_channel` | Invite the app to the channel, as in part 5 |
 | `is_archived` | The channel is archived. Choose another |
-| `users_not_found` | Nobody in this workspace has that email. The scheduler shows this as "isn't on Slack", uses the channel instead, and looks again after a day |
+| `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", uses the channel instead, and looks again after a day |
 
 ## Slack's own pages
 

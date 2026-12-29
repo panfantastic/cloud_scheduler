@@ -75,6 +75,16 @@ defmodule CloudSchedulerWeb.AdminNetworksTest do
     assert Scheduling.get_open_run!(seen("i-1").id).warn_error == nil
   end
 
+  test "S63 own Slack details: nobody's own when connected straight from a network", ctx do
+    {:ok, view, html} = ctx.conn |> from("10.1.2.3") |> live("/me")
+    assert html =~ "doesn&#39;t know who you are"
+    refute has_element?(view, "#contact")
+    render_click(view, "test")
+    render_click(view, "save")
+    assert FakeNotifier.attempts() == []
+    assert [%{slack_contact: nil, slack_checked_at: nil}] = Accounts.list_users!()
+  end
+
   test "S40 other networks: refused, whatever they send", %{conn: conn} do
     for address <- ["10.2.0.1", "192.0.2.1", "2001:db8:2::1", "::ffff:10.2.0.1"],
         path <- [

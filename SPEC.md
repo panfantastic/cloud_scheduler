@@ -144,7 +144,7 @@ An instance has **at most one open run** (`starting`, `running`, `stopping` or `
 
 ### Accounts
 
-**User [P]** (new): `email` (unique, lower case), `slack_user_id`, `slack_checked_at`, `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
+**User [P]** (new): `email` (unique, lower case), `slack_contact` (what they typed on their own page, if anything), `slack_user_id`, `slack_checked_at`, `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
 
 ## 5. Behaviour
 
@@ -294,6 +294,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   3. The account's default channel.
 - **[P]** If none works, try again each minute until the stop. If there is nobody to send to, the app says so.
 - **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
+- Someone whose email on Slack is another one can say so on **Your details** (section 8). Then that email, or their member ID, is used in place of the one they sign in with. **[P]** A member ID is checked with [`users.info`](https://docs.slack.dev/reference/methods/users.info) (scope `users:read`). Someone who has left Slack, or a bot, counts as not found.
 - **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
 - The message names the instance, its stop time in the schedule's time zone (otherwise the fallback time zone), and a link that opens it in the app, where it can be extended. Opening the link changes nothing.
 - A Slack failure is logged. When nobody could be warned, the app shows why with the instance. It never delays a stop.
@@ -336,6 +337,10 @@ Failures are part of keeping an instance's state up to date. A start or stop has
    - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times. Keeping events for fewer days asks first, because older ones are then deleted.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
    - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when. The app's version is at the bottom, and `CHANGELOG.md` has what is new in each one.
+5. **Your details**, for everyone, and only ever about oneself. There is no API for it. **[P]** It has one field, for an email or a member ID on Slack. Empty means the email they sign in with.
+   - It is saved only once Slack knows it, and then the page says whom Slack found. If the field is emptied and their own email isn't on Slack either, that is saved, and the page says that warnings go to the instance's channel.
+   - **Send a test message** sends a direct message to what is saved, also in a dry run.
+   - Someone who connects straight from an admin network has no email, so the page says why there is nothing to fill in. It also says so if the app has no Slack token.
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
@@ -563,6 +568,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S60 on time | A stop and a scheduled start that are due between two ticks, and another account that is slow | Their time comes | They are sent then and not at the next tick. The page says "Stopping" or "Starting" as soon as AWS accepts, and until then that the stop is due | D, U |
 | S61 a slow account | Several accounts, one of which doesn't answer or crashes | Stops, starts and polls come due in all of them | The others go out on time, and are polled. The slow one catches up when it answers, and only a crashed one is restarted | D |
 | S62 the event log | An account with a queue | Events arrive that the app reads, ignores or can't handle, some more than once, and then the days to keep them pass | Someone who may open the accounts sees each once, with what the app did and why. No line moves until they ask for the new ones. Old ones are gone. Nobody else can open the log | D, A, U |
+| S63 own Slack details | Someone whose email on Slack isn't the one they sign in with | They type another email or a member ID on their own page | It is saved only if Slack knows it, and their warnings go there. If Slack doesn't know it or can't be asked, nothing is saved, and the page says what to do | D, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -581,7 +587,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
 | 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62 |
-| 5. Slack | Warnings | S1, S18, S19 |
+| 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 
 ### Replacing an older scheduler

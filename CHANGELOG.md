@@ -10,6 +10,10 @@ The newest version is first. The app shows its version at the bottom of the Sett
 - An instance that is already running with one of the new words gets the default stop time when
   the app first sees it as managed, as if it had just been started. `MANAGED_TAG_VALUES` still
   sets other words.
+- **Your details** is a new page for everyone. If you use another email on Slack than the one
+  you sign in with, type it there, or your Slack member ID. The app checks it with Slack
+  before it saves it, and your warnings then go there.
+- A button on that page sends you a test message on Slack.
 
 ## 0.7.0 (build 7, 29 December 2026)
 

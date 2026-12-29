@@ -4,12 +4,14 @@ defmodule CloudScheduler.SlackNotifier do
 
   https://docs.slack.dev/reference/methods/chat.postMessage
   https://docs.slack.dev/reference/methods/users.lookupByEmail
+  https://docs.slack.dev/reference/methods/users.info
   """
   @behaviour CloudScheduler.Notifier
 
   alias CloudScheduler.{Accounts, Clock, Settings}
 
   @api "https://slack.com/api/"
+  @nobody ["users_not_found", "user_not_found", "user_not_visible"]
   @look_again_seconds 24 * 60 * 60
 
   @impl true
@@ -22,7 +24,7 @@ defmodule CloudScheduler.SlackNotifier do
     with {:ok, id} <- slack_id(user, email),
          {:error, code} <- post(id, message) do
       # The ID may be out of date, so the next message looks it up again.
-      if user, do: Accounts.remember_slack!(user, nil, nil)
+      if user, do: remember(user, nil, nil)
       explain({:error, code})
     else
       :ok -> :ok
@@ -33,30 +35,57 @@ defmodule CloudScheduler.SlackNotifier do
   defp slack_id(%{slack_user_id: id}, _email) when is_binary(id), do: {:ok, id}
 
   defp slack_id(user, email) do
+    # What they typed about themselves counts, and not also the email they sign in with.
+    who = (user && user.slack_contact) || email
+
     if user && user.slack_checked_at &&
          DateTime.diff(Clock.now(), user.slack_checked_at) < @look_again_seconds,
        do: {:not_on_slack, email},
-       else: look_up(user, email)
+       else: look_up(user, who, email)
   end
 
-  defp look_up(user, email) do
-    query = URI.encode_query(email: email)
-
-    case call(:get, "users.lookupByEmail?" <> query, "", []) do
-      {:ok, %{"user" => %{"id" => id}}} ->
-        if user, do: Accounts.remember_slack!(user, id, Clock.now())
+  defp look_up(user, who, email) do
+    case ask(who) do
+      {:ok, %{id: id}} ->
+        if user, do: remember(user, id, Clock.now())
         {:ok, id}
 
-      {:error, "users_not_found"} ->
-        if user, do: Accounts.remember_slack!(user, nil, Clock.now())
+      {:error, :not_found} ->
+        if user, do: remember(user, nil, Clock.now())
         {:not_on_slack, email}
-
-      {:ok, _other} ->
-        {:error, "an answer without a user"}
 
       error ->
         error
     end
+  end
+
+  # Refused as stale when they saved something else about themselves meanwhile.
+  defp remember(user, id, at), do: Accounts.remember_slack(user, user.slack_contact, id, at)
+
+  @impl true
+  def find(who) do
+    with {:error, code} when is_binary(code) <- ask(who), do: explain({:error, code})
+  end
+
+  defp ask(who) do
+    path =
+      if String.contains?(who, "@"),
+        do: "users.lookupByEmail?" <> URI.encode_query(email: who),
+        else: "users.info?" <> URI.encode_query(user: who)
+
+    case call(:get, path, "", []) do
+      # Asked for by ID, someone who has left is still there.
+      {:ok, %{"user" => %{"deleted" => true}}} -> {:error, :not_found}
+      {:ok, %{"user" => %{"is_bot" => true}}} -> {:error, :not_found}
+      {:ok, %{"user" => %{"id" => id} = user}} -> {:ok, %{id: id, name: name(user) || who}}
+      {:ok, _other} -> {:error, "an answer without a user"}
+      {:error, code} when code in @nobody -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  defp name(user) do
+    Enum.find([user["real_name"], user["profile"]["display_name"]], &(&1 not in [nil, ""]))
   end
 
   defp post(channel, message) do
@@ -90,6 +119,8 @@ defmodule CloudScheduler.SlackNotifier do
   end
 
   defp explain(:ok), do: :ok
+  # Everyone can see this with the instance, so it never has what someone typed about
+  # themselves.
   defp explain({:not_on_slack, email}), do: {:error, "#{email} isn't on Slack"}
 
   # The error is shown on the page, so the token must never be in it.

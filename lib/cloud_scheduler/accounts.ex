@@ -8,7 +8,8 @@ defmodule CloudScheduler.Accounts do
       define :sign_in, args: [:email]
       define :list_users, action: :read
       define :get_user, action: :read, get_by: [:email]
-      define :remember_slack, args: [:slack_user_id, :slack_checked_at]
+      define :remember_slack, args: [:contact, :slack_user_id, :slack_checked_at]
+      define :set_slack
     end
   end
 end

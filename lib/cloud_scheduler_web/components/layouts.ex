@@ -51,6 +51,7 @@ defmodule CloudSchedulerWeb.Layouts do
           >
             Settings
           </.link>
+          <.link navigate={~p"/me"} class="link link-hover">Your details</.link>
         </nav>
       </div>
       <div class="flex-none flex items-center gap-4">

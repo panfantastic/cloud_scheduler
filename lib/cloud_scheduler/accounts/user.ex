@@ -37,6 +37,21 @@ defmodule CloudScheduler.Accounts.User do
     update :remember_slack do
       description "Keeps the Slack ID that was found, or when none was."
       accept [:slack_user_id, :slack_checked_at]
+
+      # What was looked up. It counts only while that is still what they want.
+      argument :contact, :string
+
+      change filter(
+               expr(
+                 slack_contact == ^arg(:contact) or
+                   (is_nil(slack_contact) and is_nil(^arg(:contact)))
+               )
+             )
+    end
+
+    update :set_slack do
+      description "Keeps what someone typed about themselves, and who Slack says it is."
+      accept [:slack_contact, :slack_user_id, :slack_checked_at]
     end
   end
 
@@ -48,6 +63,10 @@ defmodule CloudScheduler.Accounts.User do
       public? true
       constraints match: ~r/^[^\s@,]+@[^\s@,]+$/
     end
+
+    attribute :slack_contact, :string,
+      constraints: [max_length: 250],
+      description: "An email or a member ID, when it isn't the email they sign in with."
 
     attribute :slack_user_id, :string
     attribute :slack_checked_at, :utc_datetime_usec

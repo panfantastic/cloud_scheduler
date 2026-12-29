@@ -1,6 +1,7 @@
 defmodule CloudScheduler.SlackNotifierTest do
   use CloudScheduler.DataCase
 
+  alias CloudScheduler.Accounts.SlackContact
   alias CloudScheduler.{FakeSlackHttp, SlackNotifier}
 
   @moduletag :capture_log
@@ -64,6 +65,81 @@ defmodule CloudScheduler.SlackNotifierTest do
     slack(%{"users.lookupByEmail" => {200, @found}, "chat.postMessage" => refused})
     for _ <- 1..2, do: {:error, _} = SlackNotifier.notify({:user, "sam@example.com"}, "Hello")
     assert Enum.count(paths(), &(&1 == "/api/users.lookupByEmail")) == 3
+  end
+
+  test "S63 own Slack details: what someone typed is used in place of their email" do
+    user = user()
+    slack(%{"users.lookupByEmail" => {200, @found}, "chat.postMessage" => {200, %{ok: true}}})
+    CloudScheduler.Accounts.set_slack!(user, %{slack_contact: "s@example.org"})
+    assert :ok = SlackNotifier.notify({:user, user.email}, "Hello")
+    assert [%{input: %{"email" => "s@example.org"}}, _post] = FakeSlackHttp.requests()
+  end
+
+  test "S63 own Slack details: a member ID that stops working is asked about again" do
+    user = user()
+    CloudScheduler.Accounts.set_slack!(user, %{slack_contact: "U9", slack_user_id: "U9"})
+
+    slack(%{
+      "chat.postMessage" => {200, %{ok: false, error: "channel_not_found"}},
+      "users.info" => {200, %{ok: true, user: %{id: "U9", deleted: true}}}
+    })
+
+    assert {:error, "Slack: channel_not_found"} = SlackNotifier.notify({:user, user.email}, "Hi")
+
+    assert {:error, "sam@example.com isn't on Slack"} =
+             SlackNotifier.notify({:user, user.email}, "Hi")
+
+    assert List.last(FakeSlackHttp.requests()).input == %{"user" => "U9"}
+  end
+
+  test "S63 own Slack details: once saved, warnings go to the new one at once" do
+    put_setting(:notifier, SlackNotifier)
+    user = user() |> CloudScheduler.Accounts.set_slack!(%{slack_user_id: "UOLD"})
+    slack(%{"users.info" => {200, @found}, "chat.postMessage" => {200, %{ok: true}}})
+    assert {:ok, %{slack_contact: "U123"}, "U123"} = SlackContact.save(user, " U123 ")
+    assert :ok = SlackNotifier.notify({:user, user.email}, "Hello")
+    assert List.last(FakeSlackHttp.requests()).input["channel"] == "U123"
+
+    # A page that was opened before that can still go back to the email.
+    slack(%{"users.lookupByEmail" => {200, %{ok: true, user: %{id: "UOLD", real_name: "Sam"}}}})
+
+    assert {:ok, %{slack_contact: nil, slack_user_id: "UOLD"}, "Sam"} =
+             SlackContact.save(user, "")
+
+    assert CloudScheduler.Accounts.get_user!(user.email).slack_contact == nil
+  end
+
+  test "S63 own Slack details: a lookup under way doesn't undo what is saved meanwhile" do
+    user = user()
+
+    FakeSlackHttp.answer(fn
+      %{path: "/api/users.lookupByEmail"} ->
+        CloudScheduler.Accounts.set_slack!(user, %{slack_contact: "U5", slack_user_id: "U5"})
+        {200, @found}
+
+      _post ->
+        {200, %{ok: true}}
+    end)
+
+    assert :ok = SlackNotifier.notify({:user, user.email}, "Hello")
+    assert CloudScheduler.Accounts.get_user!(user.email).slack_user_id == "U5"
+  end
+
+  test "S63 own Slack details: finding someone by email or member ID" do
+    person = %{id: "U1", real_name: "Sam Smith", profile: %{display_name: "sam"}}
+    slack(%{"users.lookupByEmail" => {200, %{ok: true, user: person}}})
+    assert {:ok, %{id: "U1", name: "Sam Smith"}} = SlackNotifier.find("sam@example.com")
+
+    for {answer, expected} <- [
+          {%{ok: true, user: %{person | real_name: ""}}, {:ok, %{id: "U1", name: "sam"}}},
+          {%{ok: true, user: Map.put(person, :deleted, true)}, {:error, :not_found}},
+          {%{ok: true, user: Map.put(person, :is_bot, true)}, {:error, :not_found}},
+          {%{ok: false, error: "user_not_found"}, {:error, :not_found}},
+          {%{ok: false, error: "missing_scope"}, {:error, "Slack: missing_scope"}}
+        ] do
+      slack(%{"users.info" => {200, answer}})
+      assert SlackNotifier.find("U1") == expected
+    end
   end
 
   test "every way that Slack fails is an error that says why" do

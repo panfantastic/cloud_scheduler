@@ -1,9 +1,36 @@
 defmodule CloudScheduler.SettingsTest do
   use ExUnit.Case
 
+  import ExUnit.CaptureLog
+
   alias CloudScheduler.Settings
 
   @valid [auth_email_header: "x-forwarded-email", dev_user_email: nil]
+
+  test "warns when an address is in both the proxy and the admin lists" do
+    # The same machine for both, the common case, named two ways.
+    for {proxies, admins} <- [
+          {["127.0.0.1"], ["127.0.0.1"]},
+          {["127.0.0.0/8"], ["127.0.0.1"]},
+          {["10.0.0.5"], ["10.0.0.0/24"]}
+        ] do
+      log =
+        capture_log(fn ->
+          Settings.warn(trusted_proxies: proxies, api_local_addr_ranges: admins)
+        end)
+
+      assert log =~ "TRUSTED_PROXIES and API_LOCAL_ADDR_RANGES"
+    end
+  end
+
+  test "says nothing when the proxy and admin lists don't overlap" do
+    log =
+      capture_log(fn ->
+        Settings.warn(trusted_proxies: ["10.0.0.0/24"], api_local_addr_ranges: ["192.0.2.1"])
+      end)
+
+    refute log =~ "both"
+  end
 
   test "a production build refuses to start with a development email" do
     settings = Keyword.put(@valid, :dev_user_email, "dev@localhost")

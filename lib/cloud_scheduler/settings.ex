@@ -71,9 +71,12 @@ defmodule CloudScheduler.Settings do
 
   defp fetch!(key), do: Application.fetch_env!(:cloud_scheduler, key)
 
-  @doc "Says in the log what is on that should only be on in a test copy."
-  def warn do
-    if test_users() != [] do
+  @doc "Says in the log what is on that should only be on in a test copy, or looks wrong."
+  def warn, do: warn(Application.get_all_env(:cloud_scheduler))
+
+  @doc false
+  def warn(settings) do
+    if (settings[:test_users] || []) != [] do
       Logger.warning(
         "TEST_USERS is set, so this copy is for testing only. Everyone in " <>
           "API_LOCAL_ADDR_RANGES can act as these people, and nobody can sign in " <>
@@ -81,7 +84,39 @@ defmodule CloudScheduler.Settings do
       )
     end
 
+    # A proxy is checked for first, so an address in both lists is treated as the sign-in
+    # proxy, never as a direct admin. If someone put it in API_LOCAL_ADDR_RANGES meaning to
+    # be an admin there, that won't work, so say so. The common case is 127.0.0.1 when the
+    # proxy runs on the same machine.
+    case overlap(settings[:trusted_proxies] || [], settings[:api_local_addr_ranges] || []) do
+      [] ->
+        :ok
+
+      shared ->
+        Logger.warning(
+          "These are in both TRUSTED_PROXIES and API_LOCAL_ADDR_RANGES: " <>
+            "#{Enum.join(shared, ", ")}. A connection from there counts as the sign-in proxy, " <>
+            "not as a direct admin, so nobody there is an admin by their address. Take it out " <>
+            "of one list if that isn't what you mean."
+        )
+    end
+
     :ok
+  end
+
+  defp overlap(proxies, admins) do
+    from_admins = for a <- admins, base_in?(a, proxies), do: a
+    from_proxies = for p <- proxies, base_in?(p, admins), do: p
+    Enum.uniq(from_admins ++ from_proxies)
+  end
+
+  defp base_in?(_text, []), do: false
+
+  defp base_in?(text, others) do
+    case Network.parse(text) do
+      {:ok, {ip, _prefix}} -> Network.member?(ip, others)
+      :error -> false
+    end
   end
 
   def validate!, do: validate!(Application.get_all_env(:cloud_scheduler), @build_env)

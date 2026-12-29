@@ -6,6 +6,11 @@ defmodule CloudSchedulerWeb.Times do
     "#{day(at, now, zone)} at #{Calendar.strftime(DateTime.shift_zone!(at, zone), "%H:%M")}"
   end
 
+  @doc "The same, to the second."
+  def exact(at, now, zone) do
+    "#{day(at, now, zone)} at #{Calendar.strftime(DateTime.shift_zone!(at, zone), "%H:%M:%S")}"
+  end
+
   @doc "The day alone, such as \"tomorrow\" or \"on Sat 2 Jan\"."
   def day(at, now, zone) do
     today = now |> DateTime.shift_zone!(zone) |> DateTime.to_date()

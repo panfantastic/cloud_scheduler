@@ -6,7 +6,7 @@ defmodule CloudScheduler.Inventory do
 
   use Ash.Domain, otp_app: :cloud_scheduler, extensions: [AshJsonApi.Domain]
 
-  alias CloudScheduler.Inventory.{AccountRegion, CloudAccount, Instance}
+  alias CloudScheduler.Inventory.{AccountRegion, CloudAccount, EventRecord, Instance}
 
   json_api do
     routes do
@@ -36,6 +36,18 @@ defmodule CloudScheduler.Inventory do
       define :record_error, args: [:account_id, :region, :last_error]
     end
 
+    resource EventRecord do
+      define :list_events, action: :newest, args: [:account_id, {:optional, :upto}]
+
+      define :get_event_record,
+        action: :read,
+        get_by: [:account_id, :message_id],
+        not_found_error?: false
+
+      define :create_event_record, action: :create
+      define :event_came_again, action: :again
+    end
+
     resource Instance do
       define :list_instances, action: :list
       define :get_instance, action: :read, get_by: [:id]
@@ -45,6 +57,7 @@ defmodule CloudScheduler.Inventory do
         get_by: [:account_id, :external_id],
         not_found_error?: false
 
+      define :find_instances, action: :read
       define :instances_in_region, action: :in_region, args: [:account_id, :region]
       define :observe_instance, action: :observe
       define :mark_gone

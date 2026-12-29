@@ -97,6 +97,7 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `EVENT_QUEUE_ARNS` | Only for [one central queue](docs/live-check.md#one-queue-for-every-account). The ARNs of SQS queues, with commas between. An account's own queue is set on the Accounts page |
 | `QUIET_POLL_MINUTES` * | Default 7. How long to hear nothing from a region before asking AWS |
 | `FULL_POLL_MINUTES` * | Default 60. How often to ask AWS even so |
+| `EVENT_LOG_DAYS` * | Default 30. How many days to keep the events in each account's log |
 | `POWER_ACTIONS` | Default `dry_run`, which only logs what would be started and stopped. Set `live` to really do it |
 | `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts and settings, with commas between. None means nobody |
 | `DEFAULT_RUN_MINUTES` * | Default 180 |

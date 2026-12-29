@@ -39,7 +39,8 @@ defmodule CloudScheduler.Application do
     if Application.get_env(:cloud_scheduler, :ticker, true),
       do: [
         {CloudScheduler.Inventory.EventListeners, of: :central},
-        CloudScheduler.AccountWorkers
+        CloudScheduler.AccountWorkers,
+        {CloudScheduler.Ticker, id: :tidy, tick: &CloudScheduler.Tick.tidy/0}
       ],
       else: []
   end

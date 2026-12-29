@@ -2,6 +2,17 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.7.0 (build 7, 29 December 2026)
+
+- **Each account has an event log.** **Events** on the Accounts page lists what arrived in the
+  account's queue: when it happened and arrived, the instance, what the event said, and what
+  the app did, with the reason if it ignored one or couldn't handle it. Only the people who
+  can open Accounts can see it.
+- New events wait behind a button that says how many there are, so nothing moves while you
+  read.
+- **Settings:** "Keep events for" sets how many days the log goes back, 30 to start with. The
+  app asks first if a lower number would delete events.
+
 ## 0.6.0 (build 6, 28 December 2026)
 
 - **Accounts no longer wait for each other.** Each one has its own supervised processes for

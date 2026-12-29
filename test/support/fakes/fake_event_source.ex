@@ -18,6 +18,8 @@ defmodule CloudScheduler.FakeEventSource do
   def event(account_ref, region, instance_id, opts \\ []) do
     %Event{
       receipt: "not sent",
+      message_id: "not sent",
+      detail: opts[:detail],
       kind: Keyword.get(opts, :kind, :state_change),
       account_ref: account_ref,
       region: region,
@@ -34,7 +36,7 @@ defmodule CloudScheduler.FakeEventSource do
     Agent.update(__MODULE__, fn state ->
       {events, next} =
         Enum.map_reduce(events, state.next_receipt, fn event, n ->
-          {%{event | receipt: "receipt-#{n}"}, n + 1}
+          {%{event | receipt: "receipt-#{n}", message_id: "message-#{n}"}, n + 1}
         end)
 
       queues = Map.update(state.queues, queue, events, &(&1 ++ events))

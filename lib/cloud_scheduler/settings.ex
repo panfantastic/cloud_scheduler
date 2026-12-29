@@ -6,7 +6,7 @@ defmodule CloudScheduler.Settings do
 
   @build_env Mix.env()
 
-  @minutes [
+  @at_least_1 [
     :quiet_poll_minutes,
     :full_poll_minutes,
     :default_run_minutes,
@@ -31,6 +31,9 @@ defmodule CloudScheduler.Settings do
 
   def action_first_wait_minutes, do: fetch!(:action_first_wait_minutes)
   def action_give_up_minutes, do: fetch!(:action_give_up_minutes)
+
+  @doc "For how many days an event stays in its account's log after it last came."
+  def event_log_days, do: fetch!(:event_log_days)
 
   def warn_minutes, do: fetch!(:warn_minutes)
 
@@ -109,7 +112,11 @@ defmodule CloudScheduler.Settings do
       raise "DEFAULT_TIMEZONE must be a time zone such as Europe/London. Got: #{inspect(zone)}"
     end
 
-    for {key, value} <- settings, key in @minutes, value < 1 do
+    for {:event_log_days, days} <- settings, days not in 1..366 do
+      raise "EVENT_LOG_DAYS must be from 1 to 366. Got: #{days}"
+    end
+
+    for {key, value} <- settings, key in @at_least_1, value < 1 do
       raise "#{key |> to_string() |> String.upcase()} must be at least 1. Got: #{value}"
     end
 

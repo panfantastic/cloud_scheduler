@@ -8,19 +8,27 @@ defmodule CloudScheduler.EventSource do
   """
 
   defmodule Event do
-    @moduledoc "One message about one instance."
+    @moduledoc """
+    One message. It is about one instance, unless its kind is `:other`: then it only has a
+    receipt and a message ID for certain.
+
+    `detail` is what it says: the new state, or the tags that changed. `message_id` is the
+    same each time that the queue delivers it.
+    """
 
     @type t :: %__MODULE__{
             receipt: String.t(),
-            kind: :state_change | :tag_change,
-            account_ref: String.t(),
-            region: String.t(),
-            instance_id: String.t(),
-            at: DateTime.t()
+            message_id: String.t(),
+            kind: :state_change | :tag_change | :other,
+            account_ref: String.t() | nil,
+            region: String.t() | nil,
+            instance_id: String.t() | nil,
+            at: DateTime.t() | nil,
+            detail: String.t() | nil
           }
 
-    @enforce_keys [:receipt, :kind, :account_ref, :region, :instance_id, :at]
-    defstruct @enforce_keys
+    @enforce_keys [:receipt, :message_id, :kind]
+    defstruct @enforce_keys ++ [:account_ref, :region, :instance_id, :at, :detail]
   end
 
   defmodule Queue do

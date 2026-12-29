@@ -445,6 +445,8 @@ scheduler tries the queue first, and saves nothing if it can't read it in any re
 - [ ] Repeat "Start, warn, extend, stop" from part 6. Everything shows within seconds.
 - [ ] Change one of its tags. That shows within seconds too.
 - [ ] On the Accounts page, **Last update** says "EventBridge" for that region.
+- [ ] Click **Events** on the account. Each change is there, with what the scheduler did. If
+      one is missing, the rule or the queue's policy in that region didn't let it through.
 
 | Last error says | What to do |
 |---|---|

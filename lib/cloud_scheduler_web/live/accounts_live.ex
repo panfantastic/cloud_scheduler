@@ -403,6 +403,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
               {if account.id in @checking, do: "Checking…", else: "Check"}
               <span class="sr-only">{account.name}</span>
             </button>
+            <.link navigate={~p"/accounts/#{account.id}/events"} class="btn btn-plain">
+              Events <span class="sr-only">of {account.name}</span>
+            </.link>
             <.link
               patch={~p"/accounts/#{account.id}/edit"}
               class="btn btn-plain"

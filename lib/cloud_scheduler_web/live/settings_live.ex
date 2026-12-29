@@ -24,7 +24,9 @@ defmodule CloudSchedulerWeb.SettingsLive do
     action_first_wait_minutes:
       {"Try a start or stop again after", "Each wait after that is twice as long."},
     action_give_up_minutes:
-      {"Give up on a start or stop after", "Then the instance shows an error."}
+      {"Give up on a start or stop after", "Then the instance shows an error."},
+    event_log_days:
+      {"Keep events for", "In the event log of each account. Older ones are deleted."}
   ]
 
   @zone_label "Fallback time zone"
@@ -74,29 +76,39 @@ defmodule CloudSchedulerWeb.SettingsLive do
     {:noreply, assign(socket, form: form)}
   end
 
-  def handle_event("save", _params, socket) do
+  # `days` is the number that someone said yes to, when that deletes events. The page can't
+  # decide whether to ask: a quick click comes before it knows what was typed.
+  def handle_event("save", params, socket) do
+    %{form: form} = socket.assigns
+
+    if fewer_days?(socket.assigns) and params["days"] != form.event_log_days,
+      do:
+        {:noreply, push_event(socket, "confirm:ask", %{id: "days-modal", from: "save-settings"})},
+      else: {:noreply, save(socket)}
+  end
+
+  defp save(socket) do
     case changes(socket.assigns) do
       changes when changes == %{} ->
-        {:noreply, assign(socket, :message, "Nothing was changed.")}
+        assign(socket, :message, "Nothing was changed.")
 
       changes ->
         case Configuration.change(changes, socket.assigns.current_user) do
           :ok ->
             current = Configuration.current()
 
-            {:noreply,
-             assign(socket,
-               current: current,
-               form: current,
-               history: Configuration.history(),
-               message: "Saved. This counts from now."
-             )}
+            assign(socket,
+              current: current,
+              form: current,
+              history: Configuration.history(),
+              message: "Saved. This counts from now."
+            )
 
           {:error, :forbidden} ->
-            {:noreply, redirect(socket, to: ~p"/settings")}
+            redirect(socket, to: ~p"/settings")
 
           {:error, _errors} ->
-            {:noreply, assign(socket, :message, "Nothing was saved. Put right what is marked.")}
+            assign(socket, :message, "Nothing was saved. Put right what is marked.")
         end
     end
   end
@@ -127,7 +139,17 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
 
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
-  defp from_to(change), do: "#{change.old_value} to #{change.value} minutes"
+  defp from_to(change), do: "#{change.old_value} to #{change.value} #{unit(change.name)}"
+
+  defp unit(:event_log_days), do: "days"
+  defp unit(_name), do: "minutes"
+
+  # Then events are deleted, which can't be undone.
+  defp fewer_days?(%{form: form, current: current} = assigns) do
+    Configuration.errors(changes(assigns)) == %{} and
+      String.to_integer(String.trim(form.event_log_days)) <
+        String.to_integer(current.event_log_days)
+  end
 
   defp zones(form), do: Enum.uniq([form.default_timezone, "Etc/UTC" | Zones.all()])
 
@@ -164,7 +186,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
               aria-describedby={"help-#{name} error-#{name}"}
               class="input w-28"
             />
-            <span>minutes</span>
+            <span>{unit(name)}</span>
           </div>
           <.wrong name={name} error={@errors[name]} />
         </div>
@@ -194,9 +216,23 @@ defmodule CloudSchedulerWeb.SettingsLive do
       </form>
 
       <div>
-        <button id="save-settings" type="button" phx-click="save" class="btn btn-primary w-44">
+        <button
+          id="save-settings"
+          type="button"
+          phx-click="save"
+          class="btn btn-primary w-44"
+        >
           Save settings
         </button>
+        <.confirm_modal
+          id="days-modal"
+          title="Delete older events?"
+          confirm="Save and delete"
+          on_confirm={JS.push("save", value: %{days: @form.event_log_days})}
+        >
+          Events are kept for {@form.event_log_days} days instead of {@current.event_log_days}. In every
+          account, older ones are deleted within about a minute, and can't be brought back.
+        </.confirm_modal>
         <p id="saved" aria-live="polite" class="min-h-7 max-sm:min-h-14 mt-2 font-bold">{@message}</p>
       </div>
 

@@ -73,6 +73,16 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `last_event_at`, `last_polled_at`, `last_error` | **[P]** Recorded per region. The first two decide when to poll |
 | `queue_error` | **[P]** Recorded per region. Why its event queue can't be read, which is not the same as `last_error`: polling still works |
 
+**EventRecord [P]** (one message from a queue, in the log of the account it belongs to)
+
+| Field | Notes |
+|---|---|
+| `message_id` | From SQS. Unique per account, so a message that is delivered again stays one record |
+| `kind`, `region`, `instance_id`, `detail` | `state_change`, `tag_change` or `other`. The detail is the state, the keys of the changed tags, or what else it was |
+| `happened_at`, `received_at` | When the event says it happened, and when the app first got it |
+| `deliveries`, `last_received_at` | How often it has come, and when it last did |
+| `outcome`, `note` | `read`, `ignored` or `failed`, and why |
+
 **Instance**
 
 | Field | Notes |
@@ -183,6 +193,8 @@ The app's instance role needs permission to call `sts:AssumeRole` on the managed
 
 **Events first.** The app listens to every queue all the time. Adding, changing or removing an account's queue counts without a restart. **[P]** An event is a prompt to look, not the truth: the app reads that instance from AWS and then updates its state, tags and run. Repeated or out-of-order events therefore do no harm. A message is deleted only after it has been handled.
 
+**The event log.** Every message in an account's queue is kept in that account's log, with what the app did about it, also when it was ignored or couldn't be handled. A message in a central queue goes into the log of the account it is about, and into none if the app has no such account or it is off. Records are deleted `EVENT_LOG_DAYS` after the message last came. The log is only for people to read: nothing in the app decides anything from it.
+
 **Polling as the safety net.** If nothing has been heard from an account's region for a quiet period, the app reads all of that region's instances once, and the quiet period starts again.
 
 - The quiet period follows the Nyquist rule: check at least twice within the shortest time that matters. **[P]** That time is the 15-minute warning window, so the quiet period is 7 minutes.
@@ -200,7 +212,8 @@ These steps run every minute, never two of the same step at once. Steps 2 to 4 a
 2. **Fire** schedules that are due.
 3. **Stop** runs whose time has come.
 4. **Send** pending power actions, and check on unconfirmed ones.
-5. **Warn** about stops that are near. **[P]** This gets at most 30 seconds.
+5. **Tidy** the event log. This is one step for all accounts together, so that it also reaches those that are off.
+6. **Warn** about stops that are near. **[P]** This gets at most 30 seconds.
 
 All state lives in the database, so a restart loses nothing.
 
@@ -316,10 +329,11 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
    **Switch off** and **Remove** are on the page where an account is edited. Each asks first, and names the instances that nothing will stop any more. An account that is off stays on the page, says so, and has **Switch on** in place of Check. If AWS refuses then, it stays off, and the reason is shown in space kept for it.
 
+   **Events** on an account opens its event log, newest first: when each event arrived and happened, the instance, what it said, and what the app did. New ones wait behind a button that says how many there are, so no line moves while someone reads. If one that is on the page has only come again, the button says "Update the list". The page says so if the account is off, has no queue, or has one that can't be read.
 4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
-   - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, and the fallback time zone, with a line that says when it is used. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
+   - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, how many days to keep the event log, and the fallback time zone, with a line that says when it is used. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
    - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
-   - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times.
+   - Nothing is saved until **Save settings** is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times. Keeping events for fewer days asks first, because older ones are then deleted.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
    - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when. The app's version is at the bottom, and `CHANGELOG.md` has what is new in each one.
 
@@ -437,6 +451,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `FULL_POLL_MINUTES` * | 60 |
 | `ACTION_FIRST_WAIT_MINUTES` * | 2 |
 | `ACTION_GIVE_UP_MINUTES` * | 15 |
+| `EVENT_LOG_DAYS` * | 30, from 1 to 366 |
 | `POWER_ACTIONS` | `dry_run` |
 | `ACCOUNT_ADMIN_EMAILS` | None, so nobody can open the accounts. Email addresses with commas between |
 | `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
@@ -547,6 +562,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S59 a region's own time | Instances in regions the app knows, and one it doesn't | Someone adds a schedule | The time zone starts out as the region's own, or as the fallback, and the editor says why. Another can be chosen, nothing moves, and saved schedules keep theirs | D, U |
 | S60 on time | A stop and a scheduled start that are due between two ticks, and another account that is slow | Their time comes | They are sent then and not at the next tick. The page says "Stopping" or "Starting" as soon as AWS accepts, and until then that the stop is due | D, U |
 | S61 a slow account | Several accounts, one of which doesn't answer or crashes | Stops, starts and polls come due in all of them | The others go out on time, and are polled. The slow one catches up when it answers, and only a crashed one is restarted | D |
+| S62 the event log | An account with a queue | Events arrive that the app reads, ignores or can't handle, some more than once, and then the days to keep them pass | Someone who may open the accounts sees each once, with what the app did and why. No line moves until they ask for the new ones. Old ones are gone. Nobody else can open the log | D, A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -564,7 +580,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S61 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62 |
 | 5. Slack | Warnings | S1, S18, S19 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

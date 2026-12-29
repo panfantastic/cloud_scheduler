@@ -1,17 +1,18 @@
 defmodule CloudScheduler.Configuration.Rules do
   @moduledoc "Which settings can be changed in the app, and to what. SPEC.md, section 8."
 
-  # The least and the most, in minutes.
-  @minutes [
+  # The least and the most. Each name ends with its unit.
+  @numbers [
     default_run_minutes: {1, 30 * 24 * 60},
     warn_minutes: {2, 24 * 60},
     quiet_poll_minutes: {1, 12 * 60},
     full_poll_minutes: {1, 24 * 60},
     action_first_wait_minutes: {1, 60},
-    action_give_up_minutes: {2, 4 * 60}
+    action_give_up_minutes: {2, 4 * 60},
+    event_log_days: {1, 366}
   ]
 
-  def names, do: Keyword.keys(@minutes) ++ [:default_timezone]
+  def names, do: Keyword.keys(@numbers) ++ [:default_timezone]
 
   @doc "Turns the text of every setting into values, or says what is wrong with which."
   def read(texts) do
@@ -29,7 +30,7 @@ defmodule CloudScheduler.Configuration.Rules do
   end
 
   defp read(name, text) do
-    {least, most} = Keyword.fetch!(@minutes, name)
+    {least, most} = Keyword.fetch!(@numbers, name)
 
     case Integer.parse(text) do
       {value, ""} when value in least..most//1 -> {:ok, value}

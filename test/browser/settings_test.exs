@@ -19,6 +19,32 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
     |> assert_has("[data-phx-main].phx-connected")
   end
 
+  test "S51 settings: keeping events for fewer days asks first", %{conn: conn} do
+    conn =
+      conn
+      |> open()
+      |> fill_in("Keep events for", with: "7")
+      |> click_button("Save settings")
+      |> assert_has("#days-modal[open]", text: "kept for 7 days instead of 30")
+      |> screenshot("s51_fewer_days.png")
+
+    assert Settings.event_log_days() == 30
+
+    conn =
+      conn
+      |> click_button("Save and delete")
+      |> assert_has("#saved", text: "Saved. This counts from now.")
+      |> assert_has("#changes", text: "Keep events for: 30 to 7 days")
+
+    assert Settings.event_log_days() == 7
+
+    # More days delete nothing.
+    conn
+    |> fill_in("Keep events for", with: "60")
+    |> click_button("Save settings")
+    |> assert_has("#changes", text: "Keep events for: 7 to 60 days")
+  end
+
   test "S51 settings: changed, with who did it", %{conn: conn} do
     conn = conn |> open() |> assert_has("#warn_minutes", value: "15")
     before = places(conn)
@@ -130,6 +156,7 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
       conn,
       """
       [...document.querySelectorAll("main button:not([hidden]), main input:not([type=hidden]), main select, main label, main h2")]
+        .filter(el => !el.closest("dialog"))
         .map(el => el.getBoundingClientRect())
         .map(r => [r.x, r.y + window.scrollY, r.width, r.height].map(Math.round))
       """,

@@ -63,7 +63,8 @@ if config_env() != :test do
         {"DEFAULT_RUN_MINUTES", :default_run_minutes},
         {"WARN_MINUTES", :warn_minutes},
         {"ACTION_FIRST_WAIT_MINUTES", :action_first_wait_minutes},
-        {"ACTION_GIVE_UP_MINUTES", :action_give_up_minutes}
+        {"ACTION_GIVE_UP_MINUTES", :action_give_up_minutes},
+        {"EVENT_LOG_DAYS", :event_log_days}
       ],
       value = System.get_env(name) do
     config :cloud_scheduler, [{key, String.to_integer(value)}]

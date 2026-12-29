@@ -1,7 +1,7 @@
 defmodule CloudScheduler.Tick do
   @moduledoc """
   The work done every minute, in two parts that don't wait for each other in the app:
-  `watch/0` polls and warns, and `look/0` starts and stops what is due. `look/0` also runs
+  `watch/0` polls, tidies up and warns, and `look/0` starts and stops what is due. `look/0` also runs
   in between, just when something is due.
 
   In the app each account does both by itself: see `CloudScheduler.AccountWorker`. Tests
@@ -11,7 +11,7 @@ defmodule CloudScheduler.Tick do
   require Logger
 
   alias CloudScheduler.{Clock, Inventory, Operations, Scheduling}
-  alias CloudScheduler.Inventory.Poller
+  alias CloudScheduler.Inventory.{EventLog, Poller}
   alias CloudScheduler.Operations.Delivery
   alias CloudScheduler.Scheduling.{DueSchedules, DueStops, Warnings}
 
@@ -31,6 +31,7 @@ defmodule CloudScheduler.Tick do
       fire: fn -> DueSchedules.run(now, scope) end,
       stop: fn -> DueStops.run(now, scope) end,
       send: fn -> Delivery.send_due(scope) end,
+      tidy: &EventLog.tidy/0,
       warn: fn -> Warnings.run(Clock.now(), scope) end
     ]
   end
@@ -48,6 +49,10 @@ defmodule CloudScheduler.Tick do
   @spec watch(Inventory.scope()) :: :ok
   def watch(scope \\ :all),
     do: Clock.now() |> steps(scope) |> Keyword.take([:poll, :warn]) |> run()
+
+  @doc "For every account at once, those that are off included."
+  @spec tidy() :: :ok
+  def tidy, do: steps() |> Keyword.take([:tidy]) |> run()
 
   @doc """
   When `look/0` next has something to do, or nil. It last did at `looked_at`, so what came

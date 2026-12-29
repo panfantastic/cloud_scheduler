@@ -74,6 +74,8 @@ defmodule CloudScheduler.ConfigurationTest do
           {%{warn_minutes: ""}, :warn_minutes},
           {%{warn_minutes: "7.5"}, :warn_minutes},
           {%{default_run_minutes: "9999999"}, :default_run_minutes},
+          {%{event_log_days: "0"}, :event_log_days},
+          {%{event_log_days: "367"}, :event_log_days},
           {%{default_timezone: "Mars/Olympus"}, :default_timezone},
           # Two that don't go together
           {%{quiet_poll_minutes: "8"}, :quiet_poll_minutes},

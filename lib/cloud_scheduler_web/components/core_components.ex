@@ -170,12 +170,17 @@ defmodule CloudSchedulerWeb.CoreComponents do
       export default {
         mounted() {
           this.el.addEventListener("confirm:close", () => this.el.close())
-          this.el.addEventListener("confirm:open", event => {
-            if (this.el.open) return
-            this.el.style.marginTop = ""
-            this.el.showModal()
-            this.keepClearOf(event.detail.dispatcher)
+          this.el.addEventListener("confirm:open", event => this.open(event.detail.dispatcher))
+          // When only the server can tell whether to ask.
+          this.handleEvent("confirm:ask", ({id, from}) => {
+            if (id === this.el.id) this.open(document.getElementById(from))
           })
+        },
+        open(opener) {
+          if (this.el.open) return
+          this.el.style.marginTop = ""
+          this.el.showModal()
+          this.keepClearOf(opener)
         },
         keepClearOf(opener) {
           const gap = 16

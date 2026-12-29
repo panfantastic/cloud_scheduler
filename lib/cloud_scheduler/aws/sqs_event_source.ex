@@ -5,8 +5,6 @@ defmodule CloudScheduler.AWS.SQSEventSource do
   """
   @behaviour CloudScheduler.EventSource
 
-  require Logger
-
   alias CloudScheduler.AWS.{Reply, Session}
   alias CloudScheduler.EventSource.{Event, Queue}
 
@@ -19,7 +17,7 @@ defmodule CloudScheduler.AWS.SQSEventSource do
     options = %{"MaxNumberOfMessages" => 10, "WaitTimeSeconds" => @wait_seconds}
 
     with {:ok, messages} <- receive_messages(queue, options),
-         do: {:ok, Enum.flat_map(messages, &event(queue, &1))}
+         do: {:ok, Enum.map(messages, &event/1)}
   end
 
   # Whatever this receives is there again at once for the listener.
@@ -40,9 +38,7 @@ defmodule CloudScheduler.AWS.SQSEventSource do
   end
 
   @impl true
-  def delete_event(queue, %Event{receipt: receipt}), do: delete(queue, receipt)
-
-  defp delete(queue, receipt) do
+  def delete_event(queue, %Event{receipt: receipt}) do
     with {:ok, client, url} <- client(queue),
          input = %{"QueueUrl" => url, "ReceiptHandle" => receipt},
          {:ok, _body, _response} <- AWS.SQS.delete_message(client, input, []) do
@@ -66,41 +62,67 @@ defmodule CloudScheduler.AWS.SQSEventSource do
   defp session(nil, region), do: Session.for_app(region)
   defp session(account, region), do: Session.for_account(account, region)
 
-  defp event(queue, %{"Body" => body, "ReceiptHandle" => receipt}) do
-    with {:ok, message} <- Jason.decode(body),
-         {:ok, kind, instance_id} <- subject(message),
-         {:ok, at, _offset} <- DateTime.from_iso8601(message["time"]) do
-      [
-        %Event{
-          receipt: receipt,
-          kind: kind,
-          account_ref: message["account"],
-          region: message["region"],
-          instance_id: instance_id,
-          at: at
-        }
-      ]
+  defp event(%{"Body" => body, "ReceiptHandle" => receipt} = message) do
+    event = %Event{
+      receipt: receipt,
+      message_id: message["MessageId"] || receipt,
+      kind: :other
+    }
+
+    case Jason.decode(body) do
+      {:ok, %{} = content} -> read(event, content)
+      _ -> %{event | detail: "Not a message from EventBridge"}
+    end
+  end
+
+  defp read(event, content) do
+    event = %{
+      event
+      | account_ref: text(content["account"]),
+        region: text(content["region"]),
+        at: time(content["time"])
+    }
+
+    case subject(content) do
+      {kind, id, detail}
+      when event.at != nil and event.account_ref != nil and event.region != nil ->
+        %{event | kind: kind, instance_id: id, detail: detail}
+
+      _other ->
+        %{event | detail: text(content["detail-type"]) || "Not a message from EventBridge"}
+    end
+  end
+
+  defp text(value), do: if(is_binary(value), do: value)
+
+  defp time(value) do
+    with true <- is_binary(value), {:ok, at, _offset} <- DateTime.from_iso8601(value) do
+      # As the database keeps times.
+      %{at | microsecond: {elem(at.microsecond, 0), 6}}
     else
-      # It would come back for ever otherwise.
-      _ ->
-        Logger.warning("Dropped a message that isn't about an instance: #{inspect(body)}")
-        delete(queue, receipt)
-        []
+      _ -> nil
     end
   end
 
   defp subject(%{
          "detail-type" => "EC2 Instance State-change Notification",
-         "detail" => %{"instance-id" => id}
-       }),
-       do: {:ok, :state_change, id}
+         "detail" => %{"instance-id" => id} = detail
+       })
+       when is_binary(id),
+       do: {:state_change, id, text(detail["state"])}
 
-  defp subject(%{"detail-type" => "Tag Change on Resource", "resources" => [arn | _]}) do
+  defp subject(%{"detail-type" => "Tag Change on Resource", "resources" => [arn | _]} = content)
+       when is_binary(arn) do
     case Regex.run(~r"^arn:aws[a-z-]*:ec2:.*:instance/(i-[0-9a-f]+)$", arn) do
-      [_, id] -> {:ok, :tag_change, id}
-      nil -> :error
+      [_, id] -> {:tag_change, id, changed_tags(content["detail"])}
+      nil -> nil
     end
   end
 
-  defp subject(_message), do: :error
+  defp subject(_content), do: nil
+
+  defp changed_tags(%{"changed-tag-keys" => [_ | _] = keys}),
+    do: keys |> Enum.filter(&is_binary/1) |> Enum.join(", ")
+
+  defp changed_tags(_detail), do: nil
 end

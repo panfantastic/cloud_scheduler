@@ -1,8 +1,6 @@
 defmodule CloudScheduler.AWS.SQSEventSourceTest do
   use CloudScheduler.DataCase
 
-  import ExUnit.CaptureLog
-
   alias CloudScheduler.AWS.SQSEventSource
   alias CloudScheduler.FakeAwsHttp
   alias CloudScheduler.Inventory.EventQueues
@@ -12,7 +10,7 @@ defmodule CloudScheduler.AWS.SQSEventSourceTest do
 
   defp message(receipt, body), do: %{"ReceiptHandle" => receipt, "Body" => Jason.encode!(body)}
 
-  test "reads state and tag changes with the app's own role, and deletes them" do
+  test "reads state and tag changes, and what else there is, with the app's own role" do
     state = %{
       "detail-type" => "EC2 Instance State-change Notification",
       "account" => "111111111111",
@@ -39,23 +37,22 @@ defmodule CloudScheduler.AWS.SQSEventSourceTest do
         {200, ""}
     end)
 
-    log =
-      capture_log(fn ->
-        assert {:ok, [first, second]} = SQSEventSource.receive_events(queue(@arn))
+    assert {:ok, [first, second, other]} = SQSEventSource.receive_events(queue(@arn))
 
-        assert %{
-                 kind: :state_change,
-                 instance_id: "i-0abc",
-                 account_ref: "111111111111",
-                 region: "us-east-1",
-                 at: ~U[2026-12-27 15:00:00Z]
-               } = first
+    assert %{
+             kind: :state_change,
+             instance_id: "i-0abc",
+             account_ref: "111111111111",
+             region: "us-east-1",
+             detail: "running",
+             at: ~U[2026-12-27 15:00:00.000000Z]
+           } = first
 
-        assert %{kind: :tag_change, instance_id: "i-0def"} = second
-        assert :ok = SQSEventSource.delete_event(queue(@arn), first)
-      end)
-
-    assert log =~ "isn't about an instance"
+    assert %{kind: :tag_change, instance_id: "i-0def", detail: "InstanceScheduler"} = second
+    # The listener deletes it. It would come back for ever otherwise.
+    assert %{kind: :other, detail: "Not a message from EventBridge"} = other
+    assert :ok = SQSEventSource.delete_event(queue(@arn), other)
+    assert :ok = SQSEventSource.delete_event(queue(@arn), first)
 
     assert [receive, drop, delete] = FakeAwsHttp.requests()
     assert %{key: "OWN", host: "sqs.eu-west-2.amazonaws.com"} = receive

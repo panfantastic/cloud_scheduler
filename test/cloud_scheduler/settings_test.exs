@@ -91,6 +91,17 @@ defmodule CloudScheduler.SettingsTest do
     end
   end
 
+  test "EVENT_LOG_DAYS is from 1 to 366, as on the Settings page" do
+    for days <- [1, 366],
+        do: assert(:ok = Settings.validate!(Keyword.put(@valid, :event_log_days, days), :prod))
+
+    for days <- [0, 367] do
+      assert_raise RuntimeError, ~r/EVENT_LOG_DAYS/, fn ->
+        Settings.validate!(Keyword.put(@valid, :event_log_days, days), :prod)
+      end
+    end
+  end
+
   test "MINUTES_FOR_TESTING is true or false" do
     settings = Keyword.put(@valid, :minutes_for_testing, "yes")
 

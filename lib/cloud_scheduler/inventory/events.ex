@@ -7,7 +7,7 @@ defmodule CloudScheduler.Inventory.Events do
   require Logger
 
   alias CloudScheduler.{Clock, EventSource, Inventory, Provider}
-  alias CloudScheduler.Inventory.Observer
+  alias CloudScheduler.Inventory.{EventLog, Observer}
   alias CloudScheduler.Operations.Delivery
 
   @doc """
@@ -23,36 +23,73 @@ defmodule CloudScheduler.Inventory.Events do
     end
   end
 
-  # An event that can't be deleted comes back again and again. That is no news about
-  # the region, so it doesn't count as having heard from it.
   defp take(queue, event) do
-    with {:handled, account} <- handle(queue, event),
-         :ok <- EventSource.delete_event(queue, event) do
-      if account do
-        Inventory.record_event!(account.id, event.region, Clock.now())
-        Inventory.broadcast_change()
-      end
+    {account, outcome, note} = handle(queue, event)
 
-      :ok
+    # One that couldn't be read stays, to be delivered again.
+    deleted = if outcome == :failed, do: :kept, else: EventSource.delete_event(queue, event)
+
+    # An event that can't be deleted comes back again and again. That is no news about
+    # the region, so it doesn't count as having heard from it.
+    if outcome == :read and deleted == :ok,
+      do: Inventory.record_event!(account.id, event.region, Clock.now())
+
+    if account do
+      {outcome, note} = with_delete({outcome, note}, deleted)
+      EventLog.record(account, event, outcome, note)
+      Inventory.broadcast_change()
     end
+
+    deleted
+  end
+
+  defp with_delete({_outcome, note}, {:error, error}) do
+    {:failed,
+     note <>
+       " It couldn't be deleted from the queue, so it comes again: #{sentence(error)} " <>
+       "Check that the role may delete messages."}
+  end
+
+  defp with_delete(result, _deleted), do: result
+
+  # Each returns the account whose log it goes in, if there is one, what the app did, and
+  # that in words.
+
+  defp handle(queue, %{kind: :other} = event) do
+    Logger.warning("Dropped a message on #{queue.arn} that isn't about an instance")
+    {account_of(queue, event), :ignored, "Ignored. It isn't about an instance."}
   end
 
   # Whoever can write to an account's queue has no say about another account.
-  defp handle(%{account: %{account_ref: ref}, arn: arn}, %{account_ref: other})
+  defp handle(%{account: %{account_ref: ref} = account, arn: arn}, %{account_ref: other})
        when other != ref do
     Logger.warning("Ignored an event about #{other} on #{arn}")
-    {:handled, nil}
+    {account, :ignored, "Ignored. It is about another account, #{other}."}
   end
 
-  defp handle(_queue, event) do
-    account = Inventory.get_account_by_ref!(event.account_ref)
+  defp handle(queue, event) do
+    account = account_of(queue, event)
 
-    if account && account.status == :on && event.region in account.regions do
+    if account && event.region in account.regions do
       look(account, event)
     else
       Logger.info("Ignored an event from #{event.account_ref} #{event.region}")
-      {:handled, nil}
+
+      {account, :ignored,
+       "Ignored. #{event.region} isn't one of the account's regions here. " <>
+         "Add it on the Edit page if the app should look after it."}
     end
+  end
+
+  # As it is now. One that is switched off has no log either, because the app does
+  # nothing there.
+  defp account_of(%{account: %{account_ref: ref}}, _event), do: account_that_is_on(ref)
+  defp account_of(_central, %{account_ref: nil}), do: nil
+  defp account_of(_central, %{account_ref: ref}), do: account_that_is_on(ref)
+
+  defp account_that_is_on(ref) do
+    account = Inventory.get_account_by_ref!(ref)
+    if account && account.status == :on, do: account
   end
 
   defp look(account, event) do
@@ -62,27 +99,34 @@ defmodule CloudScheduler.Inventory.Events do
     case Provider.get_instance(instance) do
       {:ok, info} ->
         :ok = Observer.instance_read(account, info, read_at, event.at)
-        looked(account, event)
+        send_waiting(account, event)
+        {account, :read, "AWS said that it was #{info.state |> to_string() |> words()}."}
 
       {:error, :not_found} ->
         :ok = Observer.instance_missing(account, event.region, event.instance_id, read_at)
-        looked(account, event)
+        send_waiting(account, event)
+        {account, :read, "AWS said that it doesn't exist any more."}
 
       {:error, error} ->
         Logger.warning("Can't read #{event.instance_id} in #{account.name}: #{error}")
         Inventory.record_error!(account.id, event.region, to_string(error))
-        Inventory.broadcast_change()
-        :unread
+
+        {account, :failed,
+         "The app couldn't read the instance: #{sentence(error)} " <>
+           "The event stays in the queue, and is tried again when it comes back."}
     end
   end
 
-  defp looked(account, event) do
-    # A start may have been waiting for the instance to finish stopping.
-    if instance = Inventory.get_instance_by_external_id!(account.id, event.instance_id) do
-      Delivery.send_due_for(instance.id)
-    end
+  # A start may have been waiting for the instance to finish stopping.
+  defp send_waiting(account, event) do
+    if instance = Inventory.get_instance_by_external_id!(account.id, event.instance_id),
+      do: Delivery.send_due_for(instance.id)
 
     Inventory.broadcast_change()
-    {:handled, account}
   end
+
+  defp words("pending"), do: "starting"
+  defp words(state), do: String.replace(state, "_", " ")
+
+  defp sentence(error), do: String.trim_trailing(to_string(error), ".") <> "."
 end

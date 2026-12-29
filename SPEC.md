@@ -36,7 +36,7 @@ The instances are spread over several AWS accounts. The app runs on one instance
 **`managed`** says whether the app may start or stop an instance. It is worked out from an EC2 tag whenever the app reads the instance from AWS, and it can't be changed in the app. The app alone judges the value. The tag key and its accepted values are configuration variables:
 
 - `MANAGED_TAG_KEY` defaults to `InstanceScheduler`. AWS tag keys are case-sensitive, so it must match exactly.
-- `MANAGED_TAG_VALUES` defaults to truthy values. **[P]** These are `true` and `yes`, in any mix of upper and lower case. Any other value, such as `false`, or no tag, means not managed.
+- `MANAGED_TAG_VALUES` defaults to every usual word for yes: `true`, `t`, `yes`, `y`, `on` and `1`, in any mix of upper and lower case. Any other value, such as `false`, an empty one or a word the app doesn't know, means not managed, and so does no tag.
 
 There is no separate "scheduled" flag. The app already knows an instance's schedules and shows them. Being on a schedule limits nothing: the instance can still be started, extended and stopped by hand at any time.
 
@@ -443,7 +443,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | Setting | Default |
 |---|---|
 | `MANAGED_TAG_KEY` | `InstanceScheduler` |
-| `MANAGED_TAG_VALUES` | `true,yes` |
+| `MANAGED_TAG_VALUES` | `true,t,yes,y,on,1` |
 | `DEFAULT_RUN_MINUTES` * | 180 |
 | `WARN_MINUTES` * | 15 |
 | `EVENT_QUEUE_ARNS` | None. Only for a central queue. An account's own queue is set with the account |
@@ -506,7 +506,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S2 outside start | A managed instance with no run | It is started in AWS at 15:00 | It gets an 18:00 stop, shown in the app | D, U |
 | S3 outside stop | A run due to stop at 18:00 | The instance is stopped in AWS at 16:00 | The run ends as `external_stop` and no stop is sent | D |
 | S4 not managed | Running instances with no `InstanceScheduler` tag and with it set to `false` | Any amount of time passes, or a user asks to stop one | No start or stop is ever sent, the API refuses, and the list hides both until "Show unmanaged" is on, then offers no actions | D, A, U |
-| S22 tag values | Instances tagged `InstanceScheduler` with `true`, `Yes`, `false` and an empty value | The app reads them, then reads them again with a different key and values configured | First only `true` and `Yes` are managed, then only those matching the new settings | D |
+| S22 tag values | Instances tagged `InstanceScheduler` with words for yes such as `true`, `Yes`, `on` and `1`, with `false` or an unknown word, and with an empty value | The app reads them, then reads them again with a different key and values configured | First only the words for yes are managed, then only those matching the new settings | D |
 | S23 taken off the scheduler | A managed instance with an open run and a stop about to be due | Its tag is changed to `false` | The run ends as `unmanaged`, no stop is sent, and the instance leaves the default list | D, U |
 | S25 grouping | Instances tagged `prod` with clients `acme` and `globex`, `prod` with no client, `Prod` with `acme`, `dev` with no client, and one with no environment | A user opens the list, then changes `group_tag_keys` to `client` | First they are grouped as section 8 describes, with `Prod` and `prod` together and "No environment" last. Then they are grouped by client alone | D, U |
 | S5 indefinite | A run due to stop at 18:00 | A user sets it to ∞ | The page shows ∞, the API returns `stop_mode` `indefinite` and no `stop_at`, and at 18:01 no stop or warning has been sent | D, A, U |

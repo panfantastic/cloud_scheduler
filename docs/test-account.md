@@ -9,7 +9,8 @@ has its own folder and settings here, so the two can't be mixed up. It starts in
 run**, where it reads from AWS but starts and stops nothing.
 
 Use an account with nothing important in it. Once you go live, the scheduler gives a
-3-hour stop to every running instance with the tag `InstanceScheduler`.
+3-hour stop to every running instance whose `InstanceScheduler` tag says yes: `true`, `t`,
+`yes`, `y`, `on` or `1`.
 
 ## 1. Sign in to AWS
 

@@ -93,7 +93,7 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `API_LOCAL_ADDR_RANGES` | Networks that can connect straight to the app as admins, with commas between. None by default |
 | `PORT` | Default 4000 |
 | `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
-| `MANAGED_TAG_VALUES` | Default `true,yes`. Case doesn't matter |
+| `MANAGED_TAG_VALUES` | Default `true,t,yes,y,on,1`. Case doesn't matter. With any other value, or none, the app leaves the instance alone |
 | `EVENT_QUEUE_ARNS` | Only for [one central queue](docs/live-check.md#one-queue-for-every-account). The ARNs of SQS queues, with commas between. An account's own queue is set on the Accounts page |
 | `QUIET_POLL_MINUTES` * | Default 7. How long to hear nothing from a region before asking AWS |
 | `FULL_POLL_MINUTES` * | Default 60. How often to ask AWS even so |

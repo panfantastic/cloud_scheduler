@@ -2,6 +2,15 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.8.0 (build 8, 29 December 2026)
+
+- **Every usual word for yes in the tag counts as managed:** `true`, `t`, `yes`, `y`, `on` and
+  `1`, in capitals or not. It was only `true` and `yes`. Anything else still means that the app
+  leaves the instance alone.
+- An instance that is already running with one of the new words gets the default stop time when
+  the app first sees it as managed, as if it had just been started. `MANAGED_TAG_VALUES` still
+  sets other words.
+
 ## 0.7.0 (build 7, 29 December 2026)
 
 - **Each account has an event log.** **Events** on the Accounts page lists what arrived in the

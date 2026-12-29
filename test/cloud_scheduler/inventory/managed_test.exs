@@ -50,6 +50,32 @@ defmodule CloudScheduler.Inventory.ManagedTest do
     assert Enum.sort(listed()) == ["i-", "i-Yes", "i-false", "i-true"]
   end
 
+  test "S22 tag values: the usual words for yes, and nothing else, by default" do
+    account()
+    yes = ["true", "True", "t", "yes", "YES", "y", "on", "On", "1"]
+    no = ["false", "f", "no", "n", "off", "0", "", "2", "11", "none", "yes please", "maybe"]
+
+    for value <- yes ++ no,
+        do: cloud_instance("i-#{value}", tags: %{"InstanceScheduler" => value})
+
+    Poller.poll_all()
+    assert Enum.sort(listed()) == yes |> Enum.map(&"i-#{&1}") |> Enum.sort()
+  end
+
+  test "S22 tag values: a running instance gets a stop once its value counts as yes" do
+    account()
+    cloud_instance("i-1", state: :running, tags: %{"InstanceScheduler" => "1"})
+    put_setting(:managed_tag_values, ["true"])
+    at("10:00")
+    Tick.start()
+    assert runs("i-1") == []
+
+    put_setting(:managed_tag_values, ["true", "1"])
+    at("15:00")
+    Tick.start()
+    assert open_run("i-1").stop_at == utc("18:00")
+  end
+
   test "S31 can't be controlled: spot, instance store and Auto Scaling instances are refused" do
     account()
     cloud_instance("i-spot", spot?: true)

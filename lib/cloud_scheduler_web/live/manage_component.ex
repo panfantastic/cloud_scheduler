@@ -18,6 +18,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
   import CloudSchedulerWeb.InstanceComponents
 
   alias CloudScheduler.{Inventory, Scheduling, Settings}
+  alias CloudScheduler.Accounts.DirectAdmin
   alias CloudScheduler.Scheduling.{Commands, Transitions}
   alias CloudSchedulerWeb.Times
 
@@ -38,6 +39,12 @@ defmodule CloudSchedulerWeb.ManageComponent do
   end
 
   @impl true
+  # Someone else has just locked it. A browser leaves out what is disabled, so this would
+  # empty the day and the time.
+  def handle_event("change", params, socket)
+      when not is_map_key(params, "date") or not is_map_key(params, "time"),
+      do: {:noreply, socket}
+
   def handle_event("change", %{"_target" => [field | _]} = params, socket) do
     form = choices(socket.assigns)
     choice = if field in ["date", "time"], do: "until", else: params["choice"]
@@ -56,6 +63,12 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   def handle_event("back", _params, socket),
     do: {:noreply, assign(socket, done: nil, visits: socket.assigns.visits + 1)}
+
+  def handle_event("lock", _params, socket),
+    do: {:noreply, set_lock(socket, &Scheduling.lock_instance/2)}
+
+  def handle_event("unlock", _params, socket),
+    do: {:noreply, set_lock(socket, &Scheduling.unlock_instance/2)}
 
   # A second click, when the first one has been dealt with. A stop that someone
   # confirms after another change is no second click.
@@ -82,21 +95,44 @@ defmodule CloudSchedulerWeb.ManageComponent do
         {:noreply, assign(socket, :message, {:error, message})}
 
       true ->
-        {:noreply, save(socket, form, target(form, assigns))}
+        {:noreply, save(socket, form, target(form, assigns), params["override"] == true)}
     end
   end
 
   def handle_event("stop", _params, %{assigns: %{busy?: true}} = socket), do: {:noreply, socket}
 
-  def handle_event("stop", _params, socket),
-    do: {:noreply, send_command(socket, :stop, &Scheduling.stop_run/2)}
+  def handle_event("stop", params, socket) do
+    override = %{override_lock: params["override"] == true}
+    {:noreply, send_command(socket, :stop, &Scheduling.stop_run(&1, override, &2))}
+  end
 
-  defp save(socket, _form, {:wrong, message}), do: assign(socket, :message, {:error, message})
+  # The box says whose lock it is now, also when someone else was first.
+  defp set_lock(socket, command) do
+    %{instance: %{id: id}, current_user: user} = socket.assigns
 
-  defp save(%{assigns: assigns} = socket, form, target) do
+    message =
+      case command.(id, actor: user) do
+        {:ok, _run} -> nil
+        {:error, error} -> {:error, explain(error)}
+      end
+
+    assign(socket,
+      instance: Inventory.get_instance!(id, load: details()),
+      message: message
+    )
+  end
+
+  defp save(socket, _form, {:wrong, message}, _override?),
+    do: assign(socket, :message, {:error, message})
+
+  defp save(%{assigns: assigns} = socket, form, target, override?) do
     cond do
       changes?(target, form, assigns) ->
-        send_command(socket, :save, command(form, target, assigns.instance))
+        send_command(
+          socket,
+          :save,
+          command(form, target, assigns.instance, %{override_lock: override?})
+        )
 
       true ->
         assign(socket, :message, :unchanged)
@@ -135,27 +171,27 @@ defmodule CloudSchedulerWeb.ManageComponent do
     end)
   end
 
-  defp command(%{mode: :on, choice: "follow"}, _target, _instance),
-    do: &Scheduling.follow_schedule/2
+  defp command(%{mode: :on, choice: "follow"}, _target, _instance, more),
+    do: &Scheduling.follow_schedule(&1, more, &2)
 
-  defp command(%{mode: :on, choice: "hours"} = form, target, instance) do
+  defp command(%{mode: :on, choice: "hours"} = form, target, instance, more) do
     # Someone else can have moved the stop a moment ago. Their hours still count.
     if match?({:at, _}, current_stop(instance)),
-      do: &Scheduling.extend_run(&1, form.minutes, &2),
-      else: &Scheduling.set_stop_time(&1, stop_params(target), &2)
+      do: &Scheduling.extend_run(&1, form.minutes, more, &2),
+      else: &Scheduling.set_stop_time(&1, stop_params(target, more), &2)
   end
 
-  defp command(%{mode: :on}, target, _instance),
-    do: &Scheduling.set_stop_time(&1, stop_params(target), &2)
+  defp command(%{mode: :on}, target, _instance, more),
+    do: &Scheduling.set_stop_time(&1, stop_params(target, more), &2)
 
-  defp command(%{mode: :off, choice: "hours"} = form, _target, _instance),
-    do: &Scheduling.start_run(&1, %{minutes: form.minutes}, &2)
+  defp command(%{mode: :off, choice: "hours"} = form, _target, _instance, more),
+    do: &Scheduling.start_run(&1, Map.put(more, :minutes, form.minutes), &2)
 
-  defp command(%{mode: :off}, target, _instance),
-    do: &Scheduling.start_run(&1, stop_params(target), &2)
+  defp command(%{mode: :off}, target, _instance, more),
+    do: &Scheduling.start_run(&1, stop_params(target, more), &2)
 
-  defp stop_params(:indefinite), do: %{stop_mode: :indefinite}
-  defp stop_params({:at, at}), do: %{stop_at: at}
+  defp stop_params(:indefinite, more), do: Map.put(more, :stop_mode, :indefinite)
+  defp stop_params({:at, at}, more), do: Map.put(more, :stop_at, at)
 
   @impl true
   def handle_async(name, result, socket) do
@@ -457,8 +493,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
     %{instance: instance, now: now, timezone: zone} = assigns
 
     case {Commands.scheduled_end(instance.schedules), next_start(instance)} do
-      {nil, nil} -> "No schedule"
-      {nil, next} -> "Starts #{Times.phrase(next, now, zone)}"
+      {nil, nil} when instance.schedules == [] -> "It starts only when someone starts it."
+      {nil, nil} -> "It has no more starts."
+      {nil, next} -> "Next start: #{Times.phrase(next, now, zone)}"
       {at, _next} -> "Stops #{Times.phrase(at, now, zone)}"
     end
   end
@@ -474,7 +511,15 @@ defmodule CloudSchedulerWeb.ManageComponent do
         stopping?: stopping?(assigns.instance),
         under_way?: Commands.scheduled_end(assigns.instance.schedules) != nil,
         name: assigns.instance.name || assigns.instance.external_id,
-        unit: if(Settings.minutes_for_testing?(), do: "minutes", else: "hours")
+        unit: if(Settings.minutes_for_testing?(), do: "minutes", else: "hours"),
+        lock: lock(assigns.instance, assigns.current_user)
+      )
+
+    # An admin has working controls, and is asked first.
+    assigns =
+      assign(assigns,
+        shut?: match?({:shut, _}, assigns.lock),
+        override?: match?({:admin, _}, assigns.lock)
       )
 
     ~H"""
@@ -495,9 +540,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
         id={"stop-modal-#{@instance.id}"}
         title={"Stop #{@name} now?"}
         confirm={"Stop #{@name}"}
-        on_confirm={JS.push("stop", target: @myself)}
+        on_confirm={JS.push("stop", value: %{override: @override?}, target: @myself)}
       >
-        Anyone using it will lose their connection.
+        {lock_warning(@lock)}Anyone using it will lose their connection.
       </.confirm_modal>
 
       <.confirm_modal
@@ -505,10 +550,31 @@ defmodule CloudSchedulerWeb.ManageComponent do
         title={"Give #{@name} a stop time?"}
         confirm="Save stop time"
         kind="btn-primary"
-        on_confirm={JS.push("save", value: %{mode: @form.mode, asked: true}, target: @myself)}
+        on_confirm={
+          JS.push("save",
+            value: %{mode: @form.mode, asked: true, override: @override?},
+            target: @myself
+          )
+        }
       >
-        {from_now_words(assigns)}
+        {lock_warning(@lock)}{from_now_words(assigns)}
       </.confirm_modal>
+
+      <.confirm_modal
+        id={"lock-modal-#{@instance.id}"}
+        title={"Change #{@name} anyway?"}
+        confirm="Save stop time"
+        kind="btn-primary"
+        on_confirm={JS.push("save", value: %{mode: @form.mode, override: true}, target: @myself)}
+      >
+        {lock_warning(@lock)}{sentence(assigns, @form)}
+      </.confirm_modal>
+
+      <.lock_box
+        lock={@lock}
+        on?={@on? and !@stopping?}
+        target={@myself}
+      />
 
       <div class="grid">
         <%!-- Out of sight they still take their space, so that nothing around them moves. --%>
@@ -516,7 +582,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           class={["[grid-area:1/1] min-w-0", if(@done, do: "invisible", else: "settle")]}
           inert={@done != nil}
         >
-          <div id="notice" aria-live="polite" class="h-14 mt-1 mb-2 overflow-y-auto">
+          <div id="notice" aria-live="polite" class="h-14 mt-3 mb-2 overflow-y-auto">
             <%= cond do %>
               <% @instance.power_error -> %>
                 <p class="text-error wrap-anywhere">
@@ -546,7 +612,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
             id="stop-now"
             type="button"
             phx-click={ask("stop-modal-#{@instance.id}")}
-            disabled={!@on? or @busy?}
+            disabled={!@on? or @busy? or @shut?}
             class="btn btn-plain w-44 mb-6"
           >
             Stop now
@@ -559,7 +625,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           >
             <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
             <button type="submit" disabled hidden></button>
-            <fieldset class="min-w-0 space-y-2">
+            <fieldset class="min-w-0 space-y-2" disabled={@shut?}>
               <%!-- A new ID each time that the user comes back, which gives it the focus. --%>
               <legend
                 id={"choices-heading-#{@visits}"}
@@ -570,14 +636,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 {if @form.mode == :on, do: "Change the stop time", else: "Choose how long it stays on"}
               </legend>
 
-              <.choice value="follow" picked={@form.choice} disabled={!@under_way?}>
-                <:title>Follow the schedule</:title>
-                <span class={!@under_way? && "text-base-content/70"}>{schedule_words(assigns)}</span>
-              </.choice>
-
               <.choice value="hours" picked={@form.choice}>
                 <:title>{if @form.mode == :on, do: "Add #{@unit}", else: "For some #{@unit}"}</:title>
-                <.length_stepper minutes={@form.minutes} target={@myself} unit={@unit} />
+                <.length_stepper id="hours" minutes={@form.minutes} target={@myself} unit={@unit} />
               </.choice>
 
               <.choice value="until" picked={@form.choice}>
@@ -597,6 +658,19 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 <:title>Keep on</:title>
                 <span><.no_stop_time /></span>
               </.choice>
+
+              <.choice value="follow" picked={@form.choice} disabled={!@under_way?}>
+                <:title>Follow the schedule</:title>
+                <:button>
+                  <.schedules_button
+                    instance={@instance}
+                    address={@schedule_address}
+                    shut?={@shut?}
+                  />
+                </:button>
+                <p class="w-full wrap-anywhere">{schedules_words(@instance, @now, @timezone)}</p>
+                <p class="w-full text-base-content/70">{schedule_words(assigns)}</p>
+              </.choice>
             </fieldset>
 
             <p
@@ -614,26 +688,20 @@ defmodule CloudSchedulerWeb.ManageComponent do
               id="save"
               type="button"
               phx-click={
-                if ends_keep_on?(@form, @instance),
-                  do: ask("keep-modal-#{@instance.id}"),
-                  else: JS.push("save", value: %{mode: @form.mode}, target: @myself)
+                cond do
+                  ends_keep_on?(@form, @instance) -> ask("keep-modal-#{@instance.id}")
+                  @override? -> ask("lock-modal-#{@instance.id}")
+                  true -> JS.push("save", value: %{mode: @form.mode}, target: @myself)
+                end
               }
               class="btn btn-primary settle w-full max-w-88"
-              disabled={@stopping? and @form.mode == :off}
+              disabled={@shut? or (@stopping? and @form.mode == :off)}
             >
               {button_words(@form, assigns)}
             </button>
           </form>
 
-          <hr class="my-6 border-base-content/30" />
-          <.schedule_details
-            instance={@instance}
-            now={@now}
-            timezone={@timezone}
-            level={@level + 1}
-            address={@schedule_address}
-          />
-          <p :if={@level == 2} class="mt-4">
+          <p :if={@level == 2} class="mt-6">
             <.link id="more-about" navigate={~p"/instances/#{@instance.id}"} class="link">
               History and tags
             </.link>
@@ -650,6 +718,99 @@ defmodule CloudSchedulerWeb.ManageComponent do
     </div>
     """
   end
+
+  attr :lock, :any, required: true
+  attr :on?, :boolean, required: true
+  attr :target, :any, required: true
+
+  # The same height whatever it says, so that locking moves nothing.
+  defp lock_box(assigns) do
+    ~H"""
+    <section
+      id="lock-box"
+      aria-label="Lock"
+      phx-hook=".KeepFocus"
+      class="grid items-center h-36 max-sm:h-56 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50"
+    >
+      <div class="flex max-sm:flex-wrap items-center gap-3">
+        <span class={[
+          "grid place-items-center size-11 shrink-0 rounded-lg border-2",
+          if(match?({:own, _}, @lock),
+            do: "border-primary bg-primary text-primary-content",
+            else: "border-base-content/50"
+          )
+        ]}>
+          <.icon
+            name={if @lock == :open, do: "hero-lock-open-solid", else: "hero-lock-closed-solid"}
+            class="size-6"
+          />
+        </span>
+        <div class="flex-1 max-sm:basis-[calc(100%-4rem)] min-w-0">
+          <p id="lock-title" class="font-bold wrap-anywhere">
+            {if @lock == :open, do: "Not locked", else: lock_title(@lock)}
+          </p>
+          <p aria-live="polite">{lock_words(@lock, @on?)}</p>
+        </div>
+        <%!-- Another ID for each, so that a double click doesn't undo itself. --%>
+        <button
+          :if={@lock == :open}
+          id="lock"
+          type="button"
+          phx-click="lock"
+          phx-target={@target}
+          disabled={!@on?}
+          class="btn btn-plain settle w-32 max-sm:ml-14"
+        >
+          <.icon name="hero-lock-closed-solid" class="size-5" /> Lock
+        </button>
+        <button
+          :if={match?({:own, _}, @lock)}
+          id="unlock"
+          type="button"
+          phx-click="unlock"
+          phx-target={@target}
+          class="btn btn-plain settle w-32 max-sm:ml-14"
+        >
+          <.icon name="hero-lock-open-solid" class="size-5" /> Unlock
+        </button>
+      </div>
+    </section>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".KeepFocus">
+      // Lock and Unlock take each other's place, and so the focus of whoever pressed one.
+      export default {
+        mounted() {
+          this.el.addEventListener("click", event => { this.pressed = event.target.closest("button") })
+        },
+        updated() {
+          if (!this.pressed || this.pressed.isConnected) return
+          this.pressed = null
+          if (document.activeElement === document.body)
+            this.el.querySelector("button")?.focus({preventScroll: true})
+        }
+      }
+    </script>
+    """
+  end
+
+  defp lock_words(:open, false), do: "You can lock it once it is running."
+
+  defp lock_words(:open, true),
+    do: "Anyone can change it. Lock it to stop other people changing it."
+
+  defp lock_words({:own, user}, _on?) do
+    "Only you or an admin can change it." <>
+      if(warned?(user), do: " Slack warns you before it stops.", else: "")
+  end
+
+  defp lock_words({:shut, holder}, _on?) do
+    "Only they or an admin can change it." <>
+      if(warned?(holder), do: " Slack warns them before it stops.", else: "")
+  end
+
+  defp lock_words({:admin, _holder}, _on?),
+    do: "You can change it because you are an admin. The app asks you first."
+
+  defp warned?(user), do: Settings.slack_bot_token() != nil and not DirectAdmin.email?(user.email)
 
   attr :said, :any, required: true, doc: "what happened, and what that means"
   attr :close, :string, required: true
@@ -706,6 +867,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
   attr :picked, :string, required: true
   attr :disabled, :boolean, default: false
   slot :title, required: true
+  slot :button
   slot :inner_block, required: true
 
   # A click anywhere in the row picks it: the label's `after` covers the row, and
@@ -714,10 +876,13 @@ defmodule CloudSchedulerWeb.ManageComponent do
     ~H"""
     <div class={
       [
-        "relative flex items-center gap-x-3 gap-y-1 px-3 py-2 rounded-lg border-2",
-        # Room for two lines of words, which can change while the page is open.
-        if(@value == "until", do: "flex-wrap", else: "min-h-18 max-sm:flex-wrap"),
-        @value == "follow" && "max-sm:min-h-28",
+        "choice relative flex items-center gap-x-3 gap-y-1 px-3 py-2 rounded-lg border-2",
+        case @value do
+          "until" -> "flex-wrap"
+          # Room for the longest words about a schedule, which can change by themselves.
+          "follow" -> "flex-wrap content-start h-38 max-sm:h-52 overflow-y-auto"
+          _other -> "min-h-18 max-sm:flex-wrap"
+        end,
         if(@value == @picked,
           do: "border-primary bg-primary/12",
           else: "border-base-content/50"
@@ -725,7 +890,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
       ]
     }>
       <label class={[
-        "flex items-center gap-3 w-46 shrink-0 after:absolute after:inset-0",
+        "flex items-center gap-3 min-h-11 shrink-0 after:absolute after:inset-0",
+        if(@value == "follow", do: "flex-1", else: "w-46"),
         !@disabled && "cursor-pointer after:cursor-pointer"
       ]}>
         <input
@@ -738,10 +904,12 @@ defmodule CloudSchedulerWeb.ManageComponent do
           class="radio radio-primary relative z-10"
         /> {render_slot(@title)}
       </label>
+      <div :if={@button != []} class="relative z-10">{render_slot(@button)}</div>
       <div class={[
-        "flex items-center gap-2 min-w-0",
+        "flex items-center gap-x-2 min-w-0",
         @value in ~w(hours until) && "relative z-10",
-        @value == "until" && "flex-wrap pl-9 sm:max-xl:pl-0"
+        @value == "until" && "flex-wrap gap-y-2 pl-9 sm:max-xl:pl-0",
+        @value == "follow" && "w-full flex-wrap pl-9"
       ]}>
         {render_slot(@inner_block)}
       </div>

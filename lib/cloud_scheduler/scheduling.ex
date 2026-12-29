@@ -20,6 +20,8 @@ defmodule CloudScheduler.Scheduling do
         post :extend, route: "/:instance_id/extend"
         post :follow_schedule, route: "/:instance_id/follow-schedule"
         post :stop, route: "/:instance_id/stop"
+        post :lock, route: "/:instance_id/lock"
+        post :unlock, route: "/:instance_id/unlock"
       end
 
       base_route "/instances", Schedule do
@@ -30,7 +32,7 @@ defmodule CloudScheduler.Scheduling do
       base_route "/schedules", Schedule do
         get :read
         patch :update
-        delete :destroy
+        delete :destroy, query_params: [:override_lock]
       end
     end
   end
@@ -53,6 +55,8 @@ defmodule CloudScheduler.Scheduling do
       define :extend_run, action: :extend, args: [:instance_id, :minutes]
       define :follow_schedule, args: [:instance_id]
       define :stop_run, action: :stop, args: [:instance_id]
+      define :lock_instance, action: :lock, args: [:instance_id]
+      define :unlock_instance, action: :unlock, args: [:instance_id]
       define :list_runs, action: :for_instance, args: [:instance_id]
       define :get_run, action: :read, get_by: [:id]
 
@@ -76,6 +80,7 @@ defmodule CloudScheduler.Scheduling do
       define :create_run, action: :create
       define :begin_due_stop, args: [:now]
       define :update_run, action: :update
+      define :lock_run, args: [:locked_by_id]
     end
   end
 end

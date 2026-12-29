@@ -1,6 +1,6 @@
 defmodule CloudSchedulerWeb.ScheduleComponent do
   @moduledoc """
-  Adds or edits one schedule, in the place of the instance's controls. SPEC.md,
+  Adds or edits one schedule, in the modal that shows them all. SPEC.md,
   section 8.
 
   Both kinds of schedule are always in view. The weekdays with their time and the
@@ -21,7 +21,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   @longest 366 * 24 * 60
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, message: nil, done?: false, form: nil)}
+  def mount(socket), do: {:ok, assign(socket, message: nil, done?: false, form: nil, asking: nil)}
 
   # What someone is typing stays, whatever happens meanwhile.
   @impl true
@@ -149,26 +149,53 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   # A second click on the button must not add a second schedule.
   def handle_event(_command, _params, %{assigns: %{done?: true}} = socket), do: {:noreply, socket}
 
-  def handle_event("save", _params, socket) do
-    with {:ok, attrs} <- attrs(socket.assigns.form, Clock.now()),
-         {:ok, _schedule} <- save(socket.assigns, attrs) do
-      {:noreply, go_back(socket)}
+  # A question takes the place of the editor, which keeps what was typed.
+  def handle_event("ask_remove", _params, socket),
+    do: {:noreply, assign(socket, :asking, :remove)}
+
+  def handle_event("back", _params, socket), do: {:noreply, assign(socket, :asking, nil)}
+
+  def handle_event("save", params, socket) do
+    socket = assign(socket, :asking, nil)
+
+    with {:ok, attrs} <- attrs(socket.assigns.form, Clock.now()) do
+      if must_ask?(socket.assigns, params),
+        do: {:noreply, assign(socket, :asking, :save)},
+        else: {:noreply, save(socket, Map.merge(attrs, override(params)))}
     else
-      {:error, message} when is_binary(message) -> {:noreply, assign(socket, :message, message)}
-      {:error, error} -> {:noreply, assign(socket, :message, explain(error, socket.assigns))}
+      {:error, message} -> {:noreply, assign(socket, :message, message)}
     end
   end
 
   # Someone else can have removed it a moment ago, and then there is nothing to do.
-  def handle_event("remove", _params, %{assigns: %{schedule: schedule}} = socket) do
-    with {:ok, schedule} <- Scheduling.get_schedule(schedule.id) do
-      Scheduling.delete_schedule!(schedule, actor: socket.assigns.current_user)
+  def handle_event("remove", params, %{assigns: %{schedule: schedule} = assigns} = socket) do
+    with {:ok, schedule} <- Scheduling.get_schedule(schedule.id),
+         {:error, error} <-
+           Scheduling.delete_schedule(schedule, override(params), actor: assigns.current_user) do
+      {:noreply, assign(socket, asking: nil, message: explain(error, assigns))}
+    else
+      _gone -> {:noreply, go_back(socket, "Removed.")}
     end
-
-    {:noreply, go_back(socket)}
   end
 
-  defp go_back(socket), do: socket |> assign(:done?, true) |> push_patch(to: socket.assigns.back)
+  defp must_ask?(%{instance: instance, current_user: user}, params),
+    do: match?({:admin, _}, lock(instance, user)) and params["override"] != true
+
+  # Only after a question that says who has locked it.
+  defp override(params), do: %{override_lock: params["override"] == true}
+
+  defp save(%{assigns: assigns} = socket, attrs) do
+    case store(assigns, attrs) do
+      {:ok, _} -> go_back(socket, if(assigns.schedule, do: "Saved.", else: "Added."))
+      {:error, error} -> assign(socket, :message, explain(error, assigns))
+    end
+  end
+
+  # The page hears it after it has changed its address.
+  defp go_back(socket, said) do
+    send(self(), {:schedule, said})
+    socket |> assign(:done?, true) |> push_patch(to: socket.assigns.list)
+  end
 
   # Once it has been removed, that stays the message.
   defp edit(%{assigns: %{done?: true}} = socket, form), do: assign(socket, :form, form)
@@ -272,13 +299,13 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
 
   defp shared(form), do: %{run_minutes: form.minutes, timezone: form.timezone}
 
-  defp save(%{schedule: nil} = assigns, attrs) do
+  defp store(%{schedule: nil} = assigns, attrs) do
     attrs
     |> Map.put(:instance_id, assigns.instance.id)
     |> Scheduling.create_schedule(actor: assigns.current_user)
   end
 
-  defp save(%{schedule: schedule, current_user: user}, attrs),
+  defp store(%{schedule: schedule, current_user: user}, attrs),
     do: Scheduling.update_schedule(schedule, attrs, actor: user)
 
   defp explain(error, %{schedule: schedule}) do
@@ -298,6 +325,9 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   end
 
   # Two lines: what it does, and what comes next.
+  defp sentences(%{lock: {:shut, holder}}),
+    do: {:wrong, "#{holder.email} has locked this instance, so you can't change its schedules."}
+
   defp sentences(%{message: message}) when message != nil, do: {:error, message}
 
   defp sentences(%{form: form, now: now, timezone: viewer}) do
@@ -337,8 +367,11 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, :lock, lock(assigns.instance, assigns.current_user))
+
     assigns =
       assign(assigns,
+        shut?: match?({:shut, _}, assigns.lock),
         name: assigns.instance.name || assigns.instance.external_id,
         sentences: sentences(assigns),
         new?: assigns.schedule_id == "new"
@@ -346,136 +379,205 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
 
     ~H"""
     <div data-schedule-editor>
-      <.dynamic_tag
-        tag_name={"h#{@level}"}
-        id="editor-heading"
-        tabindex="-1"
-        phx-mounted={JS.focus()}
-        class="text-2xl font-bold outline-none"
-      >
-        {if @new?, do: "Add a schedule", else: "Edit schedule"}
-      </.dynamic_tag>
-      <p class="mt-1 mb-6 wrap-anywhere">For {@name}</p>
+      <.question
+        :if={@asking}
+        asking={@asking}
+        name={@name}
+        lock={@lock}
+        description={@schedule && @schedule.description}
+        target={@myself}
+      />
+      <%!-- Behind a question it stays in the page, so that what was typed can't get lost. --%>
+      <div class={@asking && "hidden"}>
+        <h2
+          :if={!@asking}
+          id="editor-heading"
+          tabindex="-1"
+          autofocus
+          phx-mounted={JS.focus()}
+          class="text-2xl font-bold outline-none"
+        >
+          {if @new?, do: "Add a schedule", else: "Edit schedule"}
+        </h2>
+        <p class="mt-1 mb-4 wrap-anywhere">For {@name}</p>
 
-      <form id="schedule-form" phx-change="change" phx-target={@myself} phx-auto-recover="recover">
-        <input type="hidden" name="minutes" value={@form.minutes} />
-        <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
-        <button type="submit" disabled hidden></button>
-        <fieldset class="min-w-0 space-y-2">
-          <legend class="text-lg font-bold mb-3">When does it start?</legend>
+        <form
+          id="schedule-form"
+          phx-change="change"
+          phx-target={@myself}
+          phx-auto-recover="recover"
+          class="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
+        >
+          <input type="hidden" name="minutes" value={@form.minutes} />
+          <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
+          <button type="submit" disabled hidden></button>
+          <fieldset class="min-w-0 space-y-2">
+            <legend class="text-lg font-bold mb-3">When does it start?</legend>
 
-          <.kind value="once" picked={@form.kind} title="Once">
-            <div class="flex flex-wrap gap-x-4 gap-y-2">
-              <.labelled for="once-date" label="Day">
-                <input id="once-date" type="date" name="date" value={@form.date} class="input w-42" />
-              </.labelled>
-              <.labelled for="once-time" label="Start time">
-                <.time_field id="once-time" name="time" value={@form.time} />
-              </.labelled>
+            <.kind value="once" picked={@form.kind} title="Once">
+              <div class="flex flex-wrap gap-x-4 gap-y-2">
+                <.labelled for="once-date" label="Day">
+                  <input
+                    id="once-date"
+                    type="date"
+                    name="date"
+                    value={@form.date}
+                    class="input w-42"
+                  />
+                </.labelled>
+                <.labelled for="once-time" label="Start time">
+                  <.time_field id="once-time" name="time" value={@form.time} />
+                </.labelled>
+              </div>
+            </.kind>
+
+            <.kind value="repeating" picked={@form.kind} title="Repeating">
+              <div role="group" aria-label="Days" class="flex flex-wrap gap-1 mb-2">
+                <input type="hidden" name="days[]" value="" />
+                <label :for={day <- Cron.days()} class="day btn btn-plain px-0 w-12">
+                  <input type="checkbox" name="days[]" value={day} checked={day in @form.days} />
+                  {day}
+                </label>
+              </div>
+              <div class="flex flex-wrap gap-x-4 gap-y-2">
+                <.labelled for="day-time" label="Start time">
+                  <.time_field id="day-time" name="day_time" value={@form.day_time} />
+                </.labelled>
+                <.labelled for="cron" label="Or type a cron line">
+                  <input
+                    id="cron"
+                    type="text"
+                    name="cron"
+                    value={@form.cron}
+                    phx-debounce="300"
+                    autocomplete="off"
+                    spellcheck="false"
+                    class="input w-48 font-mono"
+                  />
+                </.labelled>
+              </div>
+            </.kind>
+          </fieldset>
+
+          <div class="space-y-4">
+            <div role="group" aria-labelledby="length-label">
+              <p id="length-label" class="mb-1">How long it stays on</p>
+              <div class="flex items-center gap-2">
+                <.length_stepper id="length" minutes={@form.minutes} target={@myself} />
+              </div>
             </div>
-          </.kind>
-
-          <.kind value="repeating" picked={@form.kind} title="Repeating">
-            <div role="group" aria-label="Days" class="flex flex-wrap gap-1 mb-2">
-              <input type="hidden" name="days[]" value="" />
-              <label :for={day <- Cron.days()} class="day btn btn-plain px-0 w-12">
-                <input type="checkbox" name="days[]" value={day} checked={day in @form.days} />
-                {day}
-              </label>
-            </div>
-            <div class="flex flex-wrap gap-x-4 gap-y-2">
-              <.labelled for="day-time" label="Start time">
-                <.time_field id="day-time" name="day_time" value={@form.day_time} />
+            <div>
+              <.labelled for="timezone" label="Time zone">
+                <select
+                  id="timezone"
+                  name="timezone"
+                  aria-describedby={@new? && "timezone-why"}
+                  class="select w-full max-w-68"
+                >
+                  <option
+                    :for={zone <- zones(@form, @schedule)}
+                    value={zone}
+                    selected={zone == @form.timezone}
+                  >
+                    {zone}
+                  </option>
+                </select>
               </.labelled>
-              <.labelled for="cron" label="Or type a cron line">
-                <input
-                  id="cron"
-                  type="text"
-                  name="cron"
-                  value={@form.cron}
-                  phx-debounce="300"
-                  autocomplete="off"
-                  spellcheck="false"
-                  class="input w-48 font-mono"
-                />
-              </.labelled>
+              <p :if={@new?} id="timezone-why" class="mt-2 wrap-anywhere">{@form.why}</p>
             </div>
-          </.kind>
-        </fieldset>
-
-        <div class="flex flex-wrap gap-x-6 gap-y-3 mt-5">
-          <div role="group" aria-labelledby="length-label">
-            <p id="length-label" class="mb-1">How long it stays on</p>
-            <div class="flex items-center gap-2">
-              <.length_stepper minutes={@form.minutes} target={@myself} />
+            <div
+              id="schedule-sentence"
+              role={if match?({:error, _}, @sentences), do: "alert"}
+              aria-live="polite"
+              class="h-30 overflow-y-auto wrap-anywhere"
+            >
+              <%= case @sentences do %>
+                <% {:ok, what, next} -> %>
+                  <p class="font-bold">{what}</p>
+                  <p>{next}</p>
+                <% {kind, message} -> %>
+                  <p class={["font-bold", kind == :error && "text-error"]}>{message}</p>
+              <% end %>
             </div>
           </div>
-          <.labelled for="timezone" label="Time zone">
-            <select
-              id="timezone"
-              name="timezone"
-              aria-describedby={@new? && "timezone-why"}
-              class="select w-52"
-            >
-              <option
-                :for={zone <- zones(@form, @schedule)}
-                value={zone}
-                selected={zone == @form.timezone}
-              >
-                {zone}
-              </option>
-            </select>
-          </.labelled>
+        </form>
+
+        <div class="flex flex-wrap gap-3 mt-4">
+          <button
+            id="save-schedule"
+            type="button"
+            phx-click="save"
+            phx-target={@myself}
+            disabled={@shut?}
+            class="btn btn-primary settle w-52"
+          >
+            {if @new?, do: "Add schedule", else: "Save schedule"}
+          </button>
+          <.link id="cancel-schedule" data-cancel patch={@back} class="btn btn-plain">Cancel</.link>
+          <button
+            :if={@schedule}
+            id="remove-schedule"
+            type="button"
+            phx-click="ask_remove"
+            phx-target={@myself}
+            disabled={@shut?}
+            class="btn btn-plain sm:ml-auto"
+          >
+            Remove schedule
+          </button>
         </div>
-        <p :if={@new?} id="timezone-why" class="mt-2 wrap-anywhere">{@form.why}</p>
-      </form>
+      </div>
+    </div>
+    """
+  end
 
-      <div
-        id="schedule-sentence"
-        role={if match?({:error, _}, @sentences), do: "alert"}
-        aria-live="polite"
-        class="h-28 pt-4 overflow-y-auto"
+  attr :asking, :atom, required: true
+  attr :name, :string, required: true
+  attr :lock, :any, required: true
+  attr :description, :string, required: true
+  attr :target, :any, required: true
+
+  defp question(assigns) do
+    ~H"""
+    <h2
+      id={"ask-#{@asking}-heading"}
+      tabindex="-1"
+      phx-mounted={JS.focus()}
+      class="text-2xl font-bold outline-none wrap-anywhere"
+    >
+      {if @asking == :remove, do: "Remove this schedule?", else: "Change #{@name} anyway?"}
+    </h2>
+    <p class="mt-3 wrap-anywhere">
+      {lock_warning(@lock)}
+      <%= if @asking == :remove do %>
+        {@description}. The instance keeps running if it is on now.
+      <% else %>
+        Its schedules can start it and move its stop time.
+      <% end %>
+    </p>
+    <div class="flex flex-wrap gap-3 mt-5">
+      <button
+        id="answer-yes"
+        type="button"
+        phx-click={
+          JS.push(to_string(@asking),
+            value: %{override: match?({:admin, _}, @lock)},
+            target: @target
+          )
+        }
+        class={["btn settle", if(@asking == :remove, do: "btn-error", else: "btn-primary")]}
       >
-        <%= case @sentences do %>
-          <% {:ok, what, next} -> %>
-            <p class="font-bold">{what}</p>
-            <p>{next}</p>
-          <% {kind, message} -> %>
-            <p class={["font-bold", kind == :error && "text-error"]}>{message}</p>
-        <% end %>
-      </div>
-
-      <div class="flex flex-wrap gap-3">
-        <button
-          id="save-schedule"
-          type="button"
-          phx-click="save"
-          phx-target={@myself}
-          class="btn btn-primary settle w-52"
-        >
-          {if @new?, do: "Add schedule", else: "Save schedule"}
-        </button>
-        <.link id="cancel-schedule" patch={@back} class="btn btn-plain">Cancel</.link>
-      </div>
-
-      <div :if={@schedule} class="mt-6 pt-6 border-t border-base-content/30">
-        <button
-          id="remove-schedule"
-          type="button"
-          phx-click={ask("remove-modal")}
-          class="btn btn-plain"
-        >
-          Remove schedule
-        </button>
-        <.confirm_modal
-          id="remove-modal"
-          title="Remove this schedule?"
-          confirm="Remove schedule"
-          on_confirm={JS.push("remove", target: @myself)}
-        >
-          {@schedule.description}. The instance keeps running if it is on now.
-        </.confirm_modal>
-      </div>
+        {if @asking == :remove, do: "Remove schedule", else: "Save schedule"}
+      </button>
+      <button
+        type="button"
+        data-cancel
+        phx-click="back"
+        phx-target={@target}
+        class="btn btn-plain settle"
+      >
+        Cancel
+      </button>
     </div>
     """
   end

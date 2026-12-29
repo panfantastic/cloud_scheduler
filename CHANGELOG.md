@@ -2,6 +2,20 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.9.0 (build 9, 29 December 2026)
+
+- **You can lock an instance while it is on**, so that nobody else can stop it, or change its
+  stop time or schedules. You are then the first to be warned on Slack before it stops. The
+  stop time still counts, and the lock is over when the instance stops.
+- The list shows every lock: solid blue with "You" for your own, and outlined with the name for
+  someone else's.
+- Admins can still change an instance that someone else has locked. They are first told who has.
+- **Follow the schedule** is now the last of the four choices, and its **Edit** button opens the
+  schedules in a window over the page. They are no longer at the bottom of the panel.
+- **A time picker** next to every time: two columns, hour and minute, that scroll by wheel, by
+  dragging, or with the arrow keys. You can still type any time.
+- The API can lock and unlock, and admins give `override_lock` to change a locked instance.
+
 ## 0.8.0 (build 8, 29 December 2026)
 
 - **Every usual word for yes in the tag counts as managed:** `true`, `t`, `yes`, `y`, `on` and

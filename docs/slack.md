@@ -113,13 +113,14 @@ token. It writes its warnings to its log.
 
 The scheduler tries these in order, and stops at the first that works:
 
-1. A direct message to the person who last started the instance or changed its stop time.
+1. A direct message to the person who has locked the instance, if anyone has.
+2. A direct message to the person who last started the instance or changed its stop time.
    Their email in the scheduler must be the same as in Slack. If it isn't, they can open
    **Your details** in the scheduler and type the other one, or their Slack member ID. The
    same page can send them a test message. Someone who connects
-   straight from an admin network has no email, so this one is skipped.
-2. The channel named in a tag on the instance.
-3. The default channel of its AWS account.
+   straight from an admin network has no email, so the first two skip them.
+3. The channel named in a tag on the instance.
+4. The default channel of its AWS account.
 
 You set the last two in the scheduler, on the **Accounts** page. Click **Edit** next to
 the account:

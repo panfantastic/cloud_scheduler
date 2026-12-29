@@ -31,6 +31,16 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
   defp ready(conn),
     do: conn |> assert_has("#editor-heading:focus") |> assert_has("#save-schedule")
 
+  # The only schedule, from the panel.
+  defp edit(conn),
+    do:
+      conn
+      |> click_link("#edit-schedules", "Edit")
+      |> click_link("#schedules a", "Edit")
+      |> ready()
+
+  defp more_hours(conn), do: in_modal(conn, &click_button(&1, "More hours"))
+  defp in_modal(conn, act), do: within(conn, "#schedules-modal", act)
   defp put(conn, selector, label, value), do: fill_in(conn, selector, label, with: value)
   defp saved, do: Scheduling.list_schedules!(seen("i-1").id)
 
@@ -45,18 +55,22 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       |> open("/")
       |> click_link("Manage i-1")
       |> assert_has("#choice-follow[disabled]")
-      |> assert_has("#manage", text: "Starts tomorrow at 09:00")
+      |> assert_has("#manage", text: "Weekdays, 09:00 to 12:00")
       |> assert_has("#manage", text: "Next start: tomorrow at 09:00")
       |> assert_has("#notice", text: "Turning it on now does not change the schedule.")
       |> within("#manage", &click_button(&1, "Turn on"))
       |> assert_has("#{@row} [data-role=stop]", text: "today at 18:00")
       |> assert_has("#{@row} [data-role=schedule]", text: "Scheduled: weekdays, 09:00 to 12:00")
       |> click_button("Back to the choices")
+      |> click_link("#edit-schedules", "Edit")
+      |> assert_has("#list-heading:focus", text: "Schedules for i-1")
       |> assert_has("#schedules", text: "Weekdays, 09:00 to 12:00")
       |> assert_has("#schedules", text: "Tomorrow at 09:00")
       |> assert_has("#schedules", text: "Europe/London")
       |> assert_has("#schedules", text: "0 9 * * 1-5")
       |> screenshot("s15_scheduled_and_ad_hoc.png")
+      |> click_link("Close")
+      |> assert_has("#edit-schedules:focus")
 
     tick_until("18:01")
     FakeClock.set(~U[2026-01-06 09:00:00Z])
@@ -96,7 +110,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     conn
     |> assert_has("#choice-follow[disabled]")
-    |> assert_has("#manage", text: "Starts tomorrow at 09:00")
+    |> assert_has("#manage", text: "Next start: tomorrow at 09:00")
   end
 
   test "S24 off the schedule: it no longer shows one, and starts by hand", %{conn: conn} do
@@ -105,16 +119,18 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     conn
     |> open("/")
     |> click_link("Manage i-1")
-    |> click_link("Edit")
-    |> ready()
+    |> edit()
     |> click_button("Remove schedule")
-    |> assert_has("dialog[open]", text: "Remove this schedule?")
+    |> assert_has("#ask-remove-heading:focus", text: "Remove this schedule?")
     |> assert_has("dialog[open]", text: "Weekdays, 09:00 to 12:00. The instance keeps running")
     |> screenshot("s24_remove_asked.png")
     |> within("dialog[open]", &click_button(&1, "Remove schedule"))
     |> assert_has("#schedules", text: "It starts only when someone starts it.")
+    |> assert_has("#said", text: "Removed.")
     |> assert_has(@row, text: "No schedule")
     |> screenshot("s24_off_the_schedule.png")
+    |> click_link("Close")
+    |> assert_has("#manage", text: "It starts only when someone starts it.")
     |> within("#manage", &click_button(&1, "Turn on"))
     |> assert_has("#{@row} [data-role=state]", text: "Running")
 
@@ -129,6 +145,8 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> open("/")
     |> assert_has("#{@row} [data-role=schedule]", text: "2 schedules, next tomorrow at 09:00")
     |> click_link("Manage i-1")
+    |> assert_has("#manage", text: "2 schedules, next tomorrow at 09:00")
+    |> click_link("#edit-schedules", "Edit")
     |> assert_has("#schedules", text: "Sat, 20:00 to 21:00")
     |> assert_has("#schedules a", text: "Edit", count: 2)
     |> assert_has("#schedules a", text: "Add a schedule")
@@ -140,18 +158,19 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     conn
     |> open("/instances/#{seen("i-1").id}")
-    |> assert_has("#schedules", text: "Weekdays, 09:00 to 12:00")
+    |> assert_has("#manage", text: "Weekdays, 09:00 to 12:00")
+    |> click_link("#edit-schedules", "Edit")
     |> assert_has("#schedules", text: "alex@example.com")
-    |> click_link("Edit")
+    |> click_link("#schedules a", "Edit")
     |> ready()
-    |> assert_has("h1", text: "Edit schedule")
-    |> assert_has("h2", text: "History")
+    |> assert_has("#editor-heading", text: "Edit schedule")
     |> assert_has("#kind-repeating:checked")
-    |> click_button("More hours")
-    |> click_button("More hours")
+    |> more_hours()
+    |> more_hours()
     |> assert_has("#schedule-sentence", text: "It will run weekdays, 09:00 to 13:00.")
     |> screenshot("s16_edit_schedule.png")
     |> click_button("Save schedule")
+    |> assert_has("#said", text: "Saved.")
     |> assert_has("#schedules", text: "Weekdays, 09:00 to 13:00")
     |> assert_has("#schedules", text: "sam@example.com")
     |> screenshot("s16_edited.png")
@@ -170,7 +189,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       |> assert_has("#schedule-sentence", text: "It will run once: tomorrow, 10:00 to 13:00.")
       |> screenshot("s36_add_once.png")
       |> click_button("Add schedule")
-      |> assert_has("#schedules h4", text: "Once")
+      |> assert_has("#schedules h3", text: "Once")
       |> assert_has("#schedules", text: "Tuesday 6 January, 10:00 to 13:00")
       |> refute_has("#schedules", text: "Cron")
       |> assert_has("#{@row} [data-role=schedule]", text: "Scheduled once: tomorrow at 10:00")
@@ -243,7 +262,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> assert_has("#schedule-sentence", text: "Next start: on Sun 1 Feb at 09:00.")
     |> refute_has(".day:has(:checked)")
     |> click_button("Add schedule")
-    |> assert_has("#schedules h4", text: "Repeating")
+    |> assert_has("#schedules h3", text: "Repeating")
     |> assert_has("#schedules", text: "At cron times 0 9 1 * * for 3 hours")
 
     assert [%{cron: "0 9 1 * *", start_at: nil, timezone: "Europe/London"}] = saved()
@@ -303,7 +322,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> assert_has("#schedule-sentence",
       text: "Next start: on Sat 10 Jan at 14:00 (Europe/London time)."
     )
-    |> click_button("Fewer hours")
+    |> in_modal(&click_button(&1, "Fewer hours"))
     |> assert_has("#schedule-sentence", text: "09:00 to 11:30.")
     |> click_button("Add schedule")
     |> assert_has("#schedules", text: "Sat, 09:00 to 11:30")
@@ -328,8 +347,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> evaluate(
       ~s|document.querySelector("#save-schedule").click(); document.querySelector("#save-schedule").click()|
     )
-    |> assert_has("#schedules h4", count: 1)
-    |> assert_has("#save")
+    |> assert_has("#schedules h3", count: 1)
 
     assert [_only_one] = saved()
     assert sent(:start) == []
@@ -342,9 +360,9 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> open("/instances/#{seen("i-1").id}?schedule=new")
     |> ready()
     |> click_link("Cancel")
-    |> click_link("Edit")
+    |> click_link("#schedules a", "Edit")
     |> ready()
-    |> click_button("More hours")
+    |> more_hours()
     |> click_link("Cancel")
     |> assert_has("#schedules", text: "Weekdays, 09:00 to 12:00")
     |> refute_has("#schedule-form")
@@ -354,7 +372,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
   test "S35 nothing moves: in the editor", %{conn: conn} do
     weekdays()
-    conn = conn |> open("/?manage=#{seen("i-1").id}") |> click_link("Edit") |> ready()
+    conn = conn |> open("/?manage=#{seen("i-1").id}") |> edit()
     before = places(conn)
     assert map_size(before) >= 16
 
@@ -364,7 +382,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
           &put(&1, "#cron", "Or type a cron line", "0 9 1 * *"),
           &put(&1, "#once-date", "Day", "2026-01-01"),
           &put(&1, "#once-date", "Day", "2026-12-30"),
-          &click_button(&1, "More hours"),
+          &more_hours(&1),
           &select(&1, "Time zone", option: "America/Argentina/Buenos_Aires"),
           fn conn ->
             FakeProvider.change_instance("i-1", state: :running)
@@ -388,7 +406,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
   test "what was typed survives a lost connection", %{conn: conn} do
     conn
     |> adding()
-    |> click_button("More hours")
+    |> more_hours()
     |> put("#once-date", "Day", "2026-01-20")
     |> put("#cron", "Or type a cron line", "0 7 * * 6")
     |> assert_has("#schedule-sentence", text: "It will run Sat, 07:00 to 10:30.")
@@ -410,7 +428,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       conn
       |> open("/?manage=#{seen("i-1").id}&schedule=#{schedule.id}")
       |> ready()
-      |> click_button("More hours")
+      |> more_hours()
 
     Scheduling.update_schedule!(schedule, %{cron: "0 10 * * *"}, actor: user("alex@example.com"))
 
@@ -436,7 +454,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> select("Time zone", option: "Europe/Oslo")
     |> assert_has("#schedule-sentence", text: "It will run once")
     |> select("Time zone", option: "Europe/London")
-    |> click_button("More hours")
+    |> more_hours()
     |> click_button("Save schedule")
     |> assert_has("#schedules", text: "Sunday 25 October, 01:30 to 05:00")
 
@@ -449,7 +467,132 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     end
   end
 
-  # Where every control is in the editor, and every instance in the list. The panel can
+  test "S65 schedules in a modal: one view at a time, and nothing beside it moves",
+       %{conn: conn} do
+    weekdays()
+    conn = conn |> open("/?manage=#{seen("i-1").id}") |> assert_has("#choice-follow[disabled]")
+
+    conn =
+      conn
+      |> click_link("#edit-schedules", "Edit")
+      |> assert_has("#list-heading:focus", text: "Schedules for i-1")
+      |> screenshot("s65_list.png")
+
+    panel = boxes(conn, "#manage button, #manage a, #manage input, [data-instance]")
+    [[x, y, width, _height]] = boxes(conn, "#schedules-modal")
+
+    # Clicking outside does nothing, and Escape does what Cancel or Close does.
+    conn
+    |> evaluate("document.querySelector('#schedules-modal').click()")
+    |> assert_has("dialog[open] #list-heading")
+    |> click_link("#schedules a", "Edit")
+    |> ready()
+    |> screenshot("s65_editor.png")
+
+    assert [[^x, ^y, ^width, _]] = boxes(conn, "#schedules-modal")
+
+    conn =
+      conn
+      |> click_button("Remove schedule")
+      |> assert_has("#ask-remove-heading:focus")
+      |> assert_has("dialog[open]", count: 1)
+
+    assert [[^x, ^y, ^width, _]] = boxes(conn, "#schedules-modal")
+
+    conn
+    |> press("#ask-remove-heading", "Escape")
+    |> assert_has("#editor-heading:focus")
+    |> press("#editor-heading", "Escape")
+    |> assert_has("#list-heading:focus")
+    |> press("#list-heading", "Escape")
+    |> refute_has("#schedules-modal")
+    |> assert_has("#edit-schedules:focus")
+
+    assert boxes(conn, "#manage button, #manage a, #manage input, [data-instance]") == panel
+    assert [_still_there] = saved()
+  end
+
+  test "S65 schedules in a modal: the first one opens the editor", %{conn: conn} do
+    conn =
+      conn
+      |> open("/?manage=#{seen("i-1").id}")
+      |> assert_has("#manage", text: "It starts only when someone starts it.")
+      |> click_link("Add a schedule")
+      |> ready()
+
+    # Two parts with one ID would get each other's changes.
+    assert_ids_once(conn)
+
+    conn
+    |> click_link("Cancel")
+    |> refute_has("#schedules-modal")
+    |> assert_has("#edit-schedules:focus")
+    |> click_link("Add a schedule")
+    |> ready()
+    |> click_button("Add schedule")
+    |> assert_has("#list-heading:focus")
+    |> assert_has("#said", text: "Added.")
+    |> click_link("Close")
+    |> assert_has("#manage", text: "Once: Tuesday 6 January, 09:00 to 12:00")
+    |> assert_has("#edit-schedules", text: "Edit")
+  end
+
+  test "S66 time picker: in the editor it changes the cron line, and saves nothing",
+       %{conn: conn} do
+    conn
+    |> adding()
+    |> click("#day-time-open")
+    |> assert_has("#day-time-picker [data-part=hour]:focus")
+    |> press("#day-time-picker [data-part=hour]", "ArrowDown")
+    |> assert_has("#cron[value='0 10 * * 1-5']")
+    |> press("#day-time-picker [data-part=minute]", "ArrowUp")
+    |> assert_has("#cron[value='59 10 * * 1-5']")
+    |> assert_has("#kind-repeating:checked")
+    |> assert_has("#schedule-sentence", text: "It will run weekdays, 10:59 to 13:59.")
+    |> screenshot("s66_editor.png")
+    # Escape closes the picker alone.
+    |> press("#day-time-picker [data-part=minute]", "Escape")
+    |> refute_has("#day-time-picker:popover-open")
+    |> assert_has("#day-time-open:focus")
+    |> assert_has("#editor-heading")
+
+    assert saved() == []
+  end
+
+  defp assert_ids_once(conn) do
+    test = self()
+
+    evaluate(
+      conn,
+      """
+      const ids = [...document.querySelectorAll("[id]")].map(el => el.id)
+      ids.filter((id, i) => ids.indexOf(id) !== i)
+      """,
+      &send(test, {:twice, &1})
+    )
+
+    assert_receive {:twice, []}
+  end
+
+  defp boxes(conn, selector) do
+    test = self()
+
+    evaluate(
+      conn,
+      """
+      [...document.querySelectorAll(#{inspect(selector)})]
+        .filter(el => el.checkVisibility())
+        .map(el => el.getBoundingClientRect())
+        .map(r => [r.x + scrollX, r.y + scrollY, r.width, r.height].map(Math.round))
+      """,
+      &send(test, {:boxes, &1})
+    )
+
+    assert_receive {:boxes, boxes}
+    boxes
+  end
+
+  # Where every control is in the editor, and every instance in the list. The modal can
   # scroll, so its own controls are measured from its heading.
   defp places(conn) do
     test = self()
@@ -458,8 +601,8 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       conn,
       """
       const top = document.querySelector("#editor-heading").getBoundingClientRect()
-      Object.fromEntries([...document.querySelectorAll("#manage input:not([type=hidden]), #manage button:not([hidden]), #manage a, #manage select, [data-instance]")]
-        .filter(el => !el.closest("dialog"))
+      Object.fromEntries([...document.querySelectorAll("#schedules-modal :is(input:not([type=hidden]), button:not([hidden]), a, select), [data-instance]")]
+        .filter(el => !el.closest("[popover]"))
         .map((el, i) => {
           const r = el.getBoundingClientRect()
           const from = el.dataset.instance ? {x: -scrollX, y: -scrollY} : top

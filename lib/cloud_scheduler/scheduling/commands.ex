@@ -4,7 +4,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   alias CloudScheduler.{Clock, Inventory, Repo, Scheduling, Settings}
   alias CloudScheduler.Inventory.Observer
   alias CloudScheduler.Operations.Delivery
-  alias CloudScheduler.Scheduling.Transitions
+  alias CloudScheduler.Scheduling.{Lock, Transitions}
 
   @not_running "This instance isn't running. Start it instead."
   @stop_sent "The stop has already been sent. If you still need the instance, start it again."
@@ -15,7 +15,7 @@ defmodule CloudScheduler.Scheduling.Commands do
       Observer.read(instance)
     end
 
-    command(args.instance_id, fn instance, run, now ->
+    command(args, user, fn instance, run, now ->
       with {:ok, stop} <- chosen_stop(args, now), do: start(instance, run, stop, now, user)
     end)
   end
@@ -51,7 +51,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   end
 
   def set_stop_time(args, user) do
-    command(args.instance_id, fn instance, run, now ->
+    command(args, user, fn instance, run, now ->
       with :ok <- can_adjust(run),
            {:ok, stop} when stop != nil <- chosen_stop(args, now) do
         {:ok, Transitions.adjust(run, instance, stop, now, user)}
@@ -63,7 +63,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   end
 
   def extend(args, user) do
-    command(args.instance_id, fn instance, run, now ->
+    command(args, user, fn instance, run, now ->
       with :ok <- can_adjust(run),
            {:at, stop_at} <- Transitions.stop_of(run) do
         # A stop that failed is in the past.
@@ -79,7 +79,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   end
 
   def follow_schedule(args, user) do
-    command(args.instance_id, fn instance, run, now ->
+    command(args, user, fn instance, run, now ->
       schedules = Scheduling.list_schedules!(instance.id, load: :under_way_until)
 
       with :ok <- can_adjust(run),
@@ -101,7 +101,7 @@ defmodule CloudScheduler.Scheduling.Commands do
   end
 
   def stop(args, user) do
-    command(args.instance_id, fn
+    command(args, user, fn
       _instance, nil, _now ->
         refuse(@not_running)
 
@@ -115,6 +115,38 @@ defmodule CloudScheduler.Scheduling.Commands do
     end)
   end
 
+  # An admin can change what someone else has locked, but not take the lock over or away.
+  def lock(args, user) do
+    own_lock(args, user, fn
+      _instance, run, _now when run == nil or run.status == :stopping ->
+        refuse("It can only be locked while it is on.")
+
+      _instance, run, _now ->
+        cond do
+          user == nil -> refuse("Only someone who is signed in can lock an instance.")
+          run.locked_by_id -> {:ok, run}
+          true -> Scheduling.lock_run(run, user.id, not_warned_yet(run, user))
+        end
+    end)
+  end
+
+  # If someone else has been warned, this user hasn't.
+  defp not_warned_yet(%{last_touched_by_id: id}, %{id: id}), do: %{}
+  defp not_warned_yet(_run, _user), do: %{warned_at: nil}
+
+  def unlock(args, user) do
+    own_lock(args, user, fn
+      _instance, nil, _now -> refuse(@not_running)
+      _instance, run, _now -> Scheduling.lock_run(run, nil)
+    end)
+  end
+
+  # Nothing is sent to AWS for a lock.
+  defp own_lock(args, user, decide) do
+    with {:ok, run} <- args |> Map.put(:override_lock, :never) |> decide(user, decide),
+         do: changed(run)
+  end
+
   defp never_sent?(%{status: :starting} = run) do
     Enum.all?(Transitions.open_actions(run), &(&1.attempts == 0))
   end
@@ -122,22 +154,29 @@ defmodule CloudScheduler.Scheduling.Commands do
   defp never_sent?(_run), do: false
 
   # Decides in one transaction, then sends whatever that calls for.
-  defp command(instance_id, decide) do
-    decided =
-      Repo.transact(fn ->
-        now = Clock.now()
-
-        with {:ok, instance} <- Inventory.get_instance(instance_id),
-             :ok <- can_control(instance) do
-          decide.(instance, open_run(instance, now), now)
-        end
-      end)
-
-    with {:ok, run} <- decided do
+  defp command(args, user, decide) do
+    with {:ok, run} <- decide(args, user, decide) do
       Delivery.send_for(run)
-      Inventory.broadcast_change()
-      Scheduling.get_run(run.id, load: [:last_touched_by_email])
+      changed(run)
     end
+  end
+
+  defp decide(args, user, decide) do
+    Repo.transact(fn ->
+      now = Clock.now()
+
+      with {:ok, instance} <- Inventory.get_instance(args.instance_id),
+           :ok <- can_control(instance),
+           run = open_run(instance, now),
+           :ok <- Lock.check(run, user, args[:override_lock]) do
+        decide.(instance, run, now)
+      end
+    end)
+  end
+
+  defp changed(run) do
+    Inventory.broadcast_change()
+    Scheduling.get_run(run.id, load: [:last_touched_by_email, :locked_by_email])
   end
 
   @doc "The open run. An instance can be on without one for a moment, such as after a dry run."
@@ -212,7 +251,5 @@ defmodule CloudScheduler.Scheduling.Commands do
     end
   end
 
-  defp refuse(message) do
-    {:error, Ash.Error.Action.InvalidArgument.exception(field: :instance_id, message: message)}
-  end
+  defp refuse(message), do: Lock.refuse(message)
 end

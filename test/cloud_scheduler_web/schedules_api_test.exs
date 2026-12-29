@@ -152,4 +152,32 @@ defmodule CloudSchedulerWeb.SchedulesApiTest do
 
     assert {200, %{"data" => []}} = request(ctx.conn, :get, path)
   end
+
+  test "S64 a lock: also in the API, for schedules and for the instance", ctx do
+    put_setting(:account_admin_emails, ["boss@example.com"])
+
+    {201, %{"data" => %{"id" => id}}} =
+      request(ctx.conn, :post, ctx.path <> "/schedules", attributes(@weekdays))
+
+    run = fn attributes -> %{data: %{attributes: attributes}} end
+    {201, _run} = request(ctx.conn, :post, ctx.path <> "/start", run.(%{}))
+    {201, locked} = request(ctx.conn, :post, ctx.path <> "/lock", run.(%{}))
+    assert locked["data"]["attributes"]["locked_by_email"] == "sam@example.com"
+
+    stop = &request(ctx.conn, :post, ctx.path <> "/extend", run.(&2), &1)
+    remove = &request(ctx.conn, :delete, "/api/schedules/#{id}#{&2}", nil, &1)
+
+    for email <- ["alex@example.com", "boss@example.com"] do
+      assert {400, %{"errors" => [%{"detail" => detail}]}} = stop.(email, %{minutes: 60})
+      assert detail =~ "sam@example.com has locked"
+      assert {400, _error} = remove.(email, "")
+    end
+
+    assert {400, _error} = stop.("alex@example.com", %{minutes: 60, override_lock: true})
+    assert {400, _error} = remove.("alex@example.com", "?override_lock=true")
+    assert {201, _run} = stop.("boss@example.com", %{minutes: 60, override_lock: true})
+    assert {200, _removed} = remove.("boss@example.com", "?override_lock=true")
+    assert {201, _run} = request(ctx.conn, :post, ctx.path <> "/unlock", run.(%{}))
+    assert {201, _run} = stop.("alex@example.com", %{minutes: 60})
+  end
 end

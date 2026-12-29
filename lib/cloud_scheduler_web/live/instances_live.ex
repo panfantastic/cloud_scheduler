@@ -3,6 +3,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   use CloudSchedulerWeb, :live_view
 
   import CloudSchedulerWeb.InstanceComponents
+  import CloudSchedulerWeb.SchedulesModal
 
   alias CloudScheduler.{Clock, Inventory, Settings}
   alias CloudScheduler.Inventory.Grouping
@@ -39,7 +40,8 @@ defmodule CloudSchedulerWeb.InstancesLive do
        params: params,
        filters: filters,
        manage: Viewer.id(params["manage"]),
-       schedule: Viewer.id(params["schedule"])
+       schedule: Viewer.id(params["schedule"]),
+       said: nil
      )
      |> load()}
   end
@@ -75,6 +77,9 @@ defmodule CloudSchedulerWeb.InstancesLive do
   @impl true
   def handle_info(news, socket) when news in [:inventory_changed, :minute],
     do: {:noreply, load(socket)}
+
+  # From the editor, which goes back to the list by itself.
+  def handle_info({:schedule, said}, socket), do: {:noreply, assign(socket, :said, said)}
 
   defp load(socket) do
     %{filters: filters} = socket.assigns
@@ -238,7 +243,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
         No instances to show.
       </p>
 
-      <div class="xl:grid xl:grid-cols-[minmax(0,1fr)_30rem] xl:gap-6">
+      <div class="xl:grid xl:grid-cols-[minmax(0,1fr)_30rem] xl:gap-4">
         <div id="instances" class="space-y-6">
           <section :for={{label, instances} <- @groups} data-group={label}>
             <h2 :if={label != ""} class="px-3 pb-2 text-lg font-bold">{label}</h2>
@@ -251,6 +256,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
                 tag_key={@tag_key}
                 now={@now}
                 timezone={@timezone}
+                current_user={@current_user}
               />
             </ul>
           </section>
@@ -263,19 +269,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
         >
           <p :if={!@managed} class="min-h-96">Choose Manage next to an instance to change it.</p>
           <.live_component
-            :if={@managed && @schedule}
-            module={CloudSchedulerWeb.ScheduleComponent}
-            id={"schedule-#{@managed.id}-#{@schedule}"}
-            schedule_id={@schedule}
-            instance={@managed}
-            current_user={@current_user}
-            now={@now}
-            timezone={@timezone}
-            level={2}
-            back={address(@filters, @managed.id)}
-          />
-          <.live_component
-            :if={@managed && !@schedule}
+            :if={@managed}
             module={ManageComponent}
             id={@managed.id}
             instance={@managed}
@@ -288,6 +282,16 @@ defmodule CloudSchedulerWeb.InstancesLive do
           />
         </aside>
       </div>
+      <.schedules_modal
+        :if={@managed && @schedule}
+        instance={@managed}
+        schedule={@schedule}
+        said={@said}
+        address={&address(@filters, @managed.id, &1)}
+        current_user={@current_user}
+        now={@now}
+        timezone={@timezone}
+      />
     </Layouts.app>
     """
   end
@@ -298,6 +302,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   attr :tag_key, :string, required: true
   attr :now, DateTime, required: true
   attr :timezone, :string, required: true
+  attr :current_user, :map, required: true
 
   defp row(assigns) do
     assigns = assign(assigns, :name, assigns.instance.name || assigns.instance.external_id)
@@ -330,6 +335,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
           <% end %>
         </p>
       </div>
+      <div data-part="lock"><.lock_label instance={@instance} user={@current_user} /></div>
       <%!-- The panel needs a wide screen. Elsewhere the instance has a page. --%>
       <div :if={controls?(@instance)} data-part="manage">
         <.link patch={@address} class="btn btn-plain max-xl:hidden">

@@ -3,6 +3,7 @@ defmodule CloudSchedulerWeb.InstanceLive do
   use CloudSchedulerWeb, :live_view
 
   import CloudSchedulerWeb.InstanceComponents
+  import CloudSchedulerWeb.SchedulesModal
 
   alias CloudScheduler.{Clock, Inventory, Scheduling, Settings}
   alias CloudSchedulerWeb.{Times, Viewer}
@@ -21,11 +22,17 @@ defmodule CloudSchedulerWeb.InstanceLive do
 
   @impl true
   def handle_params(params, _uri, socket),
-    do: {:noreply, assign(socket, :schedule, Viewer.id(params["schedule"]))}
+    do: {:noreply, assign(socket, schedule: Viewer.id(params["schedule"]), said: nil)}
 
   @impl true
   def handle_info(news, socket) when news in [:inventory_changed, :minute],
     do: {:noreply, load(socket)}
+
+  # From the editor, which goes back to the list by itself.
+  def handle_info({:schedule, said}, socket), do: {:noreply, assign(socket, :said, said)}
+
+  defp address(instance, nil), do: ~p"/instances/#{instance.id}"
+  defp address(instance, schedule), do: ~p"/instances/#{instance.id}?schedule=#{schedule}"
 
   defp load(socket) do
     instance =
@@ -52,21 +59,18 @@ defmodule CloudSchedulerWeb.InstanceLive do
       <.link navigate={~p"/"} class="link">All instances</.link>
       <.dry_run_note />
 
-      <section :if={@schedule} id="manage" class="max-w-4xl">
-        <.live_component
-          module={CloudSchedulerWeb.ScheduleComponent}
-          id={"schedule-#{@instance.id}-#{@schedule}"}
-          schedule_id={@schedule}
-          instance={@instance}
-          current_user={@current_user}
-          now={@now}
-          timezone={@timezone}
-          level={1}
-          back={~p"/instances/#{@instance.id}"}
-        />
-      </section>
+      <.schedules_modal
+        :if={@schedule}
+        instance={@instance}
+        schedule={@schedule}
+        said={@said}
+        address={&address(@instance, &1)}
+        current_user={@current_user}
+        now={@now}
+        timezone={@timezone}
+      />
 
-      <section :if={!@schedule and controls?(@instance)} id="manage" class="max-w-4xl">
+      <section :if={controls?(@instance)} id="manage" class="max-w-4xl">
         <.live_component
           module={CloudSchedulerWeb.ManageComponent}
           id={@instance.id}
@@ -75,11 +79,11 @@ defmodule CloudSchedulerWeb.InstanceLive do
           now={@now}
           timezone={@timezone}
           level={1}
-          schedule_address={&~p"/instances/#{@instance.id}?schedule=#{&1}"}
+          schedule_address={&address(@instance, &1)}
         />
       </section>
 
-      <section :if={!@schedule and !controls?(@instance)} class="space-y-4">
+      <section :if={!controls?(@instance)} class="space-y-4">
         <div
           data-instance={@instance.external_id}
           aria-disabled={!@instance.controllable && "true"}
@@ -94,12 +98,12 @@ defmodule CloudSchedulerWeb.InstanceLive do
               else: "is switched off"}, so the scheduler does nothing here.
           </p>
         </div>
-        <.schedule_details
+        <h2 class="text-lg font-bold">Schedules</h2>
+        <p>{schedules_words(@instance, @now, @timezone)}</p>
+        <.schedules_button
+          :if={@instance.schedules != []}
           instance={@instance}
-          now={@now}
-          timezone={@timezone}
-          level={2}
-          address={&~p"/instances/#{@instance.id}?schedule=#{&1}"}
+          address={&address(@instance, &1)}
         />
       </section>
 

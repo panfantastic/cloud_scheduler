@@ -14,6 +14,8 @@ defmodule CloudScheduler.Scheduling.Schedule do
   alias CloudScheduler.Inventory.ChangeNotifier
   alias CloudScheduler.Scheduling.Occurrence
 
+  @override "Admins can change an instance that someone else has locked, if this is true."
+
   json_api do
     type "schedule"
 
@@ -63,6 +65,8 @@ defmodule CloudScheduler.Scheduling.Schedule do
       notifiers [ChangeNotifier]
       change set_attribute(:instance_id, arg(:instance_id))
       change __MODULE__.LocalZone
+      argument :override_lock, :boolean, description: @override
+      change __MODULE__.Unlocked
       change __MODULE__.Saved
     end
 
@@ -70,6 +74,8 @@ defmodule CloudScheduler.Scheduling.Schedule do
       accept [:cron, :start_at, :timezone, :run_minutes]
       notifiers [ChangeNotifier]
       require_atomic? false
+      argument :override_lock, :boolean, description: @override
+      change __MODULE__.Unlocked
       change __MODULE__.Saved
     end
 
@@ -77,6 +83,8 @@ defmodule CloudScheduler.Scheduling.Schedule do
       primary? true
       notifiers [ChangeNotifier]
       require_atomic? false
+      argument :override_lock, :boolean, description: @override
+      change __MODULE__.Unlocked
     end
 
     destroy :expire do
@@ -181,6 +189,28 @@ defmodule CloudScheduler.Scheduling.Schedule do
       else
         _given -> changeset
       end
+    end
+  end
+
+  defmodule Unlocked do
+    @moduledoc "Refuses if someone else has locked the instance."
+    use Ash.Resource.Change
+
+    alias Ash.Changeset
+    alias CloudScheduler.Scheduling.Lock
+
+    # Done while writing, so that a lock set meanwhile counts.
+    @impl true
+    def change(changeset, _opts, context) do
+      Changeset.before_action(changeset, fn changeset ->
+        id = Changeset.get_attribute(changeset, :instance_id)
+        override? = Changeset.get_argument(changeset, :override_lock)
+
+        case Lock.check_instance(id, context.actor, override?) do
+          :ok -> changeset
+          {:error, error} -> Changeset.add_error(changeset, error)
+        end
+      end)
     end
   end
 

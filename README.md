@@ -4,12 +4,13 @@ A small web app that turns cloud instances on when people need them and off when
 don't, so that nobody pays for machines that run all night by accident. It works with
 Amazon EC2, across several AWS accounts.
 
-![The list of instances, with the panel that turns one on](docs/instances.png)
+![The list of instances, with the panel that manages one](docs/instances.png)
 
 - **Every start gets a stop time**, 3 hours later unless you choose something else. You can
   also keep an instance on with no stop time.
 - **Schedules** turn an instance on once, or again and again at set times.
 - **Slack warns someone 15 minutes before a stop**, with a link to extend it.
+- **Anyone can lock an instance while it is on**, so that only they or an admin can stop it.
 - **An EC2 tag decides what it may touch.** It never starts or stops an instance without
   the tag, even one that is already running.
 - **It starts in a dry run**, which only logs what it would do.

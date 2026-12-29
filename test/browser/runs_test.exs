@@ -952,7 +952,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
       |> save()
       |> assert_has("#{@row} [data-role=stop]", text: "today at 08:00")
       |> go_back()
-      |> assert_has("#schedules", text: "Every day, 09:00 to 12:00")
+      |> assert_has("#manage", text: "Every day, 09:00 to 12:00")
 
     FakeClock.set(~U[2026-01-06 12:45:00Z])
     Tick.run()

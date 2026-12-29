@@ -15,14 +15,20 @@ defmodule CloudScheduler.Scheduling.Warnings do
       now
       |> Scheduling.list_runs_to_warn!(
         DateTime.shift(now, minute: Settings.warn_minutes()),
-        [load: [:last_touched_by, :power_actions, instance: :account]] ++ Inventory.only(scope)
+        [load: [:locked_by, :last_touched_by, :power_actions, instance: :account]] ++
+          Inventory.only(scope)
       )
       |> Enum.filter(&set_in_time?/1)
       |> warn_all(now)
     end
   end
 
-  # Whoever sets a stop that near knows about it already.
+  # Whoever sets a stop that near knows about it already, but not someone else who has
+  # locked the instance.
+  defp set_in_time?(%{locked_by_id: holder, last_touched_by_id: setter})
+       when holder != nil and holder != setter,
+       do: true
+
   defp set_in_time?(run) do
     set_at =
       run.power_actions
@@ -82,7 +88,13 @@ defmodule CloudScheduler.Scheduling.Warnings do
     end
   end
 
-  defp targets(%{last_touched_by: user, instance: %{account: account, tags: tags}}) do
+  # Whoever locked it is the first to know.
+  defp targets(%{instance: %{account: account, tags: tags}} = run) do
+    people =
+      [run.locked_by, run.last_touched_by]
+      |> Enum.reject(&(&1 == nil or DirectAdmin.email?(&1.email)))
+      |> Enum.map(&{:user, &1.email})
+
     channels =
       [tags[account.slack_tag_key], account.default_slack_channel]
       |> Enum.map(&String.trim(&1 || ""))
@@ -90,9 +102,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
       |> Enum.uniq()
       |> Enum.map(&{:channel, &1})
 
-    if user && not DirectAdmin.email?(user.email),
-      do: [{:user, user.email} | channels],
-      else: channels
+    Enum.uniq(people) ++ channels
   end
 
   defp first_that_works([], _message),

@@ -11,12 +11,13 @@ More security hardening, from a second round of the penetration test.
   leave the message on the queue, so it came back for ever and stopped every other event.
   Anyone able to write to the queue could have done this. Such a message is now dropped with
   a warning, and a real problem (a database blip, say) is still left to try again.
-- **Live connections only from the app's own address.** The app now refuses a WebSocket whose
-  origin is another site, so a page somewhere else can't open a live connection to it.
+- **A second guard on live connections from another site.** The app's gate already refuses a
+  WebSocket whose origin is another site; it now also turns on the web framework's own origin
+  check, so the protection holds even if that gate is ever changed.
 - **The API pages an instance's runs**, at most 100 at a time, so a request can't ask for an
   instance's whole history at once.
-- **A limit on the account fields an admin types** (name, event queue name, Slack tag key and
-  default channel), so a mistake or a long paste can't fill the database.
+- **A limit on the account fields an admin types** (the name, the Slack tag key and the default
+  channel), so a mistake or a long paste can't fill the database.
 
 ## 0.17.0 (build 17, 29 December 2026)
 

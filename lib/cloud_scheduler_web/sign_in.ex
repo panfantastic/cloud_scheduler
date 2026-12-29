@@ -2,7 +2,7 @@ defmodule CloudSchedulerWeb.SignIn do
   @moduledoc """
   Signs people in from the email header that oauth2-proxy adds. A request without
   one gets a 401. Someone who connects straight from an admin network needs none, and
-  is known by their address.
+  is known by their address, or is the test user they chose. See `CloudSchedulerWeb.TestUsers`.
 
   `CloudSchedulerWeb.Gate` says which of the two a connection is.
 
@@ -16,7 +16,7 @@ defmodule CloudSchedulerWeb.SignIn do
 
   alias CloudScheduler.{Accounts, Settings}
   alias CloudScheduler.Accounts.DirectAdmin
-  alias CloudSchedulerWeb.Gate
+  alias CloudSchedulerWeb.{Gate, TestUsers}
   alias Phoenix.Component
   alias Phoenix.LiveView
 
@@ -25,16 +25,18 @@ defmodule CloudSchedulerWeb.SignIn do
 
   @impl Plug
   def call(conn, _opts) do
-    case sign_in(get_peer_data(conn), conn.req_headers) do
+    conn = fetch_session(conn)
+
+    case sign_in(get_peer_data(conn), conn.req_headers, get_session(conn)) do
       {:ok, user} -> conn |> assign(:current_user, user) |> Ash.PlugHelpers.set_actor(user)
       :error -> unauthorized(conn)
     end
   end
 
-  def on_mount(:default, _params, _session, socket) do
+  def on_mount(:default, _params, session, socket) do
     peer = LiveView.get_connect_info(socket, :peer_data)
 
-    case sign_in(peer, LiveView.get_connect_info(socket, :x_headers) || []) do
+    case sign_in(peer, LiveView.get_connect_info(socket, :x_headers) || [], session) do
       {:ok, user} -> {:cont, Component.assign(socket, :current_user, user)}
       # Loading the page again shows the error.
       :error -> {:halt, LiveView.redirect(socket, to: "/")}
@@ -51,8 +53,8 @@ defmodule CloudSchedulerWeb.SignIn do
     end
   end
 
-  defp sign_in(peer, headers) do
-    with {:ok, email} <- who(Gate.connection(peer, headers), headers),
+  defp sign_in(peer, headers, session) do
+    with {:ok, email} <- who(Gate.connection(peer, headers), headers, session),
          {:ok, user} <- Accounts.sign_in(email) do
       {:ok, user}
     else
@@ -62,10 +64,12 @@ defmodule CloudSchedulerWeb.SignIn do
     end
   end
 
-  defp who({:direct, address}, _headers), do: {:ok, DirectAdmin.email(address)}
-  defp who({:refused, _why}, _headers), do: :error
+  defp who({:direct, address}, _headers, session),
+    do: {:ok, TestUsers.chosen(session) || DirectAdmin.email(address)}
 
-  defp who(:proxy, headers) do
+  defp who({:refused, _why}, _headers, _session), do: :error
+
+  defp who(:proxy, headers, _session) do
     with {:ok, email} <- email(headers) do
       if DirectAdmin.email?(email), do: :error, else: {:ok, email}
     end

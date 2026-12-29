@@ -5,6 +5,8 @@ defmodule CloudSchedulerWeb.Layouts do
   """
   use CloudSchedulerWeb, :html
 
+  alias CloudSchedulerWeb.TestUsers
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -32,6 +34,7 @@ defmodule CloudSchedulerWeb.Layouts do
 
   def app(assigns) do
     ~H"""
+    <.test_users current_user={@current_user} />
     <header class="navbar flex-wrap gap-y-2 px-4 sm:px-6 lg:px-8 border-b border-base-300">
       <div class="flex-1 flex flex-wrap items-center gap-x-6">
         <span class="font-semibold">Instance scheduler</span>
@@ -65,6 +68,60 @@ defmodule CloudSchedulerWeb.Layouts do
     </main>
 
     <.flash_group flash={@flash} />
+    """
+  end
+
+  @doc "The strip of a test copy, and nothing in any other."
+  attr :current_user, :map, required: true
+
+  # Every button is always there, and before the text, so that switching moves none.
+  def test_users(assigns) do
+    assigns =
+      assign(assigns,
+        users: CloudScheduler.Settings.test_users(),
+        yourself?: TestUsers.yourself?(assigns.current_user)
+      )
+
+    ~H"""
+    <form
+      :if={@users != []}
+      id="test-users"
+      action={~p"/test-user"}
+      method="post"
+      class="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6 lg:px-8 border-b-2 border-warning bg-warning/20"
+    >
+      <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+      <b>Test copy</b>
+      <div role="group" aria-label="Act as" class="flex flex-wrap gap-2">
+        <.act_as email="" chosen?={@yourself?}>Yourself</.act_as>
+        <.act_as :for={email <- @users} email={email} chosen?={email == @current_user.email}>
+          {email}
+        </.act_as>
+      </div>
+      <p class="wrap-anywhere">
+        You are acting as <b>{if @yourself?, do: "yourself, an admin", else: @current_user.email}</b>.
+      </p>
+    </form>
+    """
+  end
+
+  attr :email, :string, required: true
+  attr :chosen?, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp act_as(assigns) do
+    ~H"""
+    <button
+      name="email"
+      value={@email}
+      aria-pressed={to_string(@chosen?)}
+      class={[
+        "btn border-2! font-bold! wrap-anywhere",
+        if(@chosen?, do: "btn-primary", else: "btn-plain")
+      ]}
+    >
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 

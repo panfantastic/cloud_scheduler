@@ -112,6 +112,34 @@ defmodule CloudScheduler.SettingsTest do
     assert :ok = Settings.validate!(Keyword.put(@valid, :minutes_for_testing, true), :prod)
   end
 
+  test "S69 test users: TEST_USERS has emails, and needs a network to connect from" do
+    settings = Keyword.merge(@valid, test_users: ["a@example.com"], api_local_addr_ranges: [])
+
+    for env <- [:prod, :dev] do
+      assert_raise RuntimeError, ~r/TEST_USERS.*API_LOCAL_ADDR_RANGES/s, fn ->
+        Settings.validate!(settings, env)
+      end
+    end
+
+    settings = Keyword.put(settings, :api_local_addr_ranges, ["192.0.2.0/24"])
+    assert :ok = Settings.validate!(settings, :prod)
+
+    for bad <- ["", "sam", "direct-admin@192.0.2.7", "a@example.com b@example.com"] do
+      assert_raise RuntimeError, ~r/TEST_USERS/, fn ->
+        Settings.validate!(Keyword.put(settings, :test_users, ["a@example.com", bad]), :prod)
+      end
+    end
+  end
+
+  test "S69 test users: a warning at start says that they are on" do
+    old = Application.get_env(:cloud_scheduler, :test_users)
+    on_exit(fn -> Application.put_env(:cloud_scheduler, :test_users, old) end)
+    Application.put_env(:cloud_scheduler, :test_users, [])
+    assert ExUnit.CaptureLog.capture_log(&Settings.warn/0) == ""
+    Application.put_env(:cloud_scheduler, :test_users, ["a@example.com"])
+    assert ExUnit.CaptureLog.capture_log(&Settings.warn/0) =~ "TEST_USERS is set"
+  end
+
   test "EVENT_QUEUE_ARNS has ARNs of SQS queues" do
     good = "arn:aws:sqs:eu-west-2:333333333333:scheduler"
 

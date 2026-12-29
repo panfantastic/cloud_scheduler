@@ -6,6 +6,7 @@ defmodule CloudScheduler.Application do
   @impl true
   def start(_type, _args) do
     CloudScheduler.Settings.validate!()
+    CloudScheduler.Settings.warn()
 
     children =
       [

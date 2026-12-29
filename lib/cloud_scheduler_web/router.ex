@@ -25,6 +25,7 @@ defmodule CloudSchedulerWeb.Router do
     live "/accounts/:id/events", EventsLive
     live "/settings", SettingsLive
     live "/me", MeLive
+    post "/test-user", TestUsers, :switch
   end
 
   scope "/api" do

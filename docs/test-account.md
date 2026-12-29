@@ -147,6 +147,22 @@ Then change two of them:
 - `API_LOCAL_ADDR_RANGES`: the address or network of the computer you use. Everyone in it
   can start and stop your test instances, so keep it small.
 
+### Try it as several people
+
+Add a line such as this to `settings.env`, to act as other people without a sign-in proxy:
+
+```
+TEST_USERS=ann@example.com,bob@example.com
+```
+
+Every page then has a strip at the top that says who you are acting as, with a button for
+each person and one for yourself. They aren't admins, unless you add them to
+`ACCOUNT_ADMIN_EMAILS`. To be two people at once, open the app in a private window too.
+
+This is only for a test copy. While it is set, nobody can sign in through oauth2-proxy.
+
+### Warnings and events
+
 Without `SLACK_BOT_TOKEN` there are no warnings before a stop. Without an event queue the
 scheduler asks AWS instead, so a change made outside it can take about 7 minutes to show.
 

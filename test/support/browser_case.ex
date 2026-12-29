@@ -17,6 +17,7 @@ defmodule CloudSchedulerWeb.BrowserCase do
       use CloudSchedulerWeb, :verified_routes
 
       import CloudScheduler.Factory
+      import CloudSchedulerWeb.BrowserCase, only: [choose_zone: 3]
 
       @moduletag :ui
     end
@@ -24,5 +25,17 @@ defmodule CloudSchedulerWeb.BrowserCase do
 
   setup do
     CloudScheduler.Fakes.reset()
+  end
+
+  @doc "Finds a time zone by typing its whole name, and chooses it."
+  def choose_zone(conn, box, zone) do
+    alias PhoenixTest.Playwright
+
+    conn
+    |> Playwright.click(box)
+    |> Playwright.type(box, zone)
+    |> Playwright.click("#{box}-list [role=option][data-zone='#{zone}']")
+    |> PhoenixTest.assert_has("#{box}[aria-expanded=false]")
+    |> PhoenixTest.assert_has(box, value: zone)
   end
 end

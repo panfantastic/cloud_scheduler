@@ -36,6 +36,42 @@ defmodule CloudSchedulerWeb.Browser.InstancesTest do
     |> refute_has(row("i-none"))
   end
 
+  test "S25 grouping: search by name or ID, and a filter for each tag", %{conn: conn} do
+    account()
+
+    cloud_instance("i-aaa",
+      tags: %{"Name" => "web-1", "environment" => "prod", "client" => "acme"}
+    )
+
+    cloud_instance("i-bbb",
+      tags: %{"Name" => "web-2", "environment" => "dev", "client" => "acme"}
+    )
+
+    cloud_instance("i-ccc",
+      tags: %{"Name" => "db-1", "environment" => "dev", "client" => "globex"}
+    )
+
+    Tick.start()
+
+    conn
+    |> visit("/")
+    |> assert_has("[data-phx-main].phx-connected")
+    |> assert_has("[data-instance]", count: 3)
+    |> type("#filters [type=search]", "WEB")
+    |> assert_has("[data-instance]", count: 2)
+    |> refute_has("[data-instance=i-ccc]")
+    |> select("Environment", option: "dev")
+    |> assert_has("[data-instance]", count: 1)
+    |> assert_has("[data-instance=i-bbb]")
+    |> screenshot("s25_search.png")
+    |> evaluate("document.querySelector('#filters [type=search]').select()")
+    |> type("#filters [type=search]", "i-c")
+    |> assert_has("[data-instance=i-ccc]")
+    |> assert_has("[data-instance]", count: 1)
+    |> select("Client", option: "acme")
+    |> refute_has("[data-instance]")
+  end
+
   test "S25 grouping: by environment then client, then by client alone", %{conn: conn} do
     account = account()
     cloud_instance("i-acme", tags: %{"environment" => "prod", "client" => "acme"})

@@ -42,6 +42,9 @@ defmodule CloudSchedulerWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
+  # Reads nothing yet, and is here because a session may hold a test user.
+  plug Plug.Session, @session_options
+
   # Before the router, so that no route can be added without it
   plug CloudSchedulerWeb.SignIn
 
@@ -52,6 +55,5 @@ defmodule CloudSchedulerWeb.Endpoint do
 
   plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
   plug CloudSchedulerWeb.Router
 end

@@ -9,6 +9,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   use CloudSchedulerWeb, :live_component
 
   import CloudSchedulerWeb.InstanceComponents
+  import CloudSchedulerWeb.ZoneField
 
   alias CloudScheduler.{Clock, Scheduling, Settings}
   alias CloudScheduler.Scheduling.{Cron, Occurrence, RegionZone}
@@ -468,20 +469,14 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
             </div>
             <div>
               <.labelled for="timezone" label="Time zone">
-                <select
+                <.zone_field
                   id="timezone"
                   name="timezone"
+                  value={@form.timezone}
+                  zones={zones(@form, @schedule)}
                   aria-describedby={@new? && "timezone-why"}
-                  class="select w-full max-w-68"
-                >
-                  <option
-                    :for={zone <- zones(@form, @schedule)}
-                    value={zone}
-                    selected={zone == @form.timezone}
-                  >
-                    {zone}
-                  </option>
-                </select>
+                  class="max-w-68"
+                />
               </.labelled>
               <p :if={@new?} id="timezone-why" class="mt-2 wrap-anywhere">{@form.why}</p>
             </div>

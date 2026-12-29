@@ -14,6 +14,9 @@ defmodule CloudSchedulerWeb.Gate do
 
   alias CloudScheduler.{Network, Settings}
 
+  @testing "This copy of the app is for testing only, because TEST_USERS is set, so nobody can " <>
+             "sign in. Whoever runs the app can unset it and start the app again."
+
   defmacro __before_compile__(_env) do
     quote do
       defoverridable call: 2
@@ -37,7 +40,7 @@ defmodule CloudSchedulerWeb.Gate do
     cond do
       # First, so that a proxy inside an admin network makes nobody an admin.
       Network.member?(ip, Settings.trusted_proxies()) ->
-        :proxy
+        if Settings.test_users() == [], do: :proxy, else: {:refused, @testing}
 
       not Network.member?(ip, Settings.api_local_addr_ranges()) ->
         {:refused,

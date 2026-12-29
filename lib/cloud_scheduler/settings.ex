@@ -4,6 +4,8 @@ defmodule CloudScheduler.Settings do
   alias CloudScheduler.Accounts.DirectAdmin
   alias CloudScheduler.Network
 
+  require Logger
+
   @build_env Mix.env()
 
   @at_least_1 [
@@ -60,7 +62,23 @@ defmodule CloudScheduler.Settings do
   @doc "Networks whose direct connections are admins."
   def api_local_addr_ranges, do: fetch!(:api_local_addr_ranges)
 
+  @doc "People whom someone on an admin network can act as. SPEC.md, section 7."
+  def test_users, do: Enum.map(fetch!(:test_users), &String.downcase/1)
+
   defp fetch!(key), do: Application.fetch_env!(:cloud_scheduler, key)
+
+  @doc "Says in the log what is on that should only be on in a test copy."
+  def warn do
+    if test_users() != [] do
+      Logger.warning(
+        "TEST_USERS is set, so this copy is for testing only. Everyone in " <>
+          "API_LOCAL_ADDR_RANGES can act as these people, and nobody can sign in " <>
+          "through the proxy. Unset it if this copy is for real use."
+      )
+    end
+
+    :ok
+  end
 
   def validate!, do: validate!(Application.get_all_env(:cloud_scheduler), @build_env)
 
@@ -106,6 +124,19 @@ defmodule CloudScheduler.Settings do
       raise "#{key |> to_string() |> String.upcase()} must be addresses or networks such as " <>
               "192.0.2.0/24, with commas between, and not one that means everyone. " <>
               "Got: #{inspect(text)}"
+    end
+
+    test_users = settings[:test_users] || []
+
+    for email <- test_users,
+        not (email =~ ~r/\A[^\s@,]+@[^\s@,]+\z/) or DirectAdmin.email?(email) do
+      raise "TEST_USERS must be email addresses, with commas between. Got: #{inspect(email)}"
+    end
+
+    if test_users != [] and settings[:api_local_addr_ranges] in [nil, []] do
+      raise "TEST_USERS is set, but it only works for people who connect straight from an " <>
+              "API_LOCAL_ADDR_RANGES network, and there is none. Unset TEST_USERS, or for a " <>
+              "test copy, set API_LOCAL_ADDR_RANGES too."
     end
 
     for {:default_timezone, zone} <- settings, not match?({:ok, _}, DateTime.now(zone)) do

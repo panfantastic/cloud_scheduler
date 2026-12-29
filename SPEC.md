@@ -334,6 +334,13 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   - What they do is recorded as `direct-admin@` and their address. The proxy can't sign anyone in with such a name. They get no direct message on Slack, so the instance's channel is warned. An instance they lock is locked by everyone at that address, and others see "Admin" in the list.
   - Websites that an admin visits must not be able to use that access. So a direct request must name the app by an IP address, a name without dots, or the host in `PUBLIC_URL`, and no request, live connection or change may come from another website. That last rule holds behind the proxy too.
   - The app speaks plain HTTP, so use this only on a network where nobody can listen in. A network can't tell people apart, so everyone in it is an admin.
+- **Test users.** `TEST_USERS` lists email addresses that someone on an admin network can act as, so that a test copy can be tried as several people without oauth2-proxy. It is empty by default. **[P]** The rules:
+  - It is only a setting in the environment. The app can't turn it on or change it, and doesn't start if it is set without `API_LOCAL_ADDR_RANGES`.
+  - **While it is set, nobody can sign in through the proxy.** Every request from `TRUSTED_PROXIES` gets a 403 that says why. So it can't stay on unnoticed where people really use the app. The log warns at every start too.
+  - Only a direct connection from an admin network can switch, and only to someone on the list, or back to the direct admin. Those people have full access already, so nobody gains any.
+  - The choice is in the browser's signed session, and counts only while the setting names that person. It covers pages, live connections and the API. Two people at once need two browsers, or a private window.
+  - A test user is an ordinary user, and an account admin only if `ACCOUNT_ADMIN_EMAILS` has them. What they do is recorded under their address.
+  - A strip at the top of every page, except the plain text of an error, says that this is a test copy and who one is acting as, with a button for each person. Switching opens the first page, and moves none of the buttons. A link or another website can't do it.
 - Use oauth2-proxy 7.15.2 or later. Earlier versions from 7.5.0 have an [authentication bypass](https://www.rapid7.com/db/vulnerabilities/cve-2026-40575/) when `--reverse-proxy` is combined with skip-auth rules.
 - In development only, a configured email stands in for the header. The production build must refuse to start with it set.
 - **[P]** Power actions start in `dry_run`: the app records what it would have done and changes nothing in AWS. Someone must set `POWER_ACTIONS=live`. A dry-run start or stop ends its run with reason `dry_run`. An instance left on then gets a new `external` run once the app notices it, so the log shows a would-be stop about every 3 hours.
@@ -410,6 +417,7 @@ Escape does what Cancel or Close does, and clicking outside does nothing, so not
 - **Once**, with a day and a start time, and **Repeating**, with a button for each weekday, a start time and the cron line. Both are always in view, and using a control selects its kind. A new schedule begins as Once, tomorrow at 09:00.
 - The weekdays with the start time and the cron line are two views of the same thing, and changing one updates the other. If the cron line can't be shown as weekdays and one time, those are empty.
 - How long it stays on, in steps of 30 minutes, and the time zone. Both kinds use these. A new schedule starts out with the local time zone of the instance's AWS region, or with the fallback time zone from the settings if the app doesn't know that region, and a line says why. The API does the same if it is given no time zone. A schedule that is saved keeps its own.
+- **[P]** The time zone is a box with a list. Typing part of a name, such as "syd" or "new york", leaves only the zones with that in their name, with those where a word begins with it first. Clicking one, or the arrow keys and Enter, chooses it. A whole name typed is chosen when leaving the box. Otherwise leaving it puts back the zone before, as Escape always does, and Escape closes the list and not the window. The list lies over the page and keeps its size, so nothing moves. The fallback time zone in the settings has the same box.
 - Two lines that say what will happen, such as "It will run weekdays, 09:00 to 12:00." and "Next start: tomorrow at 09:00." Mistakes are explained there, and nothing is saved until they are put right. If someone else changed the schedule meanwhile, that is said there too, and their change stays.
 - **Add schedule** or **Save schedule**, **Cancel**, and for a saved one **Remove schedule**, which asks first. The instance keeps running if it is on.
 
@@ -498,6 +506,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
+| `TEST_USERS` | None. Only for a test copy. Email addresses that direct admins can act as. While it is set, nobody can sign in through the proxy |
 | `DEFAULT_TIMEZONE` * | `Europe/London` |
 | `MINUTES_FOR_TESTING` | `false`. `true` offers minutes in place of hours in the Manage panel |
 | `DATABASE_PATH`, `SLACK_BOT_TOKEN`, `PUBLIC_URL` | None |
@@ -608,6 +617,8 @@ Database tests run one at a time, because SQLite allows one writer.
 | S65 schedules in a modal | Instances with and without schedules | Someone opens the schedules from "Follow the schedule", and adds, edits and removes one, or cancels | One view at a time in one modal, which says what was done. The panel is as it was, and focus is back on Edit | U |
 | S66 the time picker | Any time that can be chosen | Someone scrolls, drags, clicks, uses the arrow keys or types | The box and the cron line follow, going round at midnight. Nothing moves and nothing is saved. It fits a phone, above the box if there is no room below, or else beside it, and shorter if it fits nowhere | U |
 | S67 what a poll finds | Instances that the app knows, managed and not | Some are created, terminated, started or stopped in AWS without an event, and the app polls | The account's log has one line for each, which says that polling found it and what the app did. Starts and stops count for managed ones only. There is no line for what the app did itself, for what an event already showed, or for the first look at a region | D, U |
+| S68 finding a time zone | The schedule editor, and the settings | Someone types part of a time zone's name, and chooses one, or types what no name has, or leaves | The list has only the names with that text. Only a choice or a whole name changes the zone, and anything else puts back the one before. Nothing moves | U |
+| S69 test users | `TEST_USERS` names some people, or nobody | Someone on an admin network switches to one, and back, and others try to | Pages, live connections and the API act as that person, and every page says so. Nobody can become anyone else, or switch from elsewhere, and nobody can sign in through the proxy. With nobody named there is no strip, and an earlier choice no longer counts | A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -625,7 +636,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S67 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S69 |
 | 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

@@ -2,6 +2,15 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.11.0 (build 11, 29 December 2026)
+
+- **Find a time zone by typing part of its name**, such as "syd" or "new york", for a schedule
+  and for the fallback time zone in the settings. Only a time zone from the list can be chosen.
+- **Try a test copy as several people.** The new setting `TEST_USERS` lists email addresses
+  that you can switch between from a strip at the top of every page, without oauth2-proxy.
+  Only people in `API_LOCAL_ADDR_RANGES` can use it. While it is set, nobody can sign in
+  through oauth2-proxy, so it can't be left on where people really use the app.
+
 ## 0.10.0 (build 10, 29 December 2026)
 
 - **An account's event log also shows what polling finds:** new and terminated instances, and

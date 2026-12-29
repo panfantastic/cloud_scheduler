@@ -5,6 +5,8 @@ defmodule CloudSchedulerWeb.SettingsLive do
   """
   use CloudSchedulerWeb, :live_view
 
+  import CloudSchedulerWeb.ZoneField
+
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings"}}
 
   alias CloudScheduler.{Clock, Configuration, Inventory}
@@ -197,20 +199,14 @@ defmodule CloudSchedulerWeb.SettingsLive do
             used if the app doesn't know that region, and in warnings about instances without a
             schedule.
           </p>
-          <select
+          <.zone_field
             id="default_timezone"
             name="default_timezone"
+            value={@form.default_timezone}
+            zones={zones(@form)}
             aria-describedby="help-default_timezone error-default_timezone"
-            class="select w-72 mt-1"
-          >
-            <option
-              :for={zone <- zones(@form)}
-              value={zone}
-              selected={zone == @form.default_timezone}
-            >
-              {zone}
-            </option>
-          </select>
+            class="w-72 mt-1"
+          />
           <.wrong name={:default_timezone} error={@errors[:default_timezone]} />
         </div>
       </form>

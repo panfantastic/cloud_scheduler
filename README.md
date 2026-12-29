@@ -92,6 +92,7 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `LISTEN_IP` | Default `127.0.0.1`, so only this machine can connect. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | Default `127.0.0.1,::1`. The address of oauth2-proxy. The email header only counts from there |
 | `API_LOCAL_ADDR_RANGES` | Networks that can connect straight to the app as admins, with commas between. None by default |
+| `TEST_USERS` | Only for [a test copy](docs/test-account.md#try-it-as-several-people). Email addresses, with commas between, that people in `API_LOCAL_ADDR_RANGES` can act as. While it is set, nobody can sign in through oauth2-proxy |
 | `PORT` | Default 4000 |
 | `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
 | `MANAGED_TAG_VALUES` | Default `true,t,yes,y,on,1`. Case doesn't matter. With any other value, or none, the app leaves the instance alone |

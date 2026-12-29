@@ -49,7 +49,8 @@ if config_env() != :test do
         {"EVENT_QUEUE_ARNS", :event_queue_arns},
         {"ACCOUNT_ADMIN_EMAILS", :account_admin_emails},
         {"TRUSTED_PROXIES", :trusted_proxies},
-        {"API_LOCAL_ADDR_RANGES", :api_local_addr_ranges}
+        {"API_LOCAL_ADDR_RANGES", :api_local_addr_ranges},
+        {"TEST_USERS", :test_users}
       ],
       value = System.get_env(name) do
     config :cloud_scheduler, [

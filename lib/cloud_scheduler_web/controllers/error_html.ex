@@ -14,6 +14,7 @@ defmodule CloudSchedulerWeb.ErrorHTML do
         <link rel="stylesheet" href={~p"/assets/css/app.css"} />
       </head>
       <body>
+        <Layouts.test_users :if={user = @conn.assigns[:current_user]} current_user={user} />
         <main class="max-w-xl mx-auto px-4 py-16 space-y-4">
           <h1 class="text-2xl font-semibold">Only some people can see accounts and settings</h1>
           <p>

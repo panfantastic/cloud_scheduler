@@ -317,7 +317,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     conn
     |> assert_has("#schedule-sentence", text: "Choose at least one day, or type a cron line.")
     |> check("Sat", exact: true)
-    |> select("Time zone", option: "America/New_York")
+    |> choose_zone("#timezone", "America/New_York")
     |> assert_has("#schedule-sentence", text: "It will run Sat, 09:00 to 12:00.")
     |> assert_has("#schedule-sentence",
       text: "Next start: on Sat 10 Jan at 14:00 (Europe/London time)."
@@ -383,7 +383,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
           &put(&1, "#once-date", "Day", "2026-01-01"),
           &put(&1, "#once-date", "Day", "2026-12-30"),
           &more_hours(&1),
-          &select(&1, "Time zone", option: "America/Argentina/Buenos_Aires"),
+          &choose_zone(&1, "#timezone", "America/Argentina/Buenos_Aires"),
           fn conn ->
             FakeProvider.change_instance("i-1", state: :running)
             event_arrives("i-1", region: "eu-west-2")
@@ -451,9 +451,9 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     conn
     |> open("/?manage=#{seen("i-1").id}&schedule=#{schedule.id}")
     |> ready()
-    |> select("Time zone", option: "Europe/Oslo")
+    |> choose_zone("#timezone", "Europe/Oslo")
     |> assert_has("#schedule-sentence", text: "It will run once")
-    |> select("Time zone", option: "Europe/London")
+    |> choose_zone("#timezone", "Europe/London")
     |> more_hours()
     |> click_button("Save schedule")
     |> assert_has("#schedules", text: "Sunday 25 October, 01:30 to 05:00")
@@ -628,18 +628,18 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     conn =
       conn
       |> add.("i-1")
-      |> assert_has("#timezone:has(option[value='Europe/London']:checked)")
+      |> assert_has("#timezone", value: "Europe/London")
       |> assert_has("#timezone-why",
         text: "Europe/London is suggested because this instance is in eu-west-2."
       )
       |> add.("i-2")
-      |> assert_has("#timezone:has(option[value='Australia/Sydney']:checked)")
+      |> assert_has("#timezone", value: "Australia/Sydney")
       |> assert_has("#timezone-why",
         text: "Australia/Sydney is suggested because this instance is in ap-southeast-2."
       )
       |> screenshot("s59_sydney.png")
       |> add.("i-3")
-      |> assert_has("#timezone:has(option[value='Asia/Tokyo']:checked)")
+      |> assert_has("#timezone", value: "Asia/Tokyo")
       |> assert_has("#timezone-why", text: "The app doesn't know the local time in xx-moon-1.")
       |> add.("i-2")
 
@@ -647,13 +647,13 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     conn =
       conn
-      |> select("Time zone", option: "Europe/London")
-      |> assert_has("#timezone:has(option[value='Europe/London']:checked)")
+      |> choose_zone("#timezone", "Europe/London")
+      |> assert_has("#timezone", value: "Europe/London")
 
     assert places(conn) == before
 
     conn
-    |> select("Time zone", option: "Australia/Sydney")
+    |> choose_zone("#timezone", "Australia/Sydney")
     |> click_button("Add schedule")
     |> assert_has("#schedules", text: "Australia/Sydney")
 
@@ -667,7 +667,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     conn
     |> open("/?manage=#{seen("i-2").id}&schedule=#{schedule.id}")
     |> ready()
-    |> assert_has("#timezone:has(option[value='America/New_York']:checked)")
+    |> assert_has("#timezone", value: "America/New_York")
     |> refute_has("#timezone-why")
   end
 

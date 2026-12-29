@@ -19,6 +19,13 @@ if config_env() == :dev and File.exists?(local_env) do
   end
 end
 
+whole_number = fn name, value ->
+  case value |> String.trim() |> Integer.parse() do
+    {number, ""} -> number
+    _ -> raise "#{name} must be a whole number. Got: #{inspect(value)}"
+  end
+end
+
 if config_env() != :test do
   # By default only this machine can connect.
   listen_ip = System.get_env("LISTEN_IP", "127.0.0.1")
@@ -30,7 +37,7 @@ if config_env() != :test do
     end
 
   config :cloud_scheduler, CloudSchedulerWeb.Endpoint,
-    http: [ip: ip, port: String.to_integer(System.get_env("PORT", "4000"))]
+    http: [ip: ip, port: whole_number.("PORT", System.get_env("PORT", "4000"))]
 
   if header = System.get_env("AUTH_EMAIL_HEADER") do
     config :cloud_scheduler, auth_email_header: String.downcase(header)
@@ -68,7 +75,7 @@ if config_env() != :test do
         {"EVENT_LOG_DAYS", :event_log_days}
       ],
       value = System.get_env(name) do
-    config :cloud_scheduler, [{key, String.to_integer(value)}]
+    config :cloud_scheduler, [{key, whole_number.(name, value)}]
   end
 
   if value = System.get_env("MINUTES_FOR_TESTING") do

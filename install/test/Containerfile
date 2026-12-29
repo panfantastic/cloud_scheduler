@@ -1,0 +1,9 @@
+# A throwaway server for run.sh: Debian with systemd, and what a small server has.
+ARG DEBIAN
+FROM docker.io/library/debian:${DEBIAN}
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+    ca-certificates curl dbus make openssl procps sqlite3 sudo systemd systemd-sysv \
+  && useradd --create-home someone
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

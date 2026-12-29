@@ -1,20 +1,21 @@
 #!/bin/sh
 # Installs the system packages listed in requirements.yml, on Ubuntu or Debian.
 #
-#   bin/install-requirements run|develop [--dry-run]
+#   bin/install-requirements run|develop|release [--dry-run]
 #
 # apt shows what it will add and asks first. With --dry-run nothing is installed.
 set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "Usage: bin/install-requirements run|develop [--dry-run]" >&2
+  echo "Usage: bin/install-requirements run|develop|release [--dry-run]" >&2
   exit 2
 }
 
 case "${1:-}" in
   run) groups="run" ;;
   develop) groups="run develop" ;;
+  release) groups="run develop release" ;;
   *) usage ;;
 esac
 
@@ -49,7 +50,7 @@ else
   $sudo apt-get install --no-install-recommends $packages
 fi
 
-[ "$1" = develop ] || exit 0
+[ "$1" != run ] || exit 0
 
 # The first two parts of a version have to match .tool-versions.
 short() { echo "$1" | sed 's/^v//' | cut -d. -f"$2"; }

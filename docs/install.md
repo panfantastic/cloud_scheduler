@@ -1,0 +1,171 @@
+# Install it on a server
+
+This puts the scheduler on a Debian server as a service: one file to copy, and `make` for
+everything after that. It is for Debian 12 or 13, on the kind of processor that the release
+was built on. Its name says which, such as `amd64`.
+
+The server needs nothing else first. The release has its own Erlang, and the installer adds
+the few system packages that it uses. Only `make` has to be there.
+
+| Where | What |
+|---|---|
+| `/etc/cloud_scheduler.env` | The settings. Only root can read them, and nothing ever overwrites them |
+| `/var/lib/cloud_scheduler` | The database. The scheduler can write here and nowhere else |
+| `/var/backups/cloud_scheduler` | Backups of the database, which only root can read |
+| `/opt/cloud_scheduler` | The last few versions, and a link to the one in use |
+
+## 1. Make the release
+
+On your own machine, in a clone of this project with everything committed:
+
+```
+bin/install-requirements release
+make release
+```
+
+That runs every check and test, builds the release inside Debian 12 with Podman or Docker,
+and leaves two files in `tmp/release`: the release, and its checksum. Copy both to the
+server:
+
+```
+scp tmp/release/cloud_scheduler-0.19.0-debian-amd64.tar.gz* you@server:
+```
+
+## 2. Install it
+
+On the server:
+
+```
+sudo apt-get install make
+sha256sum --check cloud_scheduler-0.19.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.19.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.19.0-debian-amd64
+sudo make install
+```
+
+It makes a user that nobody can sign in as, the folders, the service and the settings file,
+with a secret already in it. It doesn't start anything yet.
+
+## 3. Settings
+
+```
+sudo nano /etc/cloud_scheduler.env
+```
+
+The file explains each setting. Look at these now:
+
+- `PUBLIC_URL`: the address that people will open, such as `https://scheduler.example.com`.
+- `ACCOUNT_ADMIN_EMAILS`: your own email address, so that you can add AWS accounts.
+- `MANAGED_TAG_KEY`: the tag that you use in AWS.
+- `SLACK_BOT_TOKEN`: from [the Slack guide](slack.md).
+- `POWER_ACTIONS`: leave it at `dry_run` until you have looked around.
+
+Then start it:
+
+```
+sudo make start
+```
+
+It checks the settings first, and says what is wrong if something is. From then on it also
+starts when the server does. After any change to the settings: `sudo make restart`.
+
+## 4. Sign-in and HTTPS
+
+The scheduler has no login of its own. It only listens on this machine, and
+[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) in front of it signs people in:
+
+```
+browser, HTTPS -> nginx -> oauth2-proxy, port 4180 -> scheduler, port 4000
+```
+
+Two examples to start from are in `/opt/cloud_scheduler/current`:
+
+- **`oauth2-proxy.cfg`**, for `/etc/oauth2-proxy/oauth2-proxy.cfg`. Fill in your sign-in
+  service and who may come in. It has secrets, so let only root and the user that runs
+  oauth2-proxy read it: `sudo chown root:oauth2-proxy` and `sudo chmod 640`. Debian has no package for oauth2-proxy. Get version 7.15.6 or
+  later from [its releases](https://github.com/oauth2-proxy/oauth2-proxy/releases), which
+  also have an example of a systemd service.
+- **`nginx.conf`**, for `/etc/nginx/sites-available/cloud_scheduler`. Change the name and the
+  certificate, link it in `sites-enabled`, and run `sudo nginx -t`.
+
+**Anyone who can reach port 4000 can say they are anyone.** So keep `LISTEN_IP` at
+`127.0.0.1`, and don't let people you don't trust sign in to this server. If nginx and
+oauth2-proxy run on another machine, set `LISTEN_IP` to this server's address and
+`TRUSTED_PROXIES` to theirs, and let only them reach port 4000.
+
+## 5. Access to AWS
+
+On EC2, the scheduler uses the role that is attached to the server. The
+[live check](live-check.md)
+has the policies, and a list to go through before you change `POWER_ACTIONS` to `live`.
+
+## Every day
+
+Each of these works from any folder, with `sudo make -C /opt/cloud_scheduler/current` in
+place of `sudo make`.
+
+| Command | |
+|---|---|
+| `sudo make status` | What is running, and whether it is healthy. It fails if it isn't, so a monitor can use it |
+| `sudo make logs` | Follows the log |
+| `sudo make restart` | After a change to the settings. It checks them first, and most mistakes leave it running as it was |
+| `sudo make stop` | Off, also after the server starts again. **While it is off, nothing is stopped on time** |
+| `sudo make backup` | Copies the database, while the scheduler keeps running |
+| `sudo make backups` | Lists the backups |
+| `sudo make restore FROM=<name>` | Puts a backup back. It asks first, and backs up what is there now |
+
+A backup on the same server doesn't help if the server is lost, so copy them somewhere else
+too. The settings file isn't in them.
+
+For a backup every night, put this in `/etc/cron.d/cloud_scheduler`. They stay until you
+remove them:
+
+```
+30 3 * * * root make -s -C /opt/cloud_scheduler/current backup >/dev/null
+```
+
+A program on the server can also ask `http://127.0.0.1:4000/health`. It answers `ok` and the
+version, and only to the server itself.
+
+## Upgrade
+
+Copy the new release to the server and unpack it, as in part 2. Then, in its folder:
+
+```
+sudo make upgrade
+```
+
+It checks that the new version works on this server with your settings, while the old one
+still runs. Then it stops the scheduler, backs up the database, changes to the new version
+and waits until it is healthy. That usually takes less than a minute. A stop that was due
+meanwhile happens straight after.
+
+**If the new version doesn't work, it goes back by itself**, with the database as it was, and
+shows the end of the log. The same happens if you press Ctrl and C or lose the connection.
+
+## Go back
+
+If you find out later that you'd rather have the old version:
+
+```
+sudo make rollback
+```
+
+- If both versions use the same database, nothing is lost.
+- If the new one changed the database, the old one can't use it. Then the backup from just
+  before the upgrade goes back too, and **what people did since is lost**. It says so and
+  asks first.
+
+The last 3 versions stay on the server, and the last 5 backups that these commands made by
+themselves. A scheduler that was off stays off, whichever of them you run.
+
+## Remove it
+
+```
+sudo make -C /opt/cloud_scheduler/current stop
+sudo rm /etc/systemd/system/cloud_scheduler.service
+sudo systemctl daemon-reload
+```
+
+Then delete the four places in the table at the top, if you don't need them any more. The
+second and third have your data.

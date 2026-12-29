@@ -1,0 +1,38 @@
+# Builds the release on Debian 12, so that it runs on 12 and on later versions. The other
+# way round, the system's C library would be too old for it.
+#
+# The Erlang patch version is newer than the one in .tool-versions, because a release has its
+# own Erlang, which the server's updates don't reach. For a newer one, look at
+# https://hub.docker.com/r/hexpm/erlang/tags and change the tag and its digest.
+FROM docker.io/hexpm/erlang:27.3.4.21-debian-bookworm-20261218@sha256:4d40c30a30a9c1bad1ca0532505dbc142174efb8e09a79a9a169d34a40330472 AS build
+
+ENV LANG=C.UTF-8 MIX_ENV=prod
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends build-essential ca-certificates curl git unzip \
+  && rm -rf /var/lib/apt/lists/*
+
+# The same as in .tool-versions, which install/build.sh checks.
+ARG ELIXIR=1.18.3
+RUN curl -fsSL -o /tmp/elixir.zip \
+    https://github.com/elixir-lang/elixir/releases/download/v${ELIXIR}/elixir-otp-27.zip \
+  && echo "9ea6a5dc238bf9dcaaa2b6660c2bb2e36fd889004dde86d8a1c122cc68665476  /tmp/elixir.zip" \
+    | sha256sum --check \
+  && unzip -q /tmp/elixir.zip -d /opt/elixir \
+  && ln -s /opt/elixir/bin/* /usr/local/bin/ \
+  && rm /tmp/elixir.zip
+RUN mix local.hex --force && mix local.rebar --force
+
+WORKDIR /src
+# First only what the libraries need, so that a change to the app doesn't build them again.
+COPY mix.exs mix.lock ./
+COPY config config
+RUN mix deps.get --only prod --check-locked && mix deps.compile
+RUN mix assets.setup
+
+COPY . .
+RUN mix compile --warnings-as-errors && mix assets.deploy && mix release \
+  && mkdir /out && mv _build/prod/rel/cloud_scheduler /out/app \
+  && dpkg --print-architecture > /out/ARCH
+
+FROM scratch
+COPY --from=build /out /

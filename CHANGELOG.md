@@ -2,6 +2,17 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.19.0 (build 19, 29 December 2026)
+
+- **Install it with `make`.** `make release` tests the app and packs it into one file for a
+  Debian 12 or 13 server. There, `make install` sets up a service with its own user, and
+  `make status`, `logs`, `backup` and more look after it. See
+  [the guide](docs/install.md).
+- **`make upgrade` goes back by itself** if the new version doesn't work, with the database as
+  it was. `make rollback` goes back later, and says first if anything would be lost.
+- **`/health`** tells programs on the same machine whether the app works. Nobody else gets it.
+- Examples for nginx and oauth2-proxy.
+
 ## 0.18.0 (build 18, 29 December 2026)
 
 More security hardening, from a second round of the penetration test.

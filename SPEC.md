@@ -354,6 +354,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   - A test user is an ordinary user, and an account admin only if `ACCOUNT_ADMIN_EMAILS` has them. What they do is recorded under their address.
   - A strip at the top of every page, except the plain text of an error, says that this is a test copy and who one is acting as, with a button for each person. Switching opens the first page, and moves none of the buttons. A link or another website can't do it.
 - Use oauth2-proxy 7.15.2 or later. Earlier versions from 7.5.0 have an [authentication bypass](https://www.rapid7.com/db/vulnerabilities/cve-2026-40575/) when `--reverse-proxy` is combined with skip-auth rules.
+- **`GET /health`** says "ok" and the version, or a 503 if the database can't be read. It needs no sign-in, and only answers a connection from the machine that the app runs on, without a proxy's headers. For anyone else it is a page like any other, and doesn't exist.
 - In development only, a configured email stands in for the header. The production build must refuse to start with it set.
 - **[P]** Power actions start in `dry_run`: the app records what it would have done and changes nothing in AWS. Someone must set `POWER_ACTIONS=live`. A dry-run start or stop ends its run with reason `dry_run`. An instance left on then gets a new `external` run once the app notices it, so the log shows a would-be stop about every 3 hours.
 - **Accounts are only for the email addresses in `ACCOUNT_ADMIN_EMAILS`**, compared without regard to case. That covers viewing and editing. If the list is empty, nobody can open them. Changing the list means changing the setting and restarting the app.
@@ -555,6 +556,18 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `MINUTES_FOR_TESTING` | `false`. `true` offers minutes in place of hours in the Manage panel |
 | `DATABASE_PATH`, `SLACK_BOT_TOKEN`, `PUBLIC_URL` | None |
 
+### Installing [P]
+
+A release is one file for a Debian server, made by `make release` after every check and test has passed. It is built on Debian 12 so that it runs there and on 13, has its own Erlang, and has only what is committed. The guide is `docs/install.md`.
+
+- **On the server, `make` does everything**: `install`, `upgrade`, `rollback`, `start`, `stop`, `restart`, `check`, `status`, `logs`, `backup`, `backups` and `restore`. What goes wrong is said in words, with what to do.
+- The app runs as a systemd service with a user of its own. It starts with the machine and after a crash, however often. It can write only to `/var/lib/cloud_scheduler`, and can't change its own code or read its settings file.
+- Settings are in `/etc/cloud_scheduler.env`, which only root can read. Nothing overwrites them. They are checked before anything is stopped, so a mistake that can be seen beforehand doesn't turn the app off.
+- **An upgrade** first checks that the new version works on that machine with those settings, while the old one runs. Then it stops the app, backs up the database, changes the version, and waits until `/health` answers with the new one. If that takes over 2 minutes, or it keeps crashing, or it is interrupted, the old version comes back with the database from the backup.
+- **A rollback** keeps the database if both versions have the same migrations. If not, it puts back the one from just before the upgrade. That loses what people did since, so it says so and asks first. The newer database is backed up. After either, a scheduler that was off is still off.
+- **A backup** has the whole database. While the app runs, the database itself makes the copy, because its files change together. While it is off, all of `app.db*` is copied. Restoring removes the files of the other database first.
+- The last 3 versions and the last 5 automatic backups are kept. Backups that someone asked for are never removed. Root never follows or writes a file in the app's data folder as itself, because the app's user owns it.
+
 ## 11. Definition of done and build order
 
 Scenarios that test a **[P]** rule change if that rule does.
@@ -677,6 +690,10 @@ Database tests run one at a time, because SQLite allows one writer.
 | S81 no Slack channel | Accounts with and without a default channel | An admin opens Provider accounts | Only those without one have the notice, and none has it when there is no Slack | U |
 | S82 nearer than one's own time | Someone whose own time is 2 hours | They lock an instance that stops in 90 minutes, or set such a stop, or one nearer than the channel's time | Their message comes with the channel's. For the last there is none, and the panel says so without moving | D, U |
 | S83 off at the stop | A run whose stop passes while the app is off | It comes back a minute, half an hour or days later, also with Slack down, or after someone else stopped the instance | The stop is sent at once. If it is over a minute late, the channel and the lock's holder are told, and otherwise nobody is | D |
+| S84 health | The app, running or without its database | A program on the same machine, one elsewhere, and someone through the proxy ask for `/health` | Only the first gets an answer, with the version or a 503 | A |
+| S85 a backup | A database with changes that are only in its write-ahead log | A backup is made while the app has it open | The copy is one file with those changes. It never replaces another file | D |
+| S86 the settings | Settings with a mistake that the app would only notice later | They are checked | It says which one is wrong | D |
+| S87 installing | Throwaway machines with Debian 12 and 13 | Someone installs, upgrades, rolls back, backs up and restores, an upgrade breaks or is interrupted, the app crashes, and the machine restarts | It is as in section 10, and no data is lost but what a rollback or restore said | `make test-install` |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -697,6 +714,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76, S80 |
 | 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
+| Installing | One file for a server, and `make` there | S84 to S87 |
 
 ### Replacing an older scheduler
 

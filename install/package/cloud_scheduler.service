@@ -1,0 +1,61 @@
+# From the release, so an upgrade replaces it. To change something, use:
+#   sudo systemctl edit cloud_scheduler
+[Unit]
+Description=Instance scheduler
+After=network-online.target
+Wants=network-online.target
+# Keeps trying for ever: while it is off, nothing is stopped on time.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=cloud_scheduler
+Group=cloud_scheduler
+ExecStart=/opt/cloud_scheduler/current/app/bin/cloud_scheduler start
+Restart=always
+RestartSec=5
+
+Environment=PHX_SERVER=true
+Environment=DATABASE_PATH=/var/lib/cloud_scheduler/app.db
+Environment=HOME=/var/lib/cloud_scheduler
+Environment=LANG=C.UTF-8
+Environment=RELEASE_DISTRIBUTION=none
+Environment=RELEASE_TMP=/run/cloud_scheduler
+# A crash dump would have the Slack token in it.
+Environment=ERL_CRASH_DUMP_SECONDS=0
+EnvironmentFile=/etc/cloud_scheduler.env
+
+# The only places that it can write to.
+StateDirectory=cloud_scheduler
+StateDirectoryMode=0700
+RuntimeDirectory=cloud_scheduler
+RuntimeDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+# The rest of what it doesn't need. MemoryDenyWriteExecute is left out, because Erlang
+# makes machine code while it runs.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateDevices=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+LockPersonality=true
+RemoveIPC=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

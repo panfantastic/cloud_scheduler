@@ -16,6 +16,7 @@ mix test --only ui               # browser tests; screenshots go to tmp/screensh
 mix format
 mix ash.codegen add_thing        # make a migration after changing a resource
 mix ecto.migrate
+make package test-install        # after changing install/: pack it, and try it in Podman
 ```
 
 `TEST_PORT=4100 mix check` avoids clashing with another test run.

@@ -145,50 +145,17 @@ It runs on the Linux machine that has the role from part 2, which has to be an E
 instance. To try it from a machine outside AWS first, see
 [Run it with a test AWS account](test-account.md).
 
-### Build it
+### Put it on the server
 
-On a machine with the same kind of processor and the same Linux version, with the tools
-that the [README](../README.md) lists, run this in a fresh clone:
-
-```
-export MIX_ENV=prod
-mix deps.get --only prod
-mix assets.setup
-mix compile
-mix assets.deploy
-mix release
-tar -czf cloud_scheduler.tar.gz -C _build/prod/rel cloud_scheduler
-```
-
-Copy `cloud_scheduler.tar.gz` to the machine that will run it. That one doesn't need
-Erlang or Elixir, only a few system packages. They are the `run` part of
-[`requirements.yml`](../requirements.yml):
-
-```
-sudo apt-get install ca-certificates openssl libstdc++6 libtinfo6
-```
-
-### Unpack it
-
-```
-sudo useradd --system --shell /usr/sbin/nologin scheduler
-sudo tar -xzf cloud_scheduler.tar.gz -C /opt
-sudo chown -R scheduler: /opt/cloud_scheduler
-```
+Follow parts 1 and 2 of [the install guide](install.md), up to `sudo make install`. If other
+people will use this copy later, also do its part 4, which sets up sign-in. For the check
+alone you can connect straight, from a network that you choose.
 
 ### Settings
 
-Make `/etc/cloud_scheduler.env` readable by root only, because it has secrets:
+In `/etc/cloud_scheduler.env`, change or add these. Leave the others as they are:
 
 ```
-sudo install -m 600 /dev/null /etc/cloud_scheduler.env
-sudo nano /etc/cloud_scheduler.env
-```
-
-```
-PHX_SERVER=true
-DATABASE_PATH=/var/lib/cloud_scheduler/app.db
-SECRET_KEY_BASE=
 PUBLIC_URL=http://192.0.2.10:4000
 LISTEN_IP=0.0.0.0
 API_LOCAL_ADDR_RANGES=198.51.100.0/24
@@ -197,7 +164,6 @@ MANAGED_TAG_KEY=InstanceScheduler_Check
 SLACK_BOT_TOKEN=
 ```
 
-- `SECRET_KEY_BASE`: paste what `openssl rand -base64 48` prints.
 - `PUBLIC_URL`: the address you will open. The links in Slack use it.
 - `API_LOCAL_ADDR_RANGES`: the network you connect from. Everyone in it is an admin, so
   keep it small. The machine's security group must let the same network reach port 4000.
@@ -211,35 +177,13 @@ SLACK_BOT_TOKEN=
 
 ### Start it
 
-Make `/etc/systemd/system/cloud_scheduler.service`:
-
 ```
-[Unit]
-Description=Instance scheduler
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=scheduler
-EnvironmentFile=/etc/cloud_scheduler.env
-Environment=HOME=/var/lib/cloud_scheduler
-Environment=RELEASE_DISTRIBUTION=none
-StateDirectory=cloud_scheduler
-ExecStart=/opt/cloud_scheduler/bin/cloud_scheduler start
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```
-sudo systemctl daemon-reload
-sudo systemctl enable --now cloud_scheduler
-sudo journalctl -u cloud_scheduler -f
+sudo make -C /opt/cloud_scheduler/current start
+sudo make -C /opt/cloud_scheduler/current logs
 ```
 
 The last command shows the log. Keep it open in its own terminal for the rest of the
-check. If a setting is wrong, the scheduler doesn't start, and the log says which one.
+check. If a setting is wrong, the first command says which one, and doesn't start it.
 
 Open `PUBLIC_URL` in your browser.
 
@@ -322,7 +266,7 @@ From here the scheduler really starts and stops instances that have
 1. On **Instances**, without **Show unmanaged**, check that you see only `check-tagged`.
    Anything else listed there will be stopped too.
 2. In `/etc/cloud_scheduler.env`, change `POWER_ACTIONS=dry_run` to `POWER_ACTIONS=live`.
-3. Run `sudo systemctl restart cloud_scheduler`, and load the page again.
+3. Run `sudo make -C /opt/cloud_scheduler/current restart`, and load the page again.
 
 - [ ] The "Dry run" notice is gone.
 

@@ -29,10 +29,11 @@ networks that you choose.
 hasn't been used on a real AWS account yet, so follow the live check below before you
 trust it with anything that matters.
 
+- [Install it on a server](docs/install.md), with `make`, and upgrade it
 - [Set up Slack](docs/slack.md), for warnings before a stop
 - [Run it with a test AWS account](docs/test-account.md), the quickest way to see it work
   with real instances
-- [Live check](docs/live-check.md), to install it and try it on real AWS, starting in a dry run
+- [Live check](docs/live-check.md), to try it on real AWS, starting in a dry run
 - [`SPEC.md`](SPEC.md), what it does in every case, and why
 
 ## Try it
@@ -84,6 +85,11 @@ cd assets && npx playwright install-deps chromium-headless-shell
 ```
 
 ## Production settings
+
+`make release` packs a release for a Debian server, and the
+[install guide](docs/install.md) says how to use it. Its settings are in
+`/etc/cloud_scheduler.env`. The installer takes care of `DATABASE_PATH`, `PHX_SERVER` and
+`SECRET_KEY_BASE`.
 
 | Variable | |
 |---|---|

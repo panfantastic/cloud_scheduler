@@ -1,7 +1,8 @@
 # The system packages that the app needs, and why. To install them on Ubuntu or Debian:
 #
 #   bin/install-requirements run       # on a machine that only runs a built release
-#   bin/install-requirements develop   # to build, change or test the app
+#   bin/install-requirements develop   # to change or test the app
+#   bin/install-requirements release   # to do that, and make releases
 #
 # Erlang, Elixir and Node.js are in .tool-versions, and `mix setup` gets the libraries.
 # The script reads this file line by line, so keep to this layout.
@@ -15,8 +16,21 @@ run:
     why: Erlang needs it
   - name: libtinfo6
     why: Erlang needs it
+  - name: make
+    why: Runs the commands that install and look after it
+  - name: curl
+    why: Asks the app whether it is healthy
+  - name: dbus
+    why: Checks the settings and makes backups as the app's own user
 
 # On top of the ones above
 develop:
   - name: git
     why: Two libraries come straight from GitHub
+
+# On top of both. Docker works too, and then these aren't needed.
+release:
+  - name: podman
+    why: Builds the release on Debian 12, whatever this machine runs
+  - name: crun
+    why: Podman needs it

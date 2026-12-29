@@ -5,7 +5,8 @@ defmodule CloudSchedulerWeb.Gate do
   refused. SPEC.md, section 7.
 
   It wraps the whole endpoint, so nothing is served before it: no live connection,
-  static file, development tool or error page.
+  static file, development tool or error page. Only `CloudSchedulerWeb.Health` comes first,
+  and it only answers this machine.
   """
 
   import Plug.Conn
@@ -22,9 +23,13 @@ defmodule CloudSchedulerWeb.Gate do
       defoverridable call: 2
 
       def call(conn, opts) do
-        case CloudSchedulerWeb.Gate.check(conn) do
-          :ok -> super(conn, opts)
-          {:refused, why} -> CloudSchedulerWeb.Gate.refuse(conn, why)
+        if CloudSchedulerWeb.Health.asked?(conn) do
+          CloudSchedulerWeb.Health.answer(conn)
+        else
+          case CloudSchedulerWeb.Gate.check(conn) do
+            :ok -> super(conn, opts)
+            {:refused, why} -> CloudSchedulerWeb.Gate.refuse(conn, why)
+          end
         end
       end
     end
@@ -47,7 +52,7 @@ defmodule CloudSchedulerWeb.Gate do
          "You are connecting from #{address}, which may not use this app. " <>
            "If it should, ask support to add it."}
 
-      Enum.any?(headers, fn {name, _value} -> proxy_header?(name) end) ->
+      proxied?(headers) ->
         {:refused,
          "This came through a proxy at #{address}. If that is the sign-in proxy, " <>
            "add its address to TRUSTED_PROXIES."}
@@ -116,6 +121,9 @@ defmodule CloudSchedulerWeb.Gate do
 
   defp bare(host),
     do: host |> String.downcase() |> String.trim_leading("[") |> String.trim_trailing("]")
+
+  @doc "Whether a proxy has added headers of its own."
+  def proxied?(headers), do: Enum.any?(headers, fn {name, _value} -> proxy_header?(name) end)
 
   defp proxy_header?(name) do
     name in ["forwarded", "via", "x-real-ip", Settings.auth_email_header()] or

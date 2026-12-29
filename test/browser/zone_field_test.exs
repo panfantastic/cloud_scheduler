@@ -158,6 +158,9 @@ defmodule CloudSchedulerWeb.Browser.ZoneFieldTest do
   end
 
   test "S68 finding a time zone: in the settings too, with the mouse", %{conn: conn} do
+    # So that what is saved here is put back afterwards.
+    put_setting(:default_timezone, "Europe/London")
+
     conn
     |> visit("/settings")
     |> assert_has("[data-phx-main].phx-connected")

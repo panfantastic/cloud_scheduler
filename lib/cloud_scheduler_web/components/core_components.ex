@@ -199,6 +199,29 @@ defmodule CloudSchedulerWeb.CoreComponents do
     """
   end
 
+  @doc "A button that removes something: a trash icon, with words in a tooltip and for screen readers."
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :class, :any, default: nil
+  attr :rest, :global, include: ~w(disabled)
+
+  def trash_button(assigns) do
+    ~H"""
+    <%!-- To the left, because these are at the right edge, and the page mustn't get wider. --%>
+    <span class="tooltip tooltip-left" data-tip={@label}>
+      <button
+        id={@id}
+        type="button"
+        aria-label={@label}
+        class={["btn btn-plain btn-square", @class]}
+        {@rest}
+      >
+        <.icon name="hero-trash" class="size-6" />
+      </button>
+    </span>
+    """
+  end
+
   @doc "Opens a `confirm_modal/1`."
   def ask(id), do: JS.dispatch("confirm:open", to: "##{id}")
 

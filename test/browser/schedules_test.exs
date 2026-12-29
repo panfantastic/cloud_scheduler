@@ -99,7 +99,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       |> within("#manage", &choose(&1, "Follow the schedule", []))
       |> assert_has("#sentence", text: "It will stop today at 12:00.")
       |> screenshot("s34_follow_the_schedule.png")
-      |> click_button("Save stop time")
+      |> click_button("Save")
       |> assert_has("#{@row} [data-role=stop]", text: "today at 12:00")
       |> click_button("Back to the choices")
       |> assert_has("#choice-follow:checked")
@@ -120,6 +120,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> open("/")
     |> click_link("Manage i-1")
     |> edit()
+    |> assert_has("[data-tip='Remove schedule'] .hero-trash")
     |> click_button("Remove schedule")
     |> assert_has("#ask-remove-heading:focus", text: "Remove this schedule?")
     |> assert_has("dialog[open]", text: "Weekdays, 09:00 to 12:00. The instance keeps running")
@@ -220,15 +221,13 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> adding()
     |> put("#once-date", "Day", "2026-01-05")
     |> assert_has("#schedule-sentence", text: "That time has passed. Choose a later time.")
-    |> click_button("Add schedule")
-    |> assert_has("#schedule-sentence[role=alert]", text: "That time has passed.")
+    |> assert_has("#save-schedule[disabled]")
     |> screenshot("s37_refused.png")
     |> put("#once-date", "Day", "9999-12-31")
     |> assert_has("#schedule-sentence", text: "That day is too far away.")
     |> put("#once-date", "Day", "")
     |> assert_has("#schedule-sentence", text: "Choose a day and a start time.")
-    |> click_button("Add schedule")
-    |> assert_has("#save-schedule")
+    |> assert_has("#save-schedule[disabled]")
 
     assert saved() == []
   end
@@ -252,8 +251,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> put("#cron", "Or type a cron line", "15 10 * *")
     |> assert_has("#schedule-sentence", text: "five")
     |> assert_has(".day:has(:checked)", count: 2)
-    |> click_button("Add schedule")
-    |> assert_has("#schedule-sentence[role=alert]", text: "five")
+    |> assert_has("#save-schedule[disabled]")
     |> screenshot("s38_mistake.png")
     |> put("#cron", "Or type a cron line", "")
     |> assert_has("#schedule-sentence", text: "Type a cron line, or press a day.")
@@ -283,16 +281,14 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     |> put("#once-time", "Start time", "2:30 PM")
     |> assert_has("#schedule-sentence", text: "Type the time on a 24-hour clock, such as 14:30.")
     |> screenshot("s43_mistake.png")
-    |> click_button("Add schedule")
-    |> assert_has("#schedule-sentence[role=alert]", text: "24-hour clock")
+    |> assert_has("#save-schedule[disabled]")
     |> assert_has("#once-time", value: "2:30 PM")
     |> put("#day-time", "Start time", "25:00")
     |> assert_has("#kind-repeating:checked")
     |> assert_has("#schedule-sentence", text: "Type the time on a 24-hour clock, such as 14:30.")
     # Half typed: the cron line stays, but isn't saved.
     |> assert_has("#cron[value='0 9 * * 1-5']")
-    |> click_button("Add schedule")
-    |> assert_has("#schedule-sentence[role=alert]", text: "24-hour clock")
+    |> assert_has("#save-schedule[disabled]")
     |> tap(fn _conn -> assert saved() == [] end)
     |> put("#day-time", "Start time", "")
     |> assert_has("#schedule-sentence", text: "Choose a start time.")
@@ -353,6 +349,55 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
     assert sent(:start) == []
   end
 
+  test "S76 lit for a change: a schedule's Save", %{conn: conn} do
+    weekdays()
+
+    conn =
+      conn
+      |> open("/?manage=#{seen("i-1").id}")
+      |> edit()
+      |> assert_has("#save-schedule[disabled]", text: "Save schedule")
+      |> assert_has("#schedule-unsaved", text: "No changes to save.")
+      |> screenshot("s76_schedule.png")
+
+    before = places(conn)
+
+    conn =
+      conn
+      |> more_hours()
+      |> assert_has("#save-schedule:enabled")
+      |> refute_has("#schedule-unsaved", text: "No changes")
+
+    assert places(conn) == before
+
+    # The other kind is another schedule, and going back takes that away again.
+    conn
+    |> in_modal(&click_button(&1, "Fewer hours"))
+    |> assert_has("#save-schedule[disabled]")
+    |> choose("Once")
+    |> assert_has("#save-schedule:enabled")
+    |> choose("Repeating")
+    |> assert_has("#save-schedule[disabled]")
+    # The same time in other words is no change, and a mistake isn't "no changes".
+    |> put("#day-time", "Start time", "0900")
+    |> assert_has("#schedule-unsaved", text: "No changes to save.")
+    |> put("#day-time", "Start time", "25:00")
+    |> assert_has("#schedule-sentence", text: "24-hour clock")
+    |> refute_has("#schedule-unsaved", text: "No changes")
+    |> put("#day-time", "Start time", "09:00")
+    |> put("#cron", "Or type a cron line", "nonsense")
+    |> assert_has("#schedule-sentence", text: "The cron line")
+    |> assert_has("#save-schedule[disabled]")
+    |> open("/?manage=#{seen("i-1").id}&schedule=#{Ash.UUID.generate()}")
+    |> assert_has("#schedule-sentence", text: "Someone has removed this schedule.")
+    |> assert_has("#save-schedule[disabled]")
+    |> open("/?manage=#{seen("i-1").id}&schedule=new")
+    |> ready()
+    |> assert_has("#save-schedule:enabled", text: "Add schedule")
+    |> put("#once-date", "Day", "2026-01-01")
+    |> assert_has("#save-schedule[disabled]")
+  end
+
   test "Cancel changes nothing, and following a link saves nothing", %{conn: conn} do
     weekdays()
 
@@ -378,7 +423,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
 
     for change <- [
           &put(&1, "#cron", "Or type a cron line", "nonsense"),
-          &click_button(&1, "Save schedule"),
+          &assert_has(&1, "#save-schedule[disabled]"),
           &put(&1, "#cron", "Or type a cron line", "0 9 1 * *"),
           &put(&1, "#once-date", "Day", "2026-01-01"),
           &put(&1, "#once-date", "Day", "2026-12-30"),
@@ -678,6 +723,7 @@ defmodule CloudSchedulerWeb.Browser.SchedulesTest do
       conn
       |> open("/?manage=#{seen("i-1").id}&schedule=#{schedule.id}")
       |> ready()
+      |> more_hours()
 
     Scheduling.delete_schedule!(schedule)
     FakeClock.advance(minute: 1)

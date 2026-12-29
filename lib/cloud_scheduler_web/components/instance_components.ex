@@ -413,7 +413,10 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   attr :target, :any, required: true
   attr :unit, :string, default: "hours"
 
-  @doc "A length with a button on each side, which send `fewer_hours` and `more_hours`."
+  @doc """
+  A length with a button on each side, which send `fewer_hours` and `more_hours`. Less than
+  nothing is time to take off, which the words next to it say.
+  """
   def length_stepper(assigns) do
     ~H"""
     <button
@@ -427,7 +430,8 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       −
     </button>
     <span aria-live="polite" class="w-24 text-center font-bold">
-      {Times.length_words(@minutes)}
+      <span :if={@minutes < 0} class="sr-only">Subtract</span>
+      {if @minutes == 0, do: "0 #{@unit}", else: Times.length_words(abs(@minutes))}
     </span>
     <button
       id={"#{@id}-more"}

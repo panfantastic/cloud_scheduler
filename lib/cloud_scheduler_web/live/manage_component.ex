@@ -82,7 +82,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
       when command != "stop" or action == :stop,
       do: {:noreply, socket}
 
-  # The button sends the mode it was drawn in. A click meant for "Save stop time"
+  # The button sends the mode it was drawn in. A click meant for "Save"
   # must not turn the instance on, and the other way round.
   def handle_event("save", %{"mode" => drawn} = params, socket) do
     assigns = socket.assigns
@@ -97,7 +97,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
       # It was set to keep on a moment ago, so the question wasn't asked.
       ends_keep_on?(form, assigns.instance) and params["asked"] != true ->
-        message = "Someone has just set it to keep on. Press Save stop time again."
+        message = "Someone has just set it to keep on. Press Save again."
         {:noreply, assign(socket, :message, {:error, message})}
 
       true ->
@@ -141,8 +141,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
           command(form, target, assigns.instance, %{override_lock: override?})
         )
 
+      # Someone else has just set the same. The sentence says that nothing is left to save.
       true ->
-        assign(socket, :message, :unchanged)
+        socket
     end
   end
 
@@ -153,9 +154,19 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   defp step(socket, minutes) do
     form = choices(socket.assigns)
-    changed = max(form.minutes + minutes, min(form.minutes, step_minutes()))
+    changed = form.minutes + minutes
+
+    # Below nothing it takes time off, which needs a stop to take it from.
+    changed =
+      if stop_to_move?(form, socket.assigns.instance),
+        do: changed,
+        else: max(changed, min(form.minutes, step_minutes()))
+
     edit(socket, %{form | choice: "hours", minutes: changed})
   end
+
+  defp stop_to_move?(form, instance),
+    do: form.mode == :on and match?({:at, _}, current_stop(instance))
 
   defp step_minutes, do: if(Settings.minutes_for_testing?(), do: 1, else: 60)
 
@@ -224,7 +235,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
             # The choices follow the new stop.
             edit == sent -> nil
             # The user has chosen something else meanwhile.
-            true -> %{edit | mode: mode(instance)}
+            true -> %{edit | mode: mode(instance), minutes: minutes_for(edit, instance)}
           end
 
         done = %{action: action, dry_run?: run.end_reason == :dry_run}
@@ -239,6 +250,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
         {:noreply, socket |> pick_nothing() |> assign(:message, {:error, message})}
     end
+  end
+
+  # A start can't last less than nothing.
+  defp minutes_for(%{minutes: minutes}, instance) do
+    if minutes > 0 or mode(instance) == :on, do: minutes, else: first_minutes(:off)
   end
 
   defp drop_impossible_edit(%{assigns: %{edit: edit, instance: instance}} = socket) do
@@ -260,7 +276,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
     mode = mode(instance)
     stop = current_stop(instance)
     scheduled = Commands.scheduled_end(instance.schedules)
-    length = Settings.default_run_minutes()
 
     choice =
       case stop do
@@ -274,19 +289,20 @@ defmodule CloudSchedulerWeb.ManageComponent do
     until =
       case stop do
         {:at, at} -> at
-        _none -> DateTime.shift(now, minute: length)
+        _none -> DateTime.shift(now, minute: Settings.default_run_minutes())
       end
 
     {date, time} = Times.to_fields(until, zone)
 
-    minutes =
-      cond do
-        Settings.minutes_for_testing?() -> 5
-        mode == :on -> 60
-        true -> length
-      end
+    %{mode: mode, choice: choice, minutes: first_minutes(mode), date: date, time: time}
+  end
 
-    %{mode: mode, choice: choice, minutes: minutes, date: date, time: time}
+  defp first_minutes(mode) do
+    cond do
+      Settings.minutes_for_testing?() -> 5
+      mode == :on -> 60
+      true -> Settings.default_run_minutes()
+    end
   end
 
   # It can be on without a run for a moment, such as after a dry run.
@@ -323,13 +339,22 @@ defmodule CloudSchedulerWeb.ManageComponent do
   end
 
   defp target(%{choice: "hours"} = form, %{instance: instance, now: now}) do
-    from =
-      case current_stop(instance) do
-        {:at, at} when form.mode == :on -> Enum.max([at, now], DateTime)
-        _none -> now
-      end
+    if stop_to_move?(form, instance) do
+      {:at, stop} = current_stop(instance)
+      # A stop that failed is in the past.
+      at = [stop, now] |> Enum.max(DateTime) |> DateTime.shift(minute: form.minutes)
 
-    {:at, DateTime.shift(from, minute: form.minutes)}
+      cond do
+        form.minutes == 0 -> {:at, stop}
+        DateTime.after?(at, now) -> {:at, at}
+        true -> passed(form)
+      end
+    else
+      # Someone else can have taken the stop away meanwhile.
+      if form.minutes > 0,
+        do: {:at, DateTime.shift(now, minute: form.minutes)},
+        else: {:wrong, "It has no stop time to subtract from. Choose something else."}
+    end
   end
 
   defp target(%{choice: "until"} = form, %{now: now, timezone: zone, instance: instance}) do
@@ -342,13 +367,18 @@ defmodule CloudSchedulerWeb.ManageComponent do
       with {:ok, at} <- Times.from_fields(form.date, form.time, zone) do
         if DateTime.after?(at, now),
           do: {:at, at},
-          else: {:wrong, "That time has passed. Choose a later time."}
+          else: passed(form)
       else
         :error when form.date == "" or form.time == "" -> {:wrong, "Choose a day and a time."}
         :error -> {:wrong, wrong_field(form)}
       end
     end
   end
+
+  defp passed(%{mode: :on}),
+    do: {:wrong, "That time has passed. Choose a later time, or use Stop now."}
+
+  defp passed(_off), do: {:wrong, "That time has passed. Choose a later time."}
 
   defp same_fields?(at, form, zone) do
     {date, time} = Times.to_fields(at, zone)
@@ -385,9 +415,17 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
     cond do
       match?({:wrong, _}, target) or changes?(target, form, assigns) -> words
-      assigns.message == :unchanged -> "Nothing was changed. #{words}"
-      true -> "#{words} No change."
+      true -> "#{words} No change to save."
     end
+  end
+
+  # What was chosen for the other state can still be pressed, which says that it is too late
+  # and lets the user choose again.
+  defp nothing_to_save?(form, %{instance: instance} = assigns) do
+    target = target(form, assigns)
+
+    form.mode == mode(instance) and
+      (match?({:wrong, _}, target) or not changes?(target, form, assigns))
   end
 
   # It went on or off while the user was choosing something for the other state.
@@ -471,19 +509,28 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   # Hours can't be added to no stop time, so they count from now.
   defp ends_keep_on?(form, instance),
-    do: form.mode == :on and form.choice == "hours" and current_stop(instance) == :indefinite
+    do:
+      form.mode == :on and form.choice == "hours" and form.minutes > 0 and
+        current_stop(instance) == :indefinite
 
   defp from_now_words(%{form: form, instance: instance, name: name} = assigns) do
-    {:at, at} = target(%{form | choice: "hours"}, assigns)
-    stop = "It will now stop #{Times.phrase(at, assigns.now, assigns.timezone)}"
+    with {:at, at} <- target(%{form | choice: "hours"}, assigns) do
+      stop = "It will now stop #{Times.phrase(at, assigns.now, assigns.timezone)}"
 
-    if current_stop(instance) == :indefinite,
-      do: "#{name} is set to keep on. #{stop}, #{Times.length_words(form.minutes)} from now.",
-      else: "Someone has given #{name} a stop time. #{stop}."
+      if current_stop(instance) == :indefinite,
+        do: "#{name} is set to keep on. #{stop}, #{Times.length_words(form.minutes)} from now.",
+        else: "Someone has given #{name} a stop time. #{stop}."
+    else
+      {:wrong, message} -> message
+    end
   end
 
+  defp hours_title(%{mode: :off}, unit), do: "For some #{unit}"
+  defp hours_title(%{minutes: minutes}, unit) when minutes < 0, do: "Subtract #{unit}"
+  defp hours_title(_form, unit), do: "Add #{unit}"
+
   # The main button says what it does.
-  defp button_words(%{mode: :on}, _assigns), do: "Save stop time"
+  defp button_words(%{mode: :on}, _assigns), do: "Save"
 
   defp button_words(%{choice: "hours"} = form, _assigns),
     do: "Turn on for #{Times.length_words(form.minutes)}"
@@ -558,7 +605,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
       <.confirm_modal
         id={"keep-modal-#{@instance.id}"}
         title={"Give #{@name} a stop time?"}
-        confirm="Save stop time"
+        confirm="Save"
         kind="btn-primary"
         on_confirm={
           JS.push("save",
@@ -631,15 +678,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
             </p>
           </div>
 
-          <button
-            id="stop-now"
-            type="button"
-            phx-click={ask("stop-modal-#{@instance.id}")}
-            disabled={!@on? or @busy? or @shut?}
-            class="btn btn-plain w-44 mb-6"
-          >
-            Stop now
-          </button>
           <form
             id="choices"
             phx-change="change"
@@ -660,7 +698,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
               </legend>
 
               <.choice value="hours" picked={@form.choice}>
-                <:title>{if @form.mode == :on, do: "Add #{@unit}", else: "For some #{@unit}"}</:title>
+                <:title>{hours_title(@form, @unit)}</:title>
                 <.length_stepper id="hours" minutes={@form.minutes} target={@myself} unit={@unit} />
               </.choice>
 
@@ -707,21 +745,35 @@ defmodule CloudSchedulerWeb.ManageComponent do
             >
               {sentence(assigns, @form)}
             </p>
-            <button
-              id="save"
-              type="button"
-              phx-click={
-                cond do
-                  ends_keep_on?(@form, @instance) -> ask("keep-modal-#{@instance.id}")
-                  @override? -> ask("lock-modal-#{@instance.id}")
-                  true -> JS.push("save", value: %{mode: @form.mode}, target: @myself)
-                end
-              }
-              class="btn btn-primary settle w-full max-w-88"
-              disabled={@shut? or (@stopping? and @form.mode == :off)}
-            >
-              {button_words(@form, assigns)}
-            </button>
+            <%!-- High enough for two lines, such as "Turn on until 19:30, 22 September 2027". --%>
+            <div class="grid gap-x-8 gap-y-6 sm:grid-cols-[minmax(0,22rem)_9rem]">
+              <button
+                id="save"
+                type="button"
+                phx-click={
+                  cond do
+                    ends_keep_on?(@form, @instance) -> ask("keep-modal-#{@instance.id}")
+                    @override? -> ask("lock-modal-#{@instance.id}")
+                    true -> JS.push("save", value: %{mode: @form.mode}, target: @myself)
+                  end
+                }
+                class="btn btn-primary settle w-full h-14 leading-tight"
+                disabled={
+                  @shut? or (@stopping? and @form.mode == :off) or nothing_to_save?(@form, assigns)
+                }
+              >
+                {button_words(@form, assigns)}
+              </button>
+              <button
+                id="stop-now"
+                type="button"
+                phx-click={ask("stop-modal-#{@instance.id}")}
+                disabled={!@on? or @busy? or @shut?}
+                class="btn btn-error w-36 h-14"
+              >
+                Stop now
+              </button>
+            </div>
           </form>
 
           <p :if={@level == 2} class="mt-6">

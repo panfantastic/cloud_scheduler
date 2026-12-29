@@ -92,28 +92,25 @@ defmodule CloudSchedulerWeb.SettingsLive do
   end
 
   defp save(socket) do
-    case changes(socket.assigns) do
-      changes when changes == %{} ->
-        assign(socket, :message, "Nothing was changed.")
+    changes = changes(socket.assigns)
 
-      changes ->
-        case Configuration.change(changes, socket.assigns.current_user) do
-          :ok ->
-            current = Configuration.current()
+    case changes != %{} && Configuration.change(changes, socket.assigns.current_user) do
+      :ok ->
+        current = Configuration.current()
 
-            assign(socket,
-              current: current,
-              form: current,
-              history: Configuration.history(),
-              message: "Saved. This counts from now."
-            )
+        assign(socket,
+          current: current,
+          form: current,
+          history: Configuration.history(),
+          message: "Saved. This counts from now."
+        )
 
-          {:error, :forbidden} ->
-            redirect(socket, to: ~p"/settings")
+      {:error, :forbidden} ->
+        redirect(socket, to: ~p"/settings")
 
-          {:error, _errors} ->
-            assign(socket, :message, "Nothing was saved. Put right what is marked.")
-        end
+      # The page says what is wrong, or that nothing has changed.
+      _nothing_saved ->
+        socket
     end
   end
 
@@ -165,11 +162,18 @@ defmodule CloudSchedulerWeb.SettingsLive do
         String.to_integer(current.event_log_days)
   end
 
+  # Why there is nothing to save, or nil.
+  defp why_not(changes, _errors) when changes == %{}, do: "No changes to save."
+  defp why_not(_changes, errors) when errors == %{}, do: nil
+  defp why_not(_changes, _errors), do: "Put right what is marked, and then save."
+
   defp zones(form), do: Enum.uniq([form.default_timezone, "Etc/UTC" | Zones.all()])
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :errors, Configuration.errors(changes(assigns)))
+    changes = changes(assigns)
+    errors = Configuration.errors(changes)
+    assigns = assign(assigns, errors: errors, why_not: why_not(changes, errors))
 
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
@@ -241,6 +245,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
           id="save-settings"
           type="button"
           phx-click="save"
+          disabled={@why_not != nil}
           class="btn btn-primary w-44"
         >
           Save settings
@@ -254,7 +259,9 @@ defmodule CloudSchedulerWeb.SettingsLive do
           Events are kept for {@form.event_log_days} days instead of {@current.event_log_days}. In every
           account, older ones are deleted within about a minute, and can't be brought back.
         </.confirm_modal>
-        <p id="saved" aria-live="polite" class="min-h-7 max-sm:min-h-14 mt-2 font-bold">{@message}</p>
+        <p id="saved" aria-live="polite" class="min-h-7 max-sm:min-h-14 mt-2 font-bold">
+          {@message || @why_not}
+        </p>
       </div>
 
       <section class="pt-6">

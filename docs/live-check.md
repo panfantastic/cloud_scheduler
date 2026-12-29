@@ -342,7 +342,7 @@ get a warning.
          Otherwise it is in the channel.
 3. Click the link in the warning.
    - [ ] The instance's page opens, and nothing has changed.
-4. Choose **Until a time**, about 20 minutes from now, and click **Save stop time**.
+4. Choose **Until a time**, about 20 minutes from now, and click **Save**.
    - [ ] The new stop time shows.
 5. Wait about 5 minutes.
    - [ ] A second warning arrives, with the new time.
@@ -581,7 +581,7 @@ To add another target account, add its number to `account` in `pattern.json`, an
 6. Look at **Instances**. Every running one has a stop time, 3 hours or less from now.
    **Once you go live, those stop times are real.**
    - For one that must stay on for now, open **Manage**, choose **Keep on**, and click
-     **Save stop time**. That lasts until the instance is next stopped. If it is then
+     **Save**. That lasts until the instance is next stopped. If it is then
      started outside the scheduler, it gets a 3-hour stop.
    - For one that must always stay on, change its tag to `false` in AWS.
 7. If there is an older scheduler, stop it and remove its crontab entries. If both run, it can

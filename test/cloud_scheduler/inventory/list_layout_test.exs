@@ -23,8 +23,20 @@ defmodule CloudScheduler.Inventory.ListLayoutTest do
     # Out of reach
     assert ListLayout.put_group(layout, 3, "c") == layout
     assert ListLayout.put_group(layout, 2, "") == layout
-    three = ListLayout.put_group(layout, 2, "c")
-    assert ListLayout.put_group(three, 3, "d") == three
+  end
+
+  test "S75 more groups: up to ten" do
+    ten = for n <- 1..10, do: {"tag#{n}", :asc}
+
+    layout =
+      Enum.reduce(0..9, %ListLayout{groups: []}, &ListLayout.put_group(&2, &1, "tag#{&1 + 1}"))
+
+    assert layout.groups == ten
+    assert ListLayout.put_group(layout, 10, "one more") == layout
+    assert {:ok, ^layout} = layout |> ListLayout.encode() |> ListLayout.decode()
+
+    assert %{layout | groups: ten ++ [{"b", :asc}]} |> ListLayout.encode() |> ListLayout.decode() ==
+             :error
   end
 
   test "S70 the list's settings: the tags to choose from" do

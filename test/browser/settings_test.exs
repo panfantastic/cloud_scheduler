@@ -47,14 +47,15 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
 
   test "S51 settings: changed, with who did it", %{conn: conn} do
     conn = conn |> open() |> assert_has("#warn_minutes", value: "15")
+    assert_has(conn, "#save-settings[disabled]")
     before = places(conn)
 
     conn =
       conn
       |> fill_in("Warn this long before a stop", with: "10")
       |> assert_has("#error-quiet_poll_minutes", text: "at most 5")
-      |> click_button("Save settings")
-      |> assert_has("#saved", text: "Nothing was saved. Put right what is marked.")
+      |> assert_has("#save-settings[disabled]")
+      |> assert_has("#saved", text: "Put right what is marked, and then save.")
       |> screenshot("s51_mistake.png")
 
     assert places(conn) == before
@@ -75,8 +76,10 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
       |> choose_zone("#default_timezone", "Asia/Tokyo")
       |> click_button("Save settings")
       |> assert_has("#saved", text: "Saved. This counts from now.")
-      |> assert_has("#changes li", count: 3)
       |> assert_has("#changes", text: "15 to 10 minutes")
+      |> assert_has("#changes", text: "7 to 5 minutes")
+      |> assert_has("#changes", text: "Europe/London to Asia/Tokyo")
+      |> assert_has("#changes li", count: 3)
       |> assert_has("#changes", text: "sam@example.com")
       |> assert_has("#version", text: "Version 0.")
       |> screenshot("s51_saved.png")
@@ -85,10 +88,20 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
     assert Settings.quiet_poll_minutes() == 5
     assert Settings.default_timezone() == "Asia/Tokyo"
 
+    assert_has(conn, "#save-settings[disabled]")
+  end
+
+  test "S76 lit for a change: the settings' Save", %{conn: conn} do
     conn
-    |> click_button("Save settings")
-    |> assert_has("#saved", text: "Nothing was changed.")
-    |> assert_has("#changes li", count: 3)
+    |> open()
+    |> assert_has("#save-settings[disabled]")
+    |> assert_has("#saved", text: "No changes to save.")
+    |> fill_in("Warn this long before a stop", with: "16")
+    |> assert_has("#save-settings:enabled")
+    |> refute_has("#saved", text: "No changes")
+    |> fill_in("Warn this long before a stop", with: "15")
+    |> assert_has("#save-settings[disabled]")
+    |> assert_has("#saved", text: "No changes to save.")
   end
 
   test "S51 settings: two people change different ones, and both stay", %{conn: conn} do
@@ -141,8 +154,8 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
     conn =
       conn
       |> fill_in("Warn this long before a stop", with: "ten")
-      |> click_button("Save settings")
-      |> assert_has("#saved", text: "Nothing was saved.")
+      |> assert_has("#save-settings[disabled]")
+      |> assert_has("#saved", text: "Put right what is marked")
       |> assert_has("#error-warn_minutes", text: "Type a whole number from 2 to 1440.")
       |> screenshot("s51_narrow.png")
 

@@ -22,7 +22,7 @@ defmodule CloudScheduler.Inventory.ListLayout do
           filters: [String.t()]
         }
 
-  @most_groups 3
+  @most_groups 10
   @orders %{"asc" => :asc, "desc" => :desc}
   @sorts %{"name" => :name, "state" => :state, "stop" => :stop}
 

@@ -409,7 +409,8 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       conn
       |> visit("/accounts/#{account.id}/edit")
       |> assert_has("[data-phx-main].phx-connected")
-      |> click_button("Remove")
+      |> assert_has("[data-tip='Remove this account']")
+      |> click_button("Remove this account")
       |> assert_has("#remove-modal[open]", text: "Nothing will stop these any more: i-1.")
       |> screenshot("s58_ask.png")
       |> click_button("Remove Main")
@@ -429,6 +430,47 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
 
     assert [%{id: id}] = Inventory.list_kept_accounts!()
     assert id == account.id
+  end
+
+  test "S76 lit for a change: an account's Save", %{conn: conn} do
+    account = account(regions: ["eu-west-1", "eu-west-2"])
+
+    conn =
+      conn
+      |> visit("/accounts/#{account.id}/edit")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("#save-account[disabled]")
+      |> assert_has("#account-check", text: "No changes to save.")
+      |> screenshot("s76_account.png")
+      # The tooltip that waits at the edge doesn't make the page wider.
+      |> evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+        &assert(&1 == true)
+      )
+
+    before = places(conn, "#account-form input, #account-form a, #account-form button", 9)
+
+    conn =
+      conn
+      |> fill_in("Name", with: "Other")
+      |> assert_has("#save-account:enabled")
+      |> refute_has("#account-check", text: "No changes")
+
+    assert places(conn, "#account-form input, #account-form a, #account-form button", 9) == before
+
+    conn
+    |> fill_in("Name", with: "Main")
+    |> assert_has("#save-account[disabled]")
+    |> fill_in("Regions, with commas between", with: "eu-west-1,eu-west-2")
+    |> assert_has("#save-account[disabled]")
+    |> fill_in("Regions, with commas between", with: "eu-west-1")
+    |> assert_has("#save-account:enabled")
+    |> visit("/accounts/new")
+    |> assert_has("[data-phx-main].phx-connected")
+    |> assert_has("#save-account[disabled]")
+    |> assert_has("#account-check", text: "Fill in the account's details first.")
+    |> fill_in("Name", with: "New")
+    |> assert_has("#save-account:enabled")
   end
 
   test "S58 removed: another number after a refusal is another account", %{conn: conn} do

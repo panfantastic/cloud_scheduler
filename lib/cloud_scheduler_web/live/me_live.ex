@@ -43,13 +43,21 @@ defmodule CloudSchedulerWeb.MeLive do
   def handle_event("test", _params, %{assigns: %{busy: nil}} = socket) do
     # Another tab may have saved something else.
     user = Accounts.get_user!(socket.assigns.current_user.email)
+    socket = assign(socket, :current_user, user)
 
-    if String.trim(socket.assigns.typed) == (user.slack_contact || ""),
+    if unchanged?(socket.assigns),
       do: {:noreply, begin(socket, :test, fn -> SlackContact.test(user) end)},
       else: {:noreply, assign(socket, result: {:error, "Save what you typed first."})}
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp unchanged?(%{typed: typed, current_user: user}),
+    do: String.trim(typed) == (user.slack_contact || "")
+
+  # Slack may know them by now, and saving the same again asks it again.
+  defp nothing_to_save?(%{result: {:error, _}}), do: false
+  defp nothing_to_save?(assigns), do: unchanged?(assigns)
 
   defp begin(socket, what, fun),
     do: socket |> assign(busy: what, result: nil) |> start_async(what, fun)
@@ -140,7 +148,7 @@ defmodule CloudSchedulerWeb.MeLive do
               id="save"
               type="button"
               phx-click="save"
-              disabled={@busy != nil}
+              disabled={@busy != nil or nothing_to_save?(assigns)}
               class="btn btn-primary w-44"
             >
               {if @busy == :save, do: "Checking", else: "Save"}
@@ -163,7 +171,13 @@ defmodule CloudSchedulerWeb.MeLive do
               match?({:error, _}, @result) && "text-error"
             ]}
           >
-            {if @result, do: elem(@result, 1)}
+            <%= cond do %>
+              <% @result -> %>
+                {elem(@result, 1)}
+              <% @busy == nil and unchanged?(assigns) -> %>
+                No changes to save.
+              <% true -> %>
+            <% end %>
           </p>
         </form>
       </section>

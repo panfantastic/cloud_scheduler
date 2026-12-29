@@ -50,15 +50,23 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
 
   defp boxes(conn) do
     js(conn, """
-    [...document.querySelectorAll("#list-settings :is(select, input, button), #preview")]
-      .filter(el => el.checkVisibility())
+    [...document.querySelectorAll("#list-settings :is(select, input, button), #preview, main button")]
+      .filter(el => el.checkVisibility() && !el.closest("#groups"))
       .map(el => el.getBoundingClientRect())
       .map(r => [r.x, r.y + scrollY, r.width, r.height].map(Math.round))
     """)
   end
 
   defp chosen(conn),
-    do: js(conn, "[0, 1, 2].map(i => document.querySelector(`#group-${i}`).value)")
+    do: js(conn, "[...document.querySelectorAll('#groups [name^=group]')].map(el => el.value)")
+
+  # Saving goes back to Settings.
+  defp save(conn) do
+    conn
+    |> click_button("Save list settings")
+    |> assert_has("h1", text: "Settings", exact: true)
+    |> assert_has("#flash-info", text: "Saved. Everyone now sees the list this way.")
+  end
 
   test "S70 the list's settings: from Settings, tried in the preview, then saved", %{conn: conn} do
     conn =
@@ -84,34 +92,26 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> assert_has("#list-message", text: "Not saved yet.")
       |> assert_has("#preview h3", text: "acme, prod")
 
-    assert chosen(conn) == ["client", "environment", ""]
+    assert chosen(conn) == ["client", "environment"]
 
     conn =
       conn
-      |> select("#group-1", "Then by", option: "Nothing")
-      |> assert_has("#group-2:disabled")
+      |> click_button("Remove group 2")
+      |> refute_has("#group-1")
       |> select("Sort by", option: "Running or stopped")
       |> select("Order of the instances", option: "Stopped first")
       |> assert_has("#preview li:first-child", text: "web-2")
 
-    assert chosen(conn) == ["client", "", ""]
+    assert chosen(conn) == ["client"]
     assert headings(conn) == ["acme", "globex", "No client"]
     assert names(conn) == ["web-2", "web-1", "web-10", "db-1", "build-1"]
     assert boxes(conn) == before
     assert Settings.list_layout() == %ListLayout{}
 
-    conn =
-      conn
-      |> click_button("Save list settings")
-      |> assert_has("#list-message", text: "Saved. Everyone now sees the list this way.")
-      |> screenshot("s70_saved.png")
-
-    assert boxes(conn) == before
-
+    conn = conn |> save() |> screenshot("s70_saved.png")
     assert %{groups: [{"client", :asc}], sort: {:state, :desc}} = Settings.list_layout()
 
     conn
-    |> click_link("Back to Settings")
     |> assert_has("#list-summary", text: "Grouped by client.")
     |> assert_has("#changes", text: "Instances list: Grouped by client.")
     |> assert_has("#changes", text: "sam@example.com")
@@ -137,8 +137,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> assert_has("[data-preview]", count: 1)
       |> assert_has("[data-preview=web-1]")
       |> screenshot("s70_search.png")
-      |> click_button("Save list settings")
-      |> assert_has("#list-message", text: "Saved.")
+      |> save()
       |> visit("/?tags[environment]=dev")
       |> assert_has("[data-phx-main].phx-connected")
       # That filter is gone, so it hides nothing.
@@ -190,11 +189,10 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> open()
       # As with a mouse or the keyboard, the cursor stays in the menu.
       |> evaluate("document.querySelector('#group-0').focus()")
-      |> select("Group by", option: "Nothing")
-      |> assert_has("#preview h3:first-child", text: "acme")
-      |> assert_has("#group-2:disabled")
+      |> select("Group by", option: "client")
+      |> assert_has("#group-1", value: "environment")
 
-    assert chosen(conn) == ["client", "", ""]
+    assert chosen(conn) == ["client", "environment"]
 
     conn =
       conn
@@ -207,7 +205,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       Configuration.change_list(%ListLayout{groups: [{"team", :asc}]}, user("kim@example.com"))
 
     conn = assert_has(conn, "#preview h3:first-child", text: "red")
-    assert chosen(conn) == ["team", "", ""]
+    assert chosen(conn) == ["team"]
   end
 
   test "S70 the list's settings: the browser's Back asks too", %{conn: conn} do
@@ -298,13 +296,88 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> screenshot("s70_meanwhile.png")
 
     # What this person chose is still there, and saving puts it in place of the other.
-    assert chosen(conn) == ["team", "", ""]
+    assert chosen(conn) == ["team"]
 
-    conn
-    |> click_button("Save list settings")
-    |> assert_has("#list-message", text: "Saved.")
-
+    save(conn)
     assert %{groups: [{"team", :asc}], search: ["owner"]} = Settings.list_layout()
+  end
+
+  test "S75 more groups: added and removed, and Save is lit only for a change", %{conn: conn} do
+    tags = for n <- 1..9, into: %{}, do: {"tag#{n}", "x"}
+    machine("many", :stopped, tags)
+    CloudScheduler.Inventory.Poller.poll_all()
+
+    conn =
+      conn
+      |> open()
+      |> assert_has("#save-list[disabled]")
+      |> assert_has("#undo-list[disabled]")
+      |> screenshot("s75_as_it_is.png")
+
+    before = boxes(conn)
+
+    # An empty row is no change yet, and offers only what isn't used yet.
+    conn =
+      conn
+      |> click_button("Add a group")
+      |> assert_has("#group-2:focus")
+      |> assert_has("#add-group[disabled]")
+      |> assert_has("#save-list[disabled]")
+      |> refute_has("#group-2 option[value=client]")
+      |> click_button("Remove group 3")
+      |> refute_has("#group-2")
+      |> assert_has("#groups-heading:focus")
+      |> click_button("Add a group")
+      |> select("#group-2", "Then by", option: "owner")
+      |> assert_has("#save-list:enabled")
+      |> assert_has("#undo-list:enabled")
+      |> screenshot("s75_three.png")
+
+    # The usual number of rows moves nothing below them.
+    assert chosen(conn) == ["environment", "client", "owner"]
+    assert boxes(conn) == before
+
+    # The second half of a double click hits no other row.
+    conn =
+      conn
+      |> evaluate("""
+      (() => {
+        const button = document.querySelector("#groups [aria-label='Remove group 1']")
+        const {x, y} = button.getBoundingClientRect()
+        button.click()
+        setTimeout(() => document.elementFromPoint(x + 5, y + 5).click(), 200)
+      })()
+      """)
+      |> refute_has("#group-2")
+
+    Process.sleep(500)
+    assert chosen(conn) == ["client", "owner"]
+
+    conn =
+      Enum.reduce(1..8, conn, fn n, conn ->
+        conn
+        |> click_button("Add a group")
+        |> select("#group-#{n + 1}", "Then by", option: "tag#{n}")
+        |> assert_has("#group-#{n + 1}", value: "tag#{n}")
+      end)
+      |> assert_has("#add-group[disabled]")
+      |> assert_has("#groups", text: "Ten groups is the most.")
+      |> screenshot("s75_ten.png")
+      |> save()
+
+    assert length(Settings.list_layout().groups) == 10
+
+    # None at all is one list.
+    conn = conn |> within("#list-summary", &click_link(&1, "Edit")) |> assert_has("#group-9")
+
+    Enum.reduce(10..1//-1, conn, fn n, conn ->
+      conn |> click_button("Remove group #{n}") |> refute_has("#group-#{n - 1}")
+    end)
+    |> assert_has("#groups", text: "Not grouped")
+    |> screenshot("s75_none.png")
+    |> save()
+
+    assert Settings.list_layout().groups == []
   end
 
   test "S72 AWS details: apart from the tags, to group, search and filter by", %{conn: conn} do
@@ -321,7 +394,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> assert_has("#aws-details tbody tr", count: 3)
       |> refute_has("#tags td", text: "Instance type")
       |> select("Group by", option: "Region")
-      |> select("#group-1", "Then by", option: "Nothing")
+      |> click_button("Remove group 2")
       |> assert_has("#preview h3", text: "eu-west-1")
       |> assert_has("#preview h3", text: "us-east-1")
       |> check("Search in region", exact: true)
@@ -333,9 +406,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> assert_has("#preview label", text: "Running or stopped")
       |> assert_has("#preview [data-preview=db-1]", text: "m5.large")
       |> screenshot("s72_settings.png")
-      |> click_button("Save list settings")
-      |> assert_has("#list-message", text: "Saved.")
-      |> click_link("Back to Settings")
+      |> save()
       |> assert_has("#list-summary", text: "Grouped by region.")
       |> visit("/")
       |> assert_has("[data-phx-main].phx-connected")

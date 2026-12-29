@@ -15,6 +15,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
   @back ", with the schedules and history it had before"
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
+  @fields ~w(name account_ref role_arn sts_external_id regions event_queue_name slack_tag_key
+             default_slack_channel)a
+
   # Typed as text with commas between.
   @lists ["regions"]
 
@@ -43,11 +46,14 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
   defp open(socket, :index, _params), do: assign(socket, account: nil, form: nil)
 
-  defp open(socket, :new, _params), do: assign(socket, account: nil, form: new_form())
+  defp open(socket, :new, _params) do
+    form = new_form()
+    assign(socket, account: nil, form: form, start: shown(form))
+  end
 
   defp open(socket, :edit, %{"id" => id}) do
     account = Inventory.get_account!(id)
-    form = AshPhoenix.Form.for_update(account, :update, prepare_params: &split_lists/2)
+    form = to_form(AshPhoenix.Form.for_update(account, :update, prepare_params: &split_lists/2))
 
     # Someone may have removed it a moment ago.
     if account.status == :removed,
@@ -55,7 +61,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
       else:
         assign(socket,
           account: account,
-          form: to_form(form),
+          form: form,
+          start: shown(form),
           due_to_stop: AccountSwitch.due_to_stop(account)
         )
   end
@@ -287,6 +294,16 @@ defmodule CloudSchedulerWeb.AccountsLive do
     end)
   end
 
+  # What the fields say, to tell whether anything has changed since the form was opened.
+  defp shown(form) do
+    Map.new(@fields, fn field ->
+      value = form[field].value
+
+      {field,
+       if(field == :regions, do: split(joined(value) || ""), else: String.trim("#{value}"))}
+    end)
+  end
+
   # Tag keys can have spaces in them.
   defp split(text) do
     text |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
@@ -495,6 +512,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
   end
 
   def render(assigns) do
+    assigns = assign(assigns, :changed?, shown(assigns.form) != assigns.start)
+
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -510,9 +529,11 @@ defmodule CloudSchedulerWeb.AccountsLive do
           >
             Switch off
           </button>
-          <button type="button" phx-click={ask("remove-modal")} class="btn btn-plain">
-            Remove
-          </button>
+          <.trash_button
+            id="remove-account"
+            label="Remove this account"
+            phx-click={ask("remove-modal")}
+          />
         </div>
       </div>
 
@@ -572,7 +593,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
           <.input field={@form[:default_slack_channel]} label="Default Slack channel" />
         </div>
         <div class="flex gap-3 mt-4">
-          <.button id="save-account" variant="primary" disabled={@saving != nil}>Save</.button>
+          <.button id="save-account" variant="primary" disabled={@saving != nil or !@changed?}>
+            Save
+          </.button>
           <.button patch={~p"/accounts"}>Cancel</.button>
         </div>
         <%!-- Last on the page, so that however long it is, nothing moves. --%>
@@ -584,6 +607,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
             <p class="font-bold">Nothing was saved.</p>
             <p :for={line <- @refused} class="wrap-anywhere">{line}</p>
           </div>
+          <p :if={!@changed?} class="font-bold">
+            {if @account, do: "No changes to save.", else: "Fill in the account's details first."}
+          </p>
         </div>
       </.form>
     </Layouts.app>

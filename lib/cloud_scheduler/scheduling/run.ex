@@ -174,10 +174,10 @@ defmodule CloudScheduler.Scheduling.Run do
     end
 
     action :extend, :struct do
-      description "Moves the stop later by this many minutes."
+      description "Moves the stop later by this many minutes, or earlier if it is less than 0."
       constraints instance_of: __MODULE__
       argument :instance_id, :uuid, allow_nil?: false
-      argument :minutes, :integer, allow_nil?: false, constraints: [min: 1, max: @longest]
+      argument :minutes, :integer, allow_nil?: false, constraints: [min: -@longest, max: @longest]
       argument :override_lock, :boolean, description: @override
       run fn input, context -> Commands.extend(input.arguments, context.actor) end
     end

@@ -34,7 +34,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
   end
 
   defp in_panel(conn, fun), do: within(conn, @panel, fun)
-  defp save(conn), do: in_panel(conn, &click_button(&1, "Save stop time"))
+  defp save(conn), do: in_panel(conn, &click_button(&1, "Save"))
   defp go_back(conn), do: in_panel(conn, &click_button(&1, "Back to the choices"))
   defp choice(conn, label), do: in_panel(conn, &choose(&1, label, []))
 
@@ -127,9 +127,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> assert_has("#choice-keep:checked")
     |> manage()
     |> assert_has("#choice-until:checked")
-    |> assert_has("#sentence", text: "It will stop today at 13:00. No change.")
-    |> save()
-    |> assert_has("#sentence", text: "Nothing was changed.")
+    |> assert_has("#sentence", text: "It will stop today at 13:00. No change to save.")
+    |> assert_has("#save[disabled]")
 
     assert sent(:stop) == []
     assert open_run("i-1") == before
@@ -168,9 +167,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn
     |> assert_has("#sentence", text: "It isn't running any more.")
     |> save()
-    |> assert_has("#save", text: "Turn on", exact: true)
-    |> in_panel(&click_button(&1, "Turn on"))
-    |> assert_has("#sentence", text: "Choose how long it stays on.")
+    |> assert_has("#save[disabled]", text: "Turn on", exact: true)
+    |> assert_has("#sentence", text: "isn't running")
     |> refute_has("#choices :checked")
     |> screenshot("s33_refused_save.png")
 
@@ -200,7 +198,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> screenshot("s35_came_on.png")
     |> in_panel(&click_button(&1, "Turn on"))
     |> assert_has("#sentence[role=alert]", text: "It has been turned on")
-    |> assert_has("#save", text: "Save stop time")
+    |> assert_has("#save[disabled]", text: "Save", exact: true)
     |> choice("Add hours")
     |> assert_has("#sentence", text: "It will stop today at 14:00.")
 
@@ -253,7 +251,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
       |> assert_has("#{@row} [data-role=stop]", text: "today at 13:00")
       |> assert_has("#outcome", text: "It will stop today at 13:00.")
       |> go_back()
-      |> assert_has("#save", text: "Save stop time")
+      |> assert_has("#save", text: "Save", exact: true)
       |> assert_has("#choice-keep:checked")
       |> screenshot("slow_answer.png")
 
@@ -463,6 +461,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn = conn |> manage() |> choice("Keep on")
 
     conn
+    |> assert_has("#save:enabled")
     # Both at once, before the server has answered.
     |> evaluate(
       ~s|document.querySelector("#save").click(); document.querySelector("#stop-now").click()|
@@ -616,7 +615,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
 
     conn
     |> save()
-    |> within("dialog[open]", &click_button(&1, "Save stop time"))
+    |> within("dialog[open]", &click_button(&1, "Save"))
     |> assert_has("#outcome", text: "It will stop today at 12:00.")
 
     assert open_run("i-1").stop_at == utc("17:00")
@@ -760,7 +759,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> choice("Add hours")
     |> assert_has("#sentence", text: "It will stop today at 11:00.")
     |> save()
-    |> within("dialog[open]", &click_button(&1, "Save stop time"))
+    |> within("dialog[open]", &click_button(&1, "Save"))
     |> assert_has("#{@row} [data-role=stop]", text: "today at 11:00")
 
     assert open_run("i-1").stop_at == utc("16:00")
@@ -784,8 +783,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
       |> assert_has("#choice-until:checked")
       |> choice("Keep on")
       |> choice("Until a time")
-      |> save()
-      |> assert_has("#sentence", text: "Nothing was changed.")
+      |> assert_has("#save[disabled]")
+      |> assert_has("#sentence", text: "No change to save.")
 
     screenshot(conn, "s33_double_click.png")
     assert open_run("i-1").stop_at == utc("19:00")
@@ -837,13 +836,12 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> in_panel(&fill_in(&1, "Time", with: "2:30 PM"))
     |> assert_has("#sentence", text: "Type the time on a 24-hour clock, such as 14:30.")
     |> assert_nothing_moved(before)
-    |> save()
-    |> assert_has("#sentence[role=alert]", text: "24-hour clock")
+    |> assert_has("#save[disabled]")
     |> assert_has("#until-time", value: "2:30 PM")
     |> assert_nothing_moved(before)
     |> screenshot("s43_stop_time_mistake.png")
     |> in_panel(&fill_in(&1, "Time", with: "1300"))
-    |> assert_has("#sentence", text: "It will stop today at 13:00. No change.")
+    |> assert_has("#sentence", text: "It will stop today at 13:00. No change to save.")
     |> in_panel(&fill_in(&1, "Time", with: "14:30"))
     |> assert_has("#sentence", text: "It will stop today at 14:30.")
     |> screenshot("s43_stop_time.png")
@@ -851,6 +849,134 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> assert_has("#{@row} [data-role=stop]", text: "today at 14:30")
 
     assert open_run("i-1").stop_at == utc("19:30")
+  end
+
+  test "S73 save beside stop: lit only when there is something to save", %{conn: conn} do
+    schedule("i-1", cron: "0 10 * * *", timezone: "America/New_York")
+    start(%{minutes: 60})
+
+    conn =
+      conn
+      |> manage()
+      |> assert_has("#save[disabled]", text: "Save", exact: true)
+      |> assert_has("#stop-now.btn-error:enabled")
+
+    # Side by side, last in the panel, with a clear gap between them.
+    %{"save" => [x, y, width, height], "stop-now" => [stop_x, stop_y, _width, stop_height]} =
+      before = places(conn)
+
+    assert {y, height} == {stop_y, stop_height}
+    assert stop_x - (x + width) >= 30
+    assert before |> Map.delete("more-about") |> Enum.all?(fn {_id, [_, top | _]} -> top <= y end)
+
+    conn =
+      conn
+      |> choice("Keep on")
+      |> assert_has("#save:enabled")
+      |> choice("Follow the schedule")
+      |> assert_has("#save:enabled")
+      |> choice("Until a time")
+      |> assert_has("#save[disabled]")
+      |> in_panel(&click_button(&1, "More hours"))
+      |> assert_has("#save:enabled")
+      |> assert_nothing_moved(before)
+      |> screenshot("s73_lit.png")
+      |> in_panel(&fill_in(&1, "Time", with: "09:00"))
+      |> assert_has("#save[disabled]")
+      |> assert_nothing_moved(before)
+      |> screenshot("s73_passed.png")
+      |> in_panel(&click_button(&1, "Stop now"))
+      |> assert_has("dialog[open]", text: "Stop i-1 now?")
+      |> assert_clear_of_stop_now()
+      |> within("dialog[open]", &click_button(&1, "Cancel"))
+
+    # Off, there is nothing to stop, and a start needs no change.
+    Scheduling.stop_run!(seen("i-1").id, actor: user())
+
+    conn
+    |> manage()
+    |> assert_has("#stop-now[disabled]")
+    |> assert_has("#save:enabled", text: "Turn on for 3 hours")
+    |> in_panel(&fill_in(&1, "Day", with: "2026-01-04"))
+    |> assert_has("#save[disabled]", text: "Turn on", exact: true)
+    |> assert_has("#sentence", text: "That time has passed. Choose a later time.")
+  end
+
+  test "S74 take time off: from add, through none, to subtract", %{conn: conn} do
+    start()
+    conn = conn |> manage() |> choice("Add hours")
+    before = places(conn)
+
+    conn =
+      conn
+      |> assert_has("#sentence", text: "It will stop today at 14:00.")
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#choices", text: "0 hours")
+      |> assert_has("#sentence", text: "today at 13:00. No change to save.")
+      |> assert_has("#save[disabled]")
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#choices", text: "Subtract hours")
+      |> assert_has("#sentence", text: "It will stop today at 12:00.")
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#sentence", text: "It will stop today at 11:00.")
+      |> assert_nothing_moved(before)
+      |> screenshot("s74_subtract.png")
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#sentence", text: "That time has passed.")
+      |> assert_has("#save[disabled]")
+      |> in_panel(&click_button(&1, "More hours"))
+      |> save()
+      |> assert_has("#outcome", text: "It will stop today at 11:00.")
+
+    assert open_run("i-1").stop_at == utc("16:00")
+
+    # Someone else keeps it on, and then there is nothing to subtract from.
+    conn =
+      conn
+      |> go_back()
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#choices", text: "Subtract hours")
+
+    Scheduling.set_stop_time!(seen("i-1").id, %{stop_mode: :indefinite}, actor: user())
+
+    conn
+    |> assert_has("#sentence", text: "It has no stop time to subtract from.")
+    |> assert_has("#save[disabled]")
+    |> screenshot("s74_nothing_to_subtract_from.png")
+    |> in_panel(&click_button(&1, "More hours"))
+    |> in_panel(&click_button(&1, "More hours"))
+    |> assert_has("#choices", text: "Add hours")
+    |> assert_has("#sentence", text: "It will stop today at 11:00.")
+    |> in_panel(&click_button(&1, "Fewer hours"))
+    |> assert_has("#sentence", text: "It will stop today at 11:00.")
+  end
+
+  test "S74 take time off: what is chosen while it stops isn't kept for a start", %{conn: conn} do
+    start()
+
+    conn =
+      conn
+      |> manage()
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#choices", text: "Subtract hours")
+
+    FakeProvider.hold(:stop)
+
+    conn =
+      conn
+      |> in_panel(&click_button(&1, "Stop now"))
+      |> within("dialog[open]", &click_button(&1, "Stop i-1"))
+      |> assert_has("#sentence", text: "One moment.")
+      |> in_panel(&click_button(&1, "Fewer hours"))
+      |> assert_has("#choices", text: "2 hours")
+
+    FakeProvider.release()
+
+    conn
+    |> go_back()
+    |> assert_has("#save:enabled", text: "Turn on for 3 hours")
   end
 
   test "a start can have a length", %{conn: conn} do
@@ -870,9 +996,11 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn
     |> manage()
     |> in_panel(&fill_in(&1, "Time", with: "09:00"))
-    |> assert_has("#sentence", text: "That time has passed. Choose a later time.")
-    |> save()
-    |> assert_has("#sentence[role=alert]", text: "That time has passed")
+    |> assert_has("#sentence",
+      text: "That time has passed. Choose a later time, or use Stop now."
+    )
+    |> assert_has("#save[disabled]")
+    |> assert_has("#stop-now:enabled")
     |> assert_has("#{@row} [data-role=stop]", text: "today at 13:00")
     |> assert_has("#until-time", value: "09:00")
     |> screenshot("s9_time_in_the_past.png")
@@ -925,7 +1053,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
       |> assert_has("#sentence",
         text: "The last stop failed. Choose a new stop time, or stop it now."
       )
-      |> save()
+      |> assert_has("#save[disabled]")
       |> refute_has("#choices :checked")
       |> screenshot("s20_stop_failed.png")
 
@@ -963,7 +1091,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn
     |> open(URI.parse(link).path)
     |> assert_has("h1", text: "i-1")
-    |> assert_has("#sentence", text: "No change.")
+    |> assert_has("#sentence", text: "No change to save.")
     |> screenshot("s1_link_from_slack.png")
 
     assert open_run("i-1").stop_at == ~U[2026-01-06 13:00:00.000000Z]

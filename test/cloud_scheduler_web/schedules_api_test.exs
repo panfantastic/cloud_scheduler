@@ -181,6 +181,18 @@ defmodule CloudSchedulerWeb.SchedulesApiTest do
     assert {201, _run} = stop.("alex@example.com", %{minutes: 60})
   end
 
+  test "S74 take time off: also in the API", ctx do
+    extend =
+      &request(ctx.conn, :post, ctx.path <> "/extend", %{data: %{attributes: %{minutes: &1}}})
+
+    {201, _run} =
+      request(ctx.conn, :post, ctx.path <> "/start", %{data: %{attributes: %{minutes: 180}}})
+
+    assert {201, _run} = extend.(-60)
+    assert {400, %{"errors" => [%{"detail" => detail}]}} = extend.(-600)
+    assert detail =~ "already passed"
+  end
+
   test "S71 unlock when it stops: also in the API", ctx do
     put_setting(:account_admin_emails, ["boss@example.com"])
     [holder, other, admin] = ["sam@example.com", "alex@example.com", "boss@example.com"]

@@ -26,11 +26,14 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
       ctx.conn
       |> open()
       |> assert_has("main", text: "You are signed in as sam@example.com")
+      |> assert_has("#save[disabled]")
+      |> assert_has("#result", text: "No changes to save.")
       |> fill_in("Your email or member ID on Slack", with: "sammy@example.org")
       |> click_button("Send a test message")
       |> assert_has("#result.text-error", text: "Save what you typed first.")
       |> click_button("Save")
       |> assert_has("#result", text: "Saved. Slack knows you as Sammy.")
+      |> assert_has("#save[disabled]")
       |> screenshot("s63_saved.png")
 
     assert contact() == "sammy@example.org"
@@ -46,6 +49,7 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
 
   test "S63 own Slack details: nothing is saved when Slack doesn't know them", %{conn: conn} do
     FakeNotifier.fail(:not_found, &match?({:find, _}, &1))
+    Accounts.set_slack!(user("sam@example.com"), %{slack_contact: "U0OLD"})
 
     conn =
       conn
@@ -58,7 +62,7 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
       |> click_button("Save")
       |> assert_has("#result.text-error", text: "Type an email address, or a member ID")
 
-    assert contact() == nil
+    assert contact() == "U0OLD"
     FakeNotifier.fail("Slack: missing_scope")
 
     conn =
@@ -111,6 +115,37 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
     |> click_button("Send a test message")
     |> assert_has("#result.text-error", text: "Contact support and give them this error.")
     |> screenshot("s63_not_sent.png")
+  end
+
+  test "S76 lit for a change: Save on one's own details, and to ask Slack again", %{conn: conn} do
+    Accounts.set_slack!(user("sam@example.com"), %{slack_contact: "U7"})
+    label = "Your email or member ID on Slack"
+
+    conn =
+      conn
+      |> open()
+      |> assert_has("#save[disabled]")
+      |> fill_in(label, with: "U8")
+      |> assert_has("#save:enabled")
+      |> fill_in(label, with: "U7")
+      |> assert_has("#save[disabled]")
+      |> assert_has("#result", text: "No changes to save.")
+
+    # Slack didn't know them, and may do so by now. Saving asks again.
+    FakeNotifier.fail("sam@example.com isn't on Slack")
+
+    conn =
+      conn
+      |> click_button("Send a test message")
+      |> assert_has("#result.text-error")
+      |> assert_has("#save:enabled")
+
+    FakeNotifier.recover()
+
+    conn
+    |> click_button("Save")
+    |> assert_has("#result", text: "Saved. Slack knows you as")
+    |> assert_has("#save[disabled]")
   end
 
   test "S63 own Slack details: says so when the app isn't connected to Slack", %{conn: conn} do

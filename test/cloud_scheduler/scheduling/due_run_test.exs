@@ -42,6 +42,23 @@ defmodule CloudScheduler.Scheduling.DueRunTest do
     assert sent(:stop) == ["16:00"]
   end
 
+  test "S74 take time off: counted from the stop, and never into the past", %{user: user} do
+    id = seen("i-1").id
+    assert Scheduling.extend_run!(id, -60, actor: user).stop_at == utc("17:00")
+
+    for minutes <- [-120, -180],
+        do: assert(message(Scheduling.extend_run(id, minutes, actor: user)) =~ "already passed")
+
+    assert message(Scheduling.extend_run(id, 0, actor: user)) =~ "nothing to add or take off"
+    assert open_run("i-1").stop_at == utc("17:00")
+
+    Scheduling.set_stop_time!(id, %{stop_mode: :indefinite}, actor: user)
+    assert message(Scheduling.extend_run(id, -60, actor: user)) =~ "no stop time"
+    Scheduling.set_stop_time!(id, %{stop_at: utc("17:00")}, actor: user)
+    tick_until("17:05")
+    assert sent(:stop) == ["17:00"]
+  end
+
   test "a stop more than a hundred years away is refused", %{user: user} do
     id = seen("i-1").id
     far = %{stop_at: ~U[9999-12-31 23:30:00.000000Z]}

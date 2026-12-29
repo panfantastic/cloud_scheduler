@@ -34,7 +34,10 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
        # As it was when this person last looked at it, and with their changes.
        saved: saved,
        arrangement: saved,
-       message: nil,
+       # Whether there is an empty row, for one more group. Each removal gives the rows new
+       # buttons, so that the second half of a double click removes no other group.
+       adding?: false,
+       removals: 0,
        meanwhile?: false,
        filters: ListFilters.read(%{})
      )
@@ -43,7 +46,24 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
   @impl true
   def handle_event("change", %{"_target" => target} = params, socket),
-    do: {:noreply, socket |> assign(:arrangement, change(socket, target, params)) |> edited()}
+    do: {:noreply, edited(socket, change(socket, target, params))}
+
+  def handle_event("add_group", _params, socket),
+    do: {:noreply, assign(socket, :adding?, can_add?(socket.assigns))}
+
+  # By its tag, because the rows may have changed since the click.
+  def handle_event("remove_group", %{"tag" => tag}, socket) do
+    %{arrangement: %{groups: groups} = layout, removals: removals} = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(
+       arrangement: %{layout | groups: List.keydelete(groups, tag, 0)},
+       adding?: socket.assigns.adding? and tag != nil,
+       removals: removals + 1
+     )
+     |> load()}
+  end
 
   # After a lost connection the browser sends all that it still shows, and `then`, which is
   # what was saved when it last heard from here.
@@ -61,7 +81,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
   def handle_event("undo", _params, socket) do
     {:noreply,
      socket
-     |> assign(arrangement: socket.assigns.saved, message: nil, meanwhile?: false)
+     |> assign(arrangement: socket.assigns.saved, adding?: false, meanwhile?: false)
      |> load()}
   end
 
@@ -77,12 +97,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
       case Configuration.change_list(layout, user, seen) do
         :ok ->
-          saved = Settings.list_layout()
-
-          {:noreply,
-           socket
-           |> assign(saved: saved, arrangement: saved, message: @saved, meanwhile?: false)
-           |> load()}
+          {:noreply, socket |> put_flash(:info, @saved) |> push_navigate(to: ~p"/settings")}
 
         {:error, :changed} ->
           {:noreply, socket |> assign(saved: Settings.list_layout(), meanwhile?: true) |> load()}
@@ -104,10 +119,15 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
     {:noreply,
      cond do
-       same?(saved, old) -> socket
+       same?(saved, old) ->
+         socket
+
        # What someone has chosen stays, and otherwise the page follows what others save.
-       same?(layout, old) -> assign(socket, saved: saved, arrangement: saved, message: nil)
-       true -> assign(socket, saved: saved, meanwhile?: meanwhile? or not same?(layout, saved))
+       same?(layout, old) ->
+         socket |> assign(saved: saved, arrangement: saved) |> load() |> still_adding()
+
+       true ->
+         assign(socket, saved: saved, meanwhile?: meanwhile? or not same?(layout, saved))
      end
      |> load()
      |> hold(socket)}
@@ -121,14 +141,32 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
        else: socket
   end
 
-  defp edited(socket), do: socket |> assign(:message, nil) |> load()
+  # An empty row that got a tag is a row like the others.
+  defp edited(%{assigns: %{arrangement: old}} = socket, layout) do
+    adding? = socket.assigns.adding? and length(layout.groups) <= length(old.groups)
+    socket |> assign(arrangement: layout, adding?: adding?) |> load()
+  end
+
+  # Someone else's groups can have used up what an empty row was for.
+  defp still_adding(socket),
+    do: update(socket, :adding?, &(&1 and can_add?(socket.assigns)))
+
+  defp can_add?(%{arrangement: layout, tags: tags}) do
+    length(layout.groups) < ListLayout.most_groups() and free(layout, all_keys(tags)) != []
+  end
+
+  defp all_keys(tags), do: ListField.details_for(:group) ++ tags
+
+  # What no group has yet.
+  defp free(%{groups: groups}, keys),
+    do: Enum.reject(keys, &List.keymember?(groups, &1, 0))
 
   defp change(socket, target, params) do
     %{arrangement: layout, tags: tags} = socket.assigns
 
     case target do
       ["group", at] ->
-        put_group(layout, at, text(params["group"][at]), ListField.details_for(:group) ++ tags)
+        put_group(layout, at, text(params["group"][at]), all_keys(tags))
 
       ["order", at] ->
         with_row(layout, at, &ListLayout.put_group_order(&1, &2, params["order"][at]))
@@ -211,13 +249,21 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
     )
   end
 
+  # A new row offers what is left. In another one, a tag that is in use swaps the two rows.
+  defp keys_for(group, layout, tags) do
+    for {label, keys} <- [{"AWS details", ListField.details_for(:group)}, {"Tags", tags}],
+        keys = if(group, do: keys, else: free(layout, keys)),
+        keys != [],
+        do: {label, keys}
+  end
+
   defp message(%{changed?: true, meanwhile?: true}),
     do:
       "Not saved yet. Someone else has saved other changes meanwhile. Undo changes shows " <>
         "theirs, and saving replaces them with yours."
 
   defp message(%{changed?: true}), do: @unsaved
-  defp message(%{message: message}), do: message || @unchanged
+  defp message(_unchanged), do: @unchanged
 
   defp row_label(0), do: "Group by"
   defp row_label(_at), do: "Then by"
@@ -231,10 +277,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
         sort: sort,
         sort_order: order,
         rows:
-          for(
-            at <- 0..(ListLayout.most_groups() - 1),
-            do: {at, Enum.at(assigns.arrangement.groups, at)}
-          )
+          Enum.with_index(assigns.arrangement.groups ++ if(assigns.adding?, do: [nil], else: []))
       )
 
     ~H"""
@@ -274,63 +317,85 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
             <div id="menus" phx-hook=".Menus" class="space-y-8">
               <section>
-                <h2 class="text-lg font-bold">Groups</h2>
-                <div
-                  :for={{at, group} <- @rows}
-                  class="grid grid-cols-2 sm:grid-cols-[6rem_1fr_1fr] items-center gap-3 mt-3"
-                >
-                  <label for={"group-#{at}"} class="max-sm:col-span-2">{row_label(at)}</label>
-                  <select
-                    id={"group-#{at}"}
-                    name={"group[#{at}]"}
-                    data-value={if group, do: elem(group, 0)}
-                    disabled={at > length(@arrangement.groups)}
-                    class="select w-full"
+                <h2 id="groups-heading" tabindex="-1" class="text-lg font-bold outline-none">
+                  Groups
+                </h2>
+                <%!-- Room for three rows and the button, so that few groups move nothing below. --%>
+                <div id="groups" class="min-h-52 max-sm:min-h-79">
+                  <p :if={@rows == []} class="mt-3">Not grouped. All instances are in one list.</p>
+                  <div
+                    :for={{group, at} <- @rows}
+                    class="grid grid-cols-[1fr_1fr_2.5rem] sm:grid-cols-[6rem_1fr_1fr_2.5rem] items-center gap-3 mt-3"
                   >
-                    <option value="">Nothing</option>
-                    <optgroup
-                      :for={
-                        {label, keys} <- [
-                          {"AWS details", ListField.details_for(:group)},
-                          {"Tags", @tags}
-                        ]
-                      }
-                      label={label}
+                    <label for={"group-#{at}"} class="max-sm:col-span-3">{row_label(at)}</label>
+                    <select
+                      id={"group-#{at}"}
+                      name={"group[#{at}]"}
+                      data-value={if group, do: elem(group, 0)}
+                      phx-mounted={!group && JS.focus()}
+                      class="select w-full"
                     >
-                      <option
-                        :for={key <- keys}
-                        value={key}
-                        selected={group != nil and key == elem(group, 0)}
+                      <option :if={!group} value="">Choose one</option>
+                      <optgroup
+                        :for={{label, keys} <- keys_for(group, @arrangement, @tags)}
+                        label={label}
                       >
-                        {if ListField.detail?(key),
-                          do: Times.capitalize(ListField.label(key)),
-                          else: key}
+                        <option
+                          :for={key <- keys}
+                          value={key}
+                          selected={group != nil and key == elem(group, 0)}
+                        >
+                          {if ListField.detail?(key),
+                            do: Times.capitalize(ListField.label(key)),
+                            else: key}
+                        </option>
+                      </optgroup>
+                    </select>
+                    <select
+                      id={"order-#{at}"}
+                      name={"order[#{at}]"}
+                      data-value={if group, do: elem(group, 1), else: :asc}
+                      aria-label={"Order of group #{at + 1}"}
+                      disabled={group == nil}
+                      class="select w-full"
+                    >
+                      <option value="asc" selected={group == nil or elem(group, 1) == :asc}>
+                        A to Z
                       </option>
-                    </optgroup>
-                  </select>
-                  <select
-                    id={"order-#{at}"}
-                    name={"order[#{at}]"}
-                    data-value={if group, do: elem(group, 1), else: :asc}
-                    aria-label={"Order of group #{at + 1}"}
-                    disabled={group == nil}
-                    class="select w-full"
-                  >
-                    <option value="asc" selected={group == nil or elem(group, 1) == :asc}>
-                      A to Z
-                    </option>
-                    <option value="desc" selected={group != nil and elem(group, 1) == :desc}>
-                      Z to A
-                    </option>
-                  </select>
+                      <option value="desc" selected={group != nil and elem(group, 1) == :desc}>
+                        Z to A
+                      </option>
+                    </select>
+                    <.trash_button
+                      id={"remove-group-#{at}-#{@removals}"}
+                      label={"Remove group #{at + 1}"}
+                      class="settle"
+                      phx-click={
+                        JS.push("remove_group", value: %{tag: if(group, do: elem(group, 0))})
+                        |> JS.focus(to: "#groups-heading")
+                      }
+                    />
+                  </div>
+                  <div class="flex flex-wrap items-center gap-3 mt-3">
+                    <button
+                      id="add-group"
+                      type="button"
+                      phx-click="add_group"
+                      disabled={@adding? or !can_add?(assigns)}
+                      class="btn btn-plain"
+                    >
+                      <.icon name="hero-plus" class="size-5" /> Add a group
+                    </button>
+                    <span :if={length(@rows) == ListLayout.most_groups()}>Ten groups is the most.</span>
+                  </div>
                 </div>
                 <p class="mt-3">Instances without a value come last.</p>
               </section>
 
               <section>
                 <h2 class="text-lg font-bold">Inside each group</h2>
-                <div class="grid grid-cols-2 sm:grid-cols-[6rem_1fr_1fr] items-center gap-3 mt-3">
-                  <label for="sort" class="max-sm:col-span-2">Sort by</label>
+                <div class="grid grid-cols-[1fr_1fr_2.5rem] sm:grid-cols-[6rem_1fr_1fr_2.5rem] items-center gap-3 mt-3">
+                  <label for="sort" class="max-sm:col-span-3">Sort by</label>
                   <select id="sort" name="sort" data-value={@sort} class="select w-full">
                     <option
                       :for={{sort, {label, _orders}} <- ListLayout.sorts()}
@@ -432,14 +497,24 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
           </p>
           <div class="flex flex-wrap gap-3 mt-2">
             <button
+              id="save-list"
               type="button"
               phx-click="save"
               phx-value-then={ListLayout.encode(@saved)}
+              disabled={!@changed?}
               class="btn btn-primary"
             >
               Save list settings
             </button>
-            <button type="button" phx-click="undo" class="btn btn-plain">Undo changes</button>
+            <button
+              id="undo-list"
+              type="button"
+              phx-click="undo"
+              disabled={!@changed?}
+              class="btn btn-plain"
+            >
+              Undo changes
+            </button>
           </div>
         </div>
 

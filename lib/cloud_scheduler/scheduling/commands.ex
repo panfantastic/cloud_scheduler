@@ -62,6 +62,8 @@ defmodule CloudScheduler.Scheduling.Commands do
     end)
   end
 
+  def extend(%{minutes: 0}, _user), do: refuse("There is nothing to add or take off.")
+
   def extend(args, user) do
     command(args, user, fn instance, run, now ->
       with :ok <- can_adjust(run),

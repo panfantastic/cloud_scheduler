@@ -162,7 +162,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
       |> manage()
       |> assert_has("#lock-box", text: "because you are an admin")
       |> click_button("More hours")
-      |> click_button("Save stop time")
+      |> click_button("Save")
       |> assert_has("dialog[open]", text: "priya@example.com has locked this instance.")
       |> screenshot("s64_admin_save.png")
       |> click_button("dialog[open] button", "Cancel")
@@ -171,8 +171,8 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
 
     conn =
       conn
-      |> click_button("#save", "Save stop time")
-      |> click_button("dialog[open] button", "Save stop time")
+      |> click_button("#save", "Save")
+      |> click_button("dialog[open] button", "Save")
       |> assert_has("#outcome-heading", text: "Saved.")
       |> click_button("Back to the choices")
       |> click_button("Stop now")

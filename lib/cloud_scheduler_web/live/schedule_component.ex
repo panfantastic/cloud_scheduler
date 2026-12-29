@@ -32,15 +32,22 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   end
 
   defp open(%{assigns: %{schedule_id: "new"}} = socket),
-    do: assign(socket, schedule: nil, form: blank(socket.assigns))
+    do: assign(socket, schedule: nil, saved: nil, form: blank(socket.assigns))
 
   defp open(%{assigns: %{schedule_id: id, instance: instance} = assigns} = socket) do
     case Scheduling.get_schedule(id, load: :description) do
       {:ok, schedule} when schedule.instance_id == instance.id ->
-        assign(socket, schedule: schedule, form: filled(schedule, blank(assigns)))
+        form = filled(schedule, blank(assigns))
+        assign(socket, schedule: schedule, saved: wanted(form), form: form)
 
       _gone ->
-        assign(socket, schedule: nil, form: blank(assigns), message: @removed, done?: true)
+        assign(socket,
+          schedule: nil,
+          saved: nil,
+          form: blank(assigns),
+          message: @removed,
+          done?: true
+        )
     end
   end
 
@@ -289,6 +296,12 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
     end
   end
 
+  # What counts for its kind, to tell whether anything has changed.
+  defp wanted(%{kind: "once"} = form),
+    do: {"once", form.date, Times.read_time(form.time), form.minutes, form.timezone}
+
+  defp wanted(form), do: {form.kind, String.trim(form.cron), form.minutes, form.timezone}
+
   defp start_at(%{date: date, time: time, timezone: zone} = form) do
     typed = Times.read_time(time)
 
@@ -375,6 +388,8 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
         shut?: match?({:shut, _}, assigns.lock),
         name: assigns.instance.name || assigns.instance.external_id,
         sentences: sentences(assigns),
+        unchanged?: wanted(assigns.form) == assigns.saved,
+        wrong?: match?({:error, _}, attrs(assigns.form, assigns.now)),
         new?: assigns.schedule_id == "new"
       )
 
@@ -497,29 +512,35 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
           </div>
         </form>
 
+        <p
+          :if={@schedule}
+          id="schedule-unsaved"
+          aria-live="polite"
+          class="min-h-7 mt-4 -mb-2 font-bold"
+        >
+          {if @unchanged? and !@wrong? and !@shut?, do: "No changes to save."}
+        </p>
         <div class="flex flex-wrap gap-3 mt-4">
           <button
             id="save-schedule"
             type="button"
             phx-click="save"
             phx-target={@myself}
-            disabled={@shut?}
+            disabled={@shut? or @done? or @unchanged? or @wrong?}
             class="btn btn-primary settle w-52"
           >
             {if @new?, do: "Add schedule", else: "Save schedule"}
           </button>
           <.link id="cancel-schedule" data-cancel patch={@back} class="btn btn-plain">Cancel</.link>
-          <button
-            :if={@schedule}
-            id="remove-schedule"
-            type="button"
-            phx-click="ask_remove"
-            phx-target={@myself}
-            disabled={@shut?}
-            class="btn btn-plain sm:ml-auto"
-          >
-            Remove schedule
-          </button>
+          <div :if={@schedule} class="ml-auto">
+            <.trash_button
+              id="remove-schedule"
+              label="Remove schedule"
+              phx-click="ask_remove"
+              phx-target={@myself}
+              disabled={@shut?}
+            />
+          </div>
         </div>
       </div>
     </div>

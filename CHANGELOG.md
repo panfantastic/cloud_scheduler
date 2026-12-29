@@ -2,6 +2,23 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.14.0 (build 14, 29 December 2026)
+
+- **Stop now is red, and at the bottom of the panel next to Save**, with a clear gap between
+  them. It still asks first.
+- **"Save stop time" is now "Save".** It is grey until you change the stop time, and also if the
+  time has passed. The line above it says why.
+- **Take time off a stop as well as add to it.** Press the minus button past nothing, and "Add
+  hours" becomes "Subtract hours". In the API, `extend` takes minutes below 0.
+- **The instances list can be grouped by up to ten things**, with a button to add a group and a
+  trash icon to remove one. Saving goes back to Settings.
+- **Every other Save button is grey until there is something to save**: on Settings, Instances
+  list settings, Your details, accounts and schedules. A line near it says why.
+- **Buttons that remove something are now a trash icon**, with the words in a tooltip. They
+  still ask first, except for a group, which counts only once you save.
+- An older version can't start once a list with more than three groups has been saved. Copy the
+  database file first if you may want to go back.
+
 ## 0.13.0 (build 13, 29 December 2026)
 
 - **"Unlock when it stops" is a tick box on every lock.** It is ticked to begin with, and then

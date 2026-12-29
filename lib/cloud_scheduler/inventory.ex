@@ -31,6 +31,7 @@ defmodule CloudScheduler.Inventory do
 
     resource AccountRegion do
       define :record_poll, args: [:account_id, :region, :last_polled_at, :last_error]
+      define :record_read, args: [:account_id, :region, :last_read_at]
       define :record_event, args: [:account_id, :region, :last_event_at]
       define :record_queue_error, args: [:account_id, :region, :queue_error]
       define :record_error, args: [:account_id, :region, :last_error]
@@ -60,7 +61,7 @@ defmodule CloudScheduler.Inventory do
       define :find_instances, action: :read
       define :instances_in_region, action: :in_region, args: [:account_id, :region]
       define :observe_instance, action: :observe
-      define :mark_gone
+      define :mark_gone, args: [:last_seen_at]
       define :set_power_error, args: [:power_error, :power_error_at]
     end
   end

@@ -33,7 +33,7 @@ defmodule CloudSchedulerWeb.Browser.EventsTest do
       |> assert_has("[data-phx-main].phx-connected")
       |> click_link("Events of Main")
       |> assert_has("h1", text: "Events of Main")
-      |> assert_has("#no-events", text: "No events have arrived in the last 30 days.")
+      |> assert_has("#no-events", text: "No events in the last 30 days.")
       |> assert_has("#show-new[disabled]", text: "No new events")
 
     arrive([event(detail: "running", at: utc("14:59"))])
@@ -90,6 +90,36 @@ defmodule CloudSchedulerWeb.Browser.EventsTest do
     |> click_button("Show older events")
     |> assert_has("[data-event]", count: 62)
     |> refute_has("#show-older")
+  end
+
+  test "S67 what a poll finds: each line says how the app found out", %{conn: conn} do
+    account(event_queue_name: "scheduler")
+    cloud_instance("i-1", tags: %{"Name" => "web-1"}, state: :running)
+    at("15:00")
+    Tick.start()
+    arrive([event(detail: "running", at: utc("14:59"))])
+
+    conn =
+      conn
+      |> visit("/accounts/#{seen("i-1").account_id}/events")
+      |> assert_has("[data-phx-main].phx-connected")
+
+    at("15:07")
+    FakeProvider.change_instance("i-1", state: :stopped)
+    cloud_instance("i-2", tags: %{"Name" => "batch-1"}, state: :running)
+    Inventory.Poller.poll_all()
+
+    conn
+    |> assert_has("[data-event]", count: 1)
+    |> click_button("Show 2 new events")
+    |> assert_has("[data-event]", count: 3)
+    |> assert_has("[data-event]", text: "From an event")
+    |> assert_has("[data-event]", text: "Found by polling", count: 2)
+    |> assert_has("[data-event]", text: "After today at 15:00:00", count: 2)
+    |> assert_has("[data-event]", text: "It was stopped outside the app")
+    |> assert_has("[data-event]", text: "New instance, running")
+    |> assert_has("[data-event]", text: "batch-1")
+    |> screenshot("s67_polling.png")
   end
 
   test "S62 the event log: an account without a queue says so", %{conn: conn} do

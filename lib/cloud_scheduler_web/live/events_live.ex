@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.EventsLive do
   @moduledoc """
-  What arrived in one account's event queue, and what the app did with it. Only for the
-  people in `ACCOUNT_ADMIN_EMAILS`. SPEC.md, section 8.
+  What arrived in one account's event queue, what the app found by itself, and what it did
+  about each. Only for the people in `ACCOUNT_ADMIN_EMAILS`. SPEC.md, section 8.
 
   New events wait behind a button, so that no line moves while someone reads.
   """
@@ -90,7 +90,18 @@ defmodule CloudSchedulerWeb.EventsLive do
   defp said(%{kind: :state_change, detail: state}), do: "It is #{String.replace(state, "-", " ")}"
   defp said(%{kind: :tag_change, detail: nil}), do: "Its tags changed"
   defp said(%{kind: :tag_change, detail: keys}), do: "Changed tags: #{keys}"
+  defp said(%{kind: :found, detail: state}), do: "New instance, #{state_words(state)}"
+  defp said(%{kind: :terminated}), do: "It was terminated"
+  defp said(%{kind: :started}), do: "It was started outside the app"
+  defp said(%{kind: :stopped}), do: "It was stopped outside the app"
   defp said(%{detail: detail}), do: detail || "Something else"
+
+  defp state_words("pending"), do: "starting"
+  defp state_words(state), do: String.replace(state, "_", " ")
+
+  defp source_words(:event), do: "From an event"
+  defp source_words(:poll), do: "Found by polling"
+  defp source_words(:app), do: "Found when the app checked it"
 
   defp new_words(0, false), do: "No new events"
   defp new_words(0, true), do: "Update the list"
@@ -120,9 +131,10 @@ defmodule CloudSchedulerWeb.EventsLive do
       </div>
 
       <p class="max-w-3xl">
-        What arrived in the account's event queue, and what the app did with it. Events are kept for {day_words(
+        What arrived in the account's event queue, what the app found by polling, and what it did
+        about each. A poll that finds nothing new isn't listed. Events are kept for {day_words(
           Settings.event_log_days()
-        )}. Polling isn't listed here.
+        )}.
       </p>
 
       <div id="queue" aria-live="polite" class="h-20 overflow-y-auto">
@@ -144,17 +156,17 @@ defmodule CloudSchedulerWeb.EventsLive do
       </div>
 
       <p :if={@events == []} id="no-events" class="font-bold">
-        No events have arrived in the last {day_words(Settings.event_log_days())}.
+        No events in the last {day_words(Settings.event_log_days())}.
       </p>
 
       <div :if={@events != []} class="overflow-x-auto">
         <table id="events" class="table table-fixed min-w-5xl [&_td]:align-top [&_tr]:text-base">
           <thead>
             <tr>
-              <th class="w-[17%]">Arrived</th>
+              <th class="w-[17%]">Noticed</th>
               <th class="w-[17%]">Happened</th>
               <th class="w-[17%]">Instance</th>
-              <th class="w-[17%]">The event said</th>
+              <th class="w-[17%]">What happened</th>
               <th>What the app did</th>
             </tr>
           </thead>
@@ -162,6 +174,7 @@ defmodule CloudSchedulerWeb.EventsLive do
             <tr :for={event <- @events} data-event={event.id}>
               <td>
                 <p>{Times.capitalize(Times.exact(event.received_at, @now, @timezone))}</p>
+                <p data-role="source" class="text-base-content/70">{source_words(event.source)}</p>
                 <p :if={event.deliveries > 1} data-role="again">
                   Came {event.deliveries} times, last {Times.exact(
                     event.last_received_at,
@@ -171,9 +184,16 @@ defmodule CloudSchedulerWeb.EventsLive do
                 </p>
               </td>
               <td>
-                {if event.happened_at,
-                  do: Times.capitalize(Times.exact(event.happened_at, @now, @timezone)),
-                  else: "Not said"}
+                {cond do
+                  event.happened_at ->
+                    Times.capitalize(Times.exact(event.happened_at, @now, @timezone))
+
+                  event.not_before ->
+                    "After #{Times.exact(event.not_before, @now, @timezone)}"
+
+                  true ->
+                    "Not said"
+                end}
               </td>
               <td class="wrap-anywhere">
                 <%= if instance = @instances[event.instance_id] do %>

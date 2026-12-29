@@ -71,15 +71,18 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `slack_tag_key` | Instance tag that names a Slack channel |
 | `default_slack_channel` | **[P]** Used when an instance has no channel of its own |
 | `last_event_at`, `last_polled_at`, `last_error` | **[P]** Recorded per region. The first two decide when to poll |
+| `last_read_at` | **[P]** Recorded per region. The last poll that worked, so that the event log knows what is new |
 | `queue_error` | **[P]** Recorded per region. Why its event queue can't be read, which is not the same as `last_error`: polling still works |
 
-**EventRecord [P]** (one message from a queue, in the log of the account it belongs to)
+**EventRecord [P]** (one message from a queue, or one difference that the app found by itself, in the log of the account it belongs to)
 
 | Field | Notes |
 |---|---|
-| `message_id` | From SQS. Unique per account, so a message that is delivered again stays one record |
-| `kind`, `region`, `instance_id`, `detail` | `state_change`, `tag_change` or `other`. The detail is the state, the keys of the changed tags, or what else it was |
-| `happened_at`, `received_at` | When the event says it happened, and when the app first got it |
+| `message_id` | From SQS, or made up for a difference. Unique per account, so a message that is delivered again stays one record |
+| `source` | `event`, `poll`, or `app` when the app looked at the instance before or after a start or stop |
+| `kind`, `region`, `instance_id`, `detail` | `state_change`, `tag_change` or `other` for a message, and `found`, `terminated`, `started` or `stopped` for a difference. The detail is the state, the keys of the changed tags, or what else it was |
+| `happened_at`, `received_at` | When the event says it happened, and when the app first got it or saw it |
+| `not_before` | For a difference, when the app had last looked |
 | `deliveries`, `last_received_at` | How often it has come, and when it last did |
 | `outcome`, `note` | `read`, `ignored` or `failed`, and why |
 
@@ -195,6 +198,12 @@ The app's instance role needs permission to call `sts:AssumeRole` on the managed
 **Events first.** The app listens to every queue all the time. Adding, changing or removing an account's queue counts without a restart. **[P]** An event is a prompt to look, not the truth: the app reads that instance from AWS and then updates its state, tags and run. Repeated or out-of-order events therefore do no harm. A message is deleted only after it has been handled.
 
 **The event log.** Every message in an account's queue is kept in that account's log, with what the app did about it, also when it was ignored or couldn't be handled. A message in a central queue goes into the log of the account it is about, and into none if the app has no such account or it is off. Records are deleted `EVENT_LOG_DAYS` after the message last came. The log is only for people to read: nothing in the app decides anything from it.
+
+Whatever the app finds without an event goes into the same log, whether by polling or when it checks an instance for a start or stop:
+
+- A new instance, and one that has been terminated, managed or not. **[P]** On the first look at a region everything is new, so that adds nothing.
+- A managed instance that was started or stopped outside the app, if it is of a kind that the app can start and stop. What the app did itself isn't logged here.
+- A poll that finds no difference adds nothing, and neither does a difference that an event has already shown.
 
 **Polling as the safety net.** If nothing has been heard from an account's region for a quiet period, the app reads all of that region's instances once, and the quiet period starts again.
 
@@ -342,7 +351,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
    **Switch off** and **Remove** are on the page where an account is edited. Each asks first, and names the instances that nothing will stop any more. An account that is off stays on the page, says so, and has **Switch on** in place of Check. If AWS refuses then, it stays off, and the reason is shown in space kept for it.
 
-   **Events** on an account opens its event log, newest first: when each event arrived and happened, the instance, what it said, and what the app did. New ones wait behind a button that says how many there are, so no line moves while someone reads. If one that is on the page has only come again, the button says "Update the list". The page says so if the account is off, has no queue, or has one that can't be read.
+   **Events** on an account opens its event log, newest first: when the app noticed each one, whether that was from an event or by polling, when it happened, the instance, what happened, and what the app did. New ones wait behind a button that says how many there are, so no line moves while someone reads. If one that is on the page has only come again, the button says "Update the list". The page says so if the account is off, has no queue, or has one that can't be read.
 4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
    - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, how many days to keep the event log, and the fallback time zone, with a line that says when it is used. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
    - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
@@ -598,6 +607,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S64 a lock | An instance that is on | A user locks it, and then they, another user and an admin try to change it or its schedules, in the app and over the API | Only the first can, and the other is told who has locked it. The admin is told too, and can if they confirm. The holder is warned first on Slack. The lock ends with the run, and nothing on the page moves | D, A, U |
 | S65 schedules in a modal | Instances with and without schedules | Someone opens the schedules from "Follow the schedule", and adds, edits and removes one, or cancels | One view at a time in one modal, which says what was done. The panel is as it was, and focus is back on Edit | U |
 | S66 the time picker | Any time that can be chosen | Someone scrolls, drags, clicks, uses the arrow keys or types | The box and the cron line follow, going round at midnight. Nothing moves and nothing is saved. It fits a phone, above the box if there is no room below, or else beside it, and shorter if it fits nowhere | U |
+| S67 what a poll finds | Instances that the app knows, managed and not | Some are created, terminated, started or stopped in AWS without an event, and the app polls | The account's log has one line for each, which says that polling found it and what the app did. Starts and stops count for managed ones only. There is no line for what the app did itself, for what an event already showed, or for the first look at a region | D, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -615,7 +625,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S66 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S67 |
 | 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

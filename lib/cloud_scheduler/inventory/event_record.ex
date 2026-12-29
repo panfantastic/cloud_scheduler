@@ -1,7 +1,7 @@
 defmodule CloudScheduler.Inventory.EventRecord do
   @moduledoc """
-  One message that arrived in an event queue, and what the app did with it. Kept for a
-  while, for the people who set up the accounts. Nothing in the app depends on it.
+  One message that arrived in an event queue, or one difference that the app found by
+  itself, and what it did about it. Kept for a while, for the people who set up the accounts. Nothing in the app depends on it.
   """
 
   use Ash.Resource,
@@ -12,6 +12,8 @@ defmodule CloudScheduler.Inventory.EventRecord do
   sqlite do
     table "event_records"
     repo CloudScheduler.Repo
+    # For the lines from before there were others.
+    migration_defaults source: ~S("event")
 
     references do
       reference :account, on_delete: :delete
@@ -38,11 +40,13 @@ defmodule CloudScheduler.Inventory.EventRecord do
       accept [
         :account_id,
         :message_id,
+        :source,
         :kind,
         :region,
         :instance_id,
         :detail,
         :happened_at,
+        :not_before,
         :received_at,
         :last_received_at,
         :outcome,
@@ -63,9 +67,25 @@ defmodule CloudScheduler.Inventory.EventRecord do
 
     attribute :message_id, :string, allow_nil?: false
 
+    attribute :source, :atom do
+      description "An event, a poll, or the app itself when it was about to start or stop one."
+      allow_nil? false
+      default :event
+      constraints one_of: [:event, :poll, :app]
+    end
+
     attribute :kind, :atom do
       allow_nil? false
-      constraints one_of: [:state_change, :tag_change, :other]
+
+      constraints one_of: [
+                    :state_change,
+                    :tag_change,
+                    :other,
+                    :found,
+                    :terminated,
+                    :started,
+                    :stopped
+                  ]
     end
 
     attribute :region, :string
@@ -76,6 +96,10 @@ defmodule CloudScheduler.Inventory.EventRecord do
     end
 
     attribute :happened_at, :utc_datetime_usec, description: "What the event says."
+
+    attribute :not_before, :utc_datetime_usec,
+      description: "Without an event, when the app last looked and it hadn't happened yet."
+
     attribute :received_at, :utc_datetime_usec, allow_nil?: false
     attribute :last_received_at, :utc_datetime_usec, allow_nil?: false
     attribute :deliveries, :integer, allow_nil?: false, default: 1

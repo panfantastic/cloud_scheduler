@@ -2,6 +2,15 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.10.0 (build 10, 29 December 2026)
+
+- **An account's event log also shows what polling finds:** new and terminated instances, and
+  managed ones that were started or stopped outside the app. A poll that finds nothing new
+  adds no line, and neither does anything the app did itself.
+- Each line says whether it came from an event or from polling. Without an event nobody knows
+  exactly when it happened, so the line says when the app had last looked.
+- The Settings page's "Keep events for" counts for these lines too.
+
 ## 0.9.0 (build 9, 29 December 2026)
 
 - **You can lock an instance while it is on**, so that nobody else can stop it, or change its

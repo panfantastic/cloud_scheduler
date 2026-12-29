@@ -26,6 +26,14 @@ defmodule CloudScheduler.Inventory.AccountRegion do
       upsert_fields [:last_polled_at, :last_error]
     end
 
+    create :record_read do
+      description "All of its instances were read, so whatever turns up later is new."
+      accept [:account_id, :region, :last_read_at]
+      upsert? true
+      upsert_identity :unique_region
+      upsert_fields [:last_read_at]
+    end
+
     create :record_event do
       description "An event was handled. An error stays until a poll has worked."
       accept [:account_id, :region, :last_event_at]
@@ -55,6 +63,7 @@ defmodule CloudScheduler.Inventory.AccountRegion do
     attribute :region, :string, allow_nil?: false
     attribute :last_event_at, :utc_datetime_usec
     attribute :last_polled_at, :utc_datetime_usec
+    attribute :last_read_at, :utc_datetime_usec, description: "The last poll that worked."
     attribute :last_error, :string
     attribute :queue_error, :string
   end

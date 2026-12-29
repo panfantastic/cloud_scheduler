@@ -1,7 +1,7 @@
 defmodule CloudScheduler.Inventory.EventLog do
   @moduledoc """
-  What arrived in the event queues, for each account. A message that is delivered again
-  stays one line, and the line counts how often it came.
+  What arrived in the event queues, for each account, and what the app found by itself. A
+  message that is delivered again stays one line, and the line counts how often it came.
   """
 
   require Ash.Query
@@ -40,7 +40,26 @@ defmodule CloudScheduler.Inventory.EventLog do
       end
     end
 
-    case Repo.transact(write) do
+    write(write)
+  end
+
+  @doc "Notes what a poll found, or the app when it looked at an instance by itself."
+  def record_difference(account, source, line) do
+    write(fn ->
+      Inventory.create_event_record(
+        Map.merge(line, %{
+          account_id: account.id,
+          message_id: Ash.UUID.generate(),
+          source: source,
+          last_received_at: line.received_at,
+          outcome: :read
+        })
+      )
+    end)
+  end
+
+  defp write(fun) do
+    case Repo.transact(fun) do
       {:ok, _record} -> :ok
       {:error, error} -> failed(error)
     end

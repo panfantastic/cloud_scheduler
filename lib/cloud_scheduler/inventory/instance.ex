@@ -75,7 +75,7 @@ defmodule CloudScheduler.Inventory.Instance do
     end
 
     update :mark_gone do
-      accept []
+      accept [:last_seen_at]
       change set_attribute(:observed_state, :gone)
     end
 

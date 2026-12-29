@@ -13,6 +13,9 @@ defmodule CloudScheduler.Inventory do
       base_route "/instances", Instance do
         index :list
         get :read
+        post :lock, route: "/:instance_id/lock"
+        post :unlock, route: "/:instance_id/unlock"
+        post :set_unlock_on_stop, route: "/:instance_id/unlock-on-stop"
       end
     end
   end
@@ -63,6 +66,10 @@ defmodule CloudScheduler.Inventory do
       define :observe_instance, action: :observe
       define :mark_gone, args: [:last_seen_at]
       define :set_power_error, args: [:power_error, :power_error_at]
+      define :set_lock, args: [:locked_by_id, :unlock_on_stop]
+      define :lock_instance, action: :lock, args: [:instance_id]
+      define :unlock_instance, action: :unlock, args: [:instance_id]
+      define :set_unlock_on_stop, args: [:instance_id, :unlock_on_stop]
     end
   end
 

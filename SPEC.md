@@ -94,6 +94,8 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `tags` | Map, copied from AWS |
 | `managed`, `controllable` | Worked out each time the instance is read. `controllable` is false for the kinds in section 3, rule 3 |
 | `power_error`, `power_error_at` | Set when a start or stop is given up on. Shown as the error symbol |
+| `locked_by` | User who has locked the instance, or empty |
+| `unlock_on_stop` | Whether that lock ends when the instance stops. True for every new lock |
 
 ### Scheduling
 
@@ -121,7 +123,6 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `started_at` | When the start was due, requested or first seen |
 | `stop_mode`, `stop_at` | `at` with a time, or `indefinite` with no time. A missing `stop_at` alone never means indefinite |
 | `last_touched_by` | User who last started or extended it. Empty for `cron` and `external` until someone does |
-| `locked_by` | User who has locked the instance for as long as this run lasts, or empty |
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
 | `warned_at`, `warn_error` | When someone was warned, or why nobody could be. Cleared whenever the stop time changes |
 | `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
@@ -269,10 +270,13 @@ Each account that is on has a supervisor of its own in the app's supervision tre
 
 Someone with a long job on an instance can lock it, so that nobody else stops it.
 
-- Any user can lock an instance that is on and that nobody has locked. **[P]** Then only they can stop it, change its stop time, or add, change or remove its schedules. Everyone else is refused, with the name of who has locked it.
-- **Admins can override**, and only they. Those are the people in `ACCOUNT_ADMIN_EMAILS` and on the admin networks (section 7). Each time, they are first told who has locked the instance. The lock stays.
-- **[P]** Only the user who set the lock can end it. It also ends by itself with the run, whatever ended that, a dry-run stop included.
-- **[P]** A lock doesn't keep an instance on. The stop time still counts, a schedule can still move it later, and changes made in AWS still count.
+- Any user can lock an instance that is on and that nobody has locked. **[P]** Then only they can start or stop it, change its stop time, or add, change or remove its schedules. Everyone else is refused, with the name of who has locked it.
+- **Unlock when it stops** is a tick on the lock, and every new lock has it. With it, the lock ends as soon as the app sees that the instance has stopped, whoever stopped it. A stop or start in a dry run counts, and so does a start that fails.
+- Without the tick, the lock stays through every stop, inside or outside the app, until someone ends it. **[P]** If the tick is put back while the instance is off, the lock ends the next time that it stops.
+- Only the user who set the lock, or an admin, can change the tick or unlock. That works while the instance is off too.
+- **Admins can override**, and only they. Those are the people in `ACCOUNT_ADMIN_EMAILS` and on the admin networks (section 7). They are first told who has locked the instance. The lock stays, unless they unlock it.
+- **[P]** A lock always ends when the instance is terminated or gone, or when the scheduler no longer manages it, because nobody could unlock it then. It stays while the account is switched off, if it doesn't have the tick.
+- **[P]** A lock keeps an instance neither on nor off. The stop time still counts, a schedule can still start it or move the stop later, and changes made in AWS still count.
 - Whoever has locked an instance is the first to be warned before it stops (section 6). If someone else set the stop, they are warned even if that person was warned already, or if the stop was near when it was set.
 
 ### Changes made outside the app
@@ -373,7 +377,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
 - The name, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
-- **The lock**, always there and the same size: who has locked the instance, what that means, and **Lock** or **Unlock**. Lock is disabled while the instance is off. If someone else has locked it, everything below is disabled where it is. For an admin it isn't, but saving or stopping first asks: "priya@example.com has locked this instance."
+- **The lock**, always there and the same size: who has locked the instance, what that means, **Lock** or **Unlock**, and a tick box, **Unlock when it stops**. Lock is disabled while the instance is off, and the tick box while there is no lock. If someone else has locked it, the tick box and everything below are disabled where they are, and there is no Unlock. For an admin they aren't, but saving, stopping or unlocking first asks: "priya@example.com has locked this instance." The tick box doesn't ask, because it is under that person's name and can be put back.
 - **Stop now**, always there and disabled while the instance is off. It opens a question over the page, "Stop db-1 now?", with **Stop db-1** and **Cancel**. The question never opens over the Stop now button, so a double click can't answer it. Focus starts on Cancel, Escape cancels, and clicking next to it does nothing. Adding hours to an instance that is kept on asks first too: "It is set to keep on. It will now stop today at 23:10, 3 hours from now." Cancel leaves it kept on.
 - Four choices, always all shown:
   1. **Add hours** to the current stop, or counted from now if there is none. When stopped, **For some hours** from now, starting at the default length.
@@ -468,8 +472,8 @@ prod, No client   bastion
 
 A JSON API at `/api`, built with `ash_json_api` 1.9 from the same Ash actions as the pages, so the two can't behave differently. Access is the same as for the pages (section 7). There is no other way in, and no separate account for scripts.
 
-- **Instances:** list and read, including any schedule, its next start and any error, with a filter on any tag. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
-- **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend, follow the schedule, stop now, lock, unlock. An admin who changes an instance that someone else has locked, or its schedules, gives `override_lock`.
+- **Instances:** list and read, including any schedule, its next start and any error, who has locked it, with a filter on any tag. Lock, unlock, and choose whether the lock ends with a stop. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
+- **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend, follow the schedule, stop now. An admin who changes an instance that someone else has locked, its lock or its schedules, gives `override_lock`.
 - **Schedules:** list, create, edit, delete. Give either `cron` or `start_at`. Giving a saved schedule the other one changes its kind.
 - **Errors:** a refused action returns a 4xx status with a message a person can act on.
 
@@ -626,13 +630,14 @@ Database tests run one at a time, because SQLite allows one writer.
 | S61 a slow account | Several accounts, one of which doesn't answer or crashes | Stops, starts and polls come due in all of them | The others go out on time, and are polled. The slow one catches up when it answers, and only a crashed one is restarted | D |
 | S62 the event log | An account with a queue | Events arrive that the app reads, ignores or can't handle, some more than once, and then the days to keep them pass | Someone who may open the accounts sees each once, with what the app did and why. No line moves until they ask for the new ones. Old ones are gone. Nobody else can open the log | D, A, U |
 | S63 own Slack details | Someone whose email on Slack isn't the one they sign in with | They type another email or a member ID on their own page | It is saved only if Slack knows it, and their warnings go there. If Slack doesn't know it or can't be asked, nothing is saved, and the page says what to do | D, U |
-| S64 a lock | An instance that is on | A user locks it, and then they, another user and an admin try to change it or its schedules, in the app and over the API | Only the first can, and the other is told who has locked it. The admin is told too, and can if they confirm. The holder is warned first on Slack. The lock ends with the run, and nothing on the page moves | D, A, U |
+| S64 a lock | An instance that is on | A user locks it, and then they, another user and an admin try to change it or its schedules, in the app and over the API | Only the first can, and the other is told who has locked it. The admin is told too, and can if they confirm. The holder is warned first on Slack. Nothing on the page moves | D, A, U |
 | S65 schedules in a modal | Instances with and without schedules | Someone opens the schedules from "Follow the schedule", and adds, edits and removes one, or cancels | One view at a time in one modal, which says what was done. The panel is as it was, and focus is back on Edit | U |
 | S66 the time picker | Any time that can be chosen | Someone scrolls, drags, clicks, uses the arrow keys or types | The box and the cron line follow, going round at midnight. Nothing moves and nothing is saved. It fits a phone, above the box if there is no room below, or else beside it, and shorter if it fits nowhere | U |
 | S67 what a poll finds | Instances that the app knows, managed and not | Some are created, terminated, started or stopped in AWS without an event, and the app polls | The account's log has one line for each, which says that polling found it and what the app did. Starts and stops count for managed ones only. There is no line for what the app did itself, for what an event already showed, or for the first look at a region | D, U |
 | S68 finding a time zone | The schedule editor, and the settings | Someone types part of a time zone's name, and chooses one, or types what no name has, or leaves | The list has only the names with that text. Only a choice or a whole name changes the zone, and anything else puts back the one before. Nothing moves | U |
 | S69 test users | `TEST_USERS` names some people, or nobody | Someone on an admin network switches to one, and back, and others try to | Pages, live connections and the API act as that person, and every page says so. Nobody can become anyone else, or switch from elsewhere, and nobody can sign in through the proxy. With nobody named there is no strip, and an earlier choice no longer counts | A, U |
 | S70 the list's settings | Instances with several tags, in several states | An admin changes the groups, order, search and filters, and saves, undoes or leaves, and someone else tries to | The preview follows at once, and the list only once it is saved, for everyone and after a restart. Leaving with changes asks first. Nothing on the page moves. Someone who isn't an admin gets a 403 | D, A, U |
+| S71 unlock when it stops | A locked instance, with the tick or without | It stops, by the app or outside it, or is terminated, and the holder, another user and an admin start it, change the tick or unlock | With the tick the lock ends at the stop. Without it the lock stays, only the holder or an admin can start the instance, and its schedules still do. Only those two can change the tick or unlock, and an admin is first told whose lock it is. A terminated instance has no lock. Nothing on the page moves | D, A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -650,7 +655,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S70 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S71 |
 | 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

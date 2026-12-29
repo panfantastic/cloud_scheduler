@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.Browser.TestUsersTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{Scheduling, Tick}
+  alias CloudScheduler.{Inventory, Tick}
 
   @moduletag :capture_log
   # No email header: this browser comes straight to the app.
@@ -51,7 +51,7 @@ defmodule CloudSchedulerWeb.Browser.TestUsersTest do
     |> within("#manage", &click_button(&1, "Turn on"))
     |> assert_has("[data-instance='i-1'] [data-role=state]", text: "Running")
 
-    Scheduling.lock_instance!(seen("i-1").id, actor: user("ann@example.com"))
+    Inventory.lock_instance!(seen("i-1").id, actor: user("ann@example.com"))
 
     conn
     |> within("#test-users", &click_button(&1, "bob@example.com"))

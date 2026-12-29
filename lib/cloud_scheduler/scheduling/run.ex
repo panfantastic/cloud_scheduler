@@ -32,7 +32,6 @@ defmodule CloudScheduler.Scheduling.Run do
       :stop_mode,
       :stop_at,
       :last_touched_by_email,
-      :locked_by_email,
       :ended_at,
       :end_reason
     ]
@@ -137,10 +136,6 @@ defmodule CloudScheduler.Scheduling.Run do
       require_atomic? false
     end
 
-    update :lock_run do
-      accept [:locked_by_id, :warned_at]
-    end
-
     update :begin_due_stop do
       description "Fails as stale if the stop has been moved since the run was read."
       accept []
@@ -201,20 +196,6 @@ defmodule CloudScheduler.Scheduling.Run do
       argument :instance_id, :uuid, allow_nil?: false
       argument :override_lock, :boolean, description: @override
       run fn input, context -> Commands.stop(input.arguments, context.actor) end
-    end
-
-    action :lock, :struct do
-      description "Locks an instance that is on, until it stops. Only you and admins can change it then."
-      constraints instance_of: __MODULE__
-      argument :instance_id, :uuid, allow_nil?: false
-      run fn input, context -> Commands.lock(input.arguments, context.actor) end
-    end
-
-    action :unlock, :struct do
-      description "Takes your own lock away."
-      constraints instance_of: __MODULE__
-      argument :instance_id, :uuid, allow_nil?: false
-      run fn input, context -> Commands.unlock(input.arguments, context.actor) end
     end
   end
 
@@ -280,7 +261,6 @@ defmodule CloudScheduler.Scheduling.Run do
   relationships do
     belongs_to :instance, Instance, allow_nil?: false
     belongs_to :last_touched_by, User
-    belongs_to :locked_by, User
     belongs_to :schedule, Schedule, attribute_type: :integer
 
     has_many :power_actions, PowerAction, sort: [id: :asc]
@@ -288,7 +268,6 @@ defmodule CloudScheduler.Scheduling.Run do
 
   calculations do
     calculate :last_touched_by_email, :string, expr(last_touched_by.email), public?: true
-    calculate :locked_by_email, :string, expr(locked_by.email), public?: true
   end
 
   def open_statuses, do: @open

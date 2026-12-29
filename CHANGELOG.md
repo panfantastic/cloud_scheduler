@@ -2,6 +2,20 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.13.0 (build 13, 29 December 2026)
+
+- **"Unlock when it stops" is a tick box on every lock.** It is ticked to begin with, and then
+  the lock ends as soon as the app sees that the instance has stopped, whoever stopped it.
+- **Untick it to keep the lock** through every stop, until someone unlocks it. While the
+  instance is off, only you or an admin can start it. Its schedules still do.
+- **Admins can unlock an instance that someone else has locked**, after a question that names
+  them. They can change the tick box too.
+- A lock always ends when the instance is terminated, or when its tag takes it off the scheduler.
+- In the API, `lock` and `unlock` now return the instance instead of its run, and
+  `unlock-on-stop` is new. `locked_by_email` has moved from the run to the instance.
+- Locks that are set now are carried over. An older version can't use the database once this
+  one has started, so copy the database file first if you may want to go back.
+
 ## 0.12.0 (build 12, 29 December 2026)
 
 - **Admins can choose how the instances list looks for everyone**, on a new page under

@@ -177,7 +177,48 @@ defmodule CloudSchedulerWeb.SchedulesApiTest do
     assert {400, _error} = remove.("alex@example.com", "?override_lock=true")
     assert {201, _run} = stop.("boss@example.com", %{minutes: 60, override_lock: true})
     assert {200, _removed} = remove.("boss@example.com", "?override_lock=true")
-    assert {201, _run} = request(ctx.conn, :post, ctx.path <> "/unlock", run.(%{}))
+    assert {201, _instance} = request(ctx.conn, :post, ctx.path <> "/unlock", run.(%{}))
     assert {201, _run} = stop.("alex@example.com", %{minutes: 60})
+  end
+
+  test "S71 unlock when it stops: also in the API", ctx do
+    put_setting(:account_admin_emails, ["boss@example.com"])
+    [holder, other, admin] = ["sam@example.com", "alex@example.com", "boss@example.com"]
+    known = %{override_lock: true}
+
+    post = fn email, action, attributes ->
+      body = %{data: %{attributes: attributes}}
+      request(ctx.conn, :post, "#{ctx.path}/#{action}", body, email)
+    end
+
+    {201, _run} = post.(holder, "start", %{})
+    {201, locked} = post.(holder, "lock", %{})
+    assert %{"unlock_on_stop" => true} = locked["data"]["attributes"]
+
+    keep = %{unlock_on_stop: false}
+    assert {400, _error} = post.(other, "unlock-on-stop", Map.merge(keep, known))
+    assert {400, _error} = post.(admin, "unlock-on-stop", keep)
+    assert {201, _instance} = post.(admin, "unlock-on-stop", Map.merge(keep, known))
+    {201, _run} = post.(holder, "stop", %{})
+
+    {200, read} = request(ctx.conn, :get, ctx.path)
+
+    assert %{
+             "observed_state" => "stopped",
+             "locked_by_email" => ^holder,
+             "unlock_on_stop" => false
+           } = read["data"]["attributes"]
+
+    assert {400, %{"errors" => [%{"detail" => detail}]}} = post.(other, "start", known)
+    assert detail =~ "sam@example.com has locked"
+    assert {400, _error} = post.(admin, "start", %{})
+    assert {201, _run} = post.(admin, "start", known)
+    assert {201, _run} = post.(holder, "stop", %{})
+    assert {201, _run} = post.(holder, "start", %{})
+
+    assert {400, _error} = post.(other, "unlock", known)
+    assert {400, _error} = post.(admin, "unlock", %{})
+    assert {201, unlocked} = post.(admin, "unlock", known)
+    assert unlocked["data"]["attributes"]["locked_by_email"] == nil
   end
 end

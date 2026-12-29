@@ -10,7 +10,8 @@ Amazon EC2, across several AWS accounts.
   also keep an instance on with no stop time.
 - **Schedules** turn an instance on once, or again and again at set times.
 - **Slack warns someone 15 minutes before a stop**, with a link to extend it.
-- **Anyone can lock an instance while it is on**, so that only they or an admin can stop it.
+- **Anyone can lock an instance while it is on**, so that only they or an admin can
+  stop it. The lock ends when the instance stops, unless they untick that.
 - **An EC2 tag decides what it may touch.** It never starts or stops an instance without
   the tag, even one that is already running.
 - **It starts in a dry run**, which only logs what it would do.

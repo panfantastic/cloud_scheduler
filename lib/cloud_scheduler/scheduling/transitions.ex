@@ -5,6 +5,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   """
 
   alias CloudScheduler.{Clock, Inventory, Operations, Scheduling, Settings}
+  alias CloudScheduler.Scheduling.Lock
 
   @typedoc "When a run stops."
   @type stop :: {:at, DateTime.t()} | :indefinite
@@ -161,6 +162,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
     case action.action do
       :start ->
+        Lock.stopped(instance.id)
         attrs = %{status: :failed, end_reason: :start_failed, ended_at: now}
         Scheduling.update_run!(run, attrs)
 
@@ -172,6 +174,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
   defp ended(run, instance, status, reason, at) do
     clear_error(instance)
+    Lock.stopped(instance.id)
     ended_at = Enum.max([at, run.started_at], DateTime)
     Scheduling.update_run!(run, %{status: status, end_reason: reason, ended_at: ended_at})
   end

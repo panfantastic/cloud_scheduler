@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.Browser.LockTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{FakeProvider, Scheduling, Tick}
+  alias CloudScheduler.{FakeProvider, Inventory, Scheduling, Tick}
 
   @moduletag :capture_log
   @moduletag browser_context_opts: [
@@ -21,8 +21,8 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     {:ok, id: seen("i-1").id}
   end
 
-  defp lock_as(id, email), do: Scheduling.lock_instance!(id, actor: user(email))
-  defp locked_by(id), do: Scheduling.get_open_run!(id, load: :locked_by_email).locked_by_email
+  defp lock_as(id, email), do: Inventory.lock_instance!(id, actor: user(email))
+  defp locked_by(id), do: Inventory.get_instance!(id, load: :locked_by_email).locked_by_email
 
   defp manage(conn, id \\ "i-1") do
     conn
@@ -99,6 +99,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
       |> assert_has("[data-instance='i-1'] [data-role=lock]", text: "priya")
       |> refute_has("#lock")
       |> refute_has("#unlock")
+      |> assert_has("#unlock-on-stop[disabled]")
       |> assert_has("#stop-now[disabled]")
       |> assert_has("#save[disabled]")
       |> assert_has("#edit-schedules", text: "View")
@@ -144,7 +145,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
       |> assert_has("#until-time", value: "19:30")
       |> click("[name=search]")
 
-    Scheduling.unlock_instance!(ctx.id, actor: user("priya@example.com"))
+    Inventory.unlock_instance!(ctx.id, actor: user("priya@example.com"))
 
     conn
     |> assert_has("#lock")
@@ -160,7 +161,6 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
       conn
       |> manage()
       |> assert_has("#lock-box", text: "because you are an admin")
-      |> refute_has("#unlock")
       |> click_button("More hours")
       |> click_button("Save stop time")
       |> assert_has("dialog[open]", text: "priya@example.com has locked this instance.")
@@ -224,5 +224,175 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     |> assert_has("dialog[open]", text: "priya@example.com has locked this instance.")
     |> click_button("Stop i-1")
     |> assert_has("#outcome-heading", text: "i-1 has stopped.")
+  end
+
+  test "S71 unlock when it stops: ticked at first, and changing it moves nothing", ctx do
+    conn = manage(ctx.conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> assert_has("#unlock-on-stop[disabled][aria-checked=true]")
+      |> click_button("#lock", "Lock")
+      |> assert_has("#unlock-on-stop[aria-checked=true]:not([disabled])")
+      |> assert_has("#lock-box label", text: "Unlock when it stops")
+
+    assert places(conn) == before
+    conn = conn |> click("#lock-box label") |> assert_has("#unlock-on-stop[aria-checked=false]")
+    assert places(conn) == before
+    refute seen("i-1").unlock_on_stop
+
+    # Still there, and still theirs, when it is off.
+    conn =
+      conn
+      |> assert_has("#unlock-on-stop:focus")
+      |> click_button("Stop now")
+      |> click_button("Stop i-1")
+      |> assert_has("#outcome-heading", text: "i-1 has stopped.")
+      |> assert_has("#lock-title", text: "Locked by you")
+      |> assert_has("[data-instance='i-1'] [data-role=lock]", text: "You")
+      |> refute_has("#lock-box", text: "Slack")
+      |> screenshot("s71_kept.png")
+
+    # Then the lock can only be ended, because an instance that is off can't be locked.
+    conn
+    |> click_button("Unlock")
+    |> assert_has("#lock[disabled]")
+    |> assert_has("#lock-box:focus")
+    |> assert_has("#unlock-on-stop[disabled][aria-checked=true]")
+
+    assert locked_by(ctx.id) == nil
+  end
+
+  test "S71 unlock when it stops: left ticked, the page shows the lock end", ctx do
+    ctx.conn
+    |> manage()
+    |> click_button("#lock", "Lock")
+    |> assert_has("#lock-title", text: "Locked by you")
+    |> click_button("Stop now")
+    |> click_button("Stop i-1")
+    |> assert_has("#outcome-heading", text: "i-1 has stopped.")
+    |> assert_has("#lock-title", text: "Not locked")
+    |> refute_has("[data-role=lock]")
+  end
+
+  test "S71 unlock when it stops: a stopped instance that someone keeps locked", ctx do
+    lock_as(ctx.id, "priya@example.com")
+    Inventory.set_unlock_on_stop!(ctx.id, false, actor: user("priya@example.com"))
+    FakeProvider.change_instance("i-1", state: :stopped)
+    CloudScheduler.Inventory.Poller.poll_all()
+
+    ctx.conn
+    |> manage()
+    |> assert_has("#lock-title", text: "Locked by priya@example.com")
+    |> assert_has("#unlock-on-stop[disabled][aria-checked=false]")
+    |> assert_has("#save[disabled]", text: "Turn on")
+    |> screenshot("s71_someone_elses.png")
+
+    # An admin can start it, after a question.
+    put_setting(:account_admin_emails, ["sam@example.com"])
+
+    ctx.conn
+    |> manage()
+    |> click_button("#save", "Turn on for 3 hours")
+    |> assert_has("dialog[open] h2", text: "Turn on i-1 anyway?")
+    |> assert_has("dialog[open]", text: "priya@example.com has locked this instance.")
+    |> screenshot("s71_admin_start.png")
+    |> click_button("dialog[open] button", "Turn on for 3 hours")
+    |> assert_has("#outcome-heading", text: "i-1 is on.")
+
+    assert locked_by(ctx.id) == "priya@example.com"
+  end
+
+  test "S71 unlock when it stops: an admin ends someone else's lock after a question", ctx do
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    lock_as(ctx.id, "priya@example.com")
+    conn = manage(ctx.conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> click("#unlock-on-stop")
+      |> assert_has("#unlock-on-stop[aria-checked=false]")
+      |> click_button("#unlock", "Unlock")
+      |> assert_has("dialog[open] h2", text: "Unlock i-1?")
+      |> assert_has("dialog[open]", text: "priya@example.com has locked this instance.")
+      |> screenshot("s71_admin_unlock.png")
+      |> click_button("dialog[open] button", "Cancel")
+      |> refute_has("dialog[open]")
+
+    assert locked_by(ctx.id) == "priya@example.com"
+
+    conn =
+      conn
+      |> click_button("#unlock", "Unlock")
+      |> click_button("dialog[open] button", "Unlock i-1")
+      |> assert_has("#lock-title", text: "Not locked")
+      |> assert_has("#lock:focus")
+
+    assert places(conn) == before
+    assert locked_by(ctx.id) == nil
+  end
+
+  test "S71 unlock when it stops: the lock ends while an admin is being asked", ctx do
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    lock_as(ctx.id, "priya@example.com")
+    Inventory.set_unlock_on_stop!(ctx.id, false, actor: user("priya@example.com"))
+
+    conn =
+      ctx.conn
+      |> manage()
+      |> click_button("#unlock", "Unlock")
+      |> assert_has("dialog[open]", text: "anyone can change or stop it")
+
+    FakeProvider.change_instance("i-1", state: :stopped)
+    CloudScheduler.Inventory.Poller.poll_all()
+    conn = assert_has(conn, "dialog[open]", text: "anyone can start it")
+    Inventory.unlock_instance!(ctx.id, actor: user("priya@example.com"))
+
+    conn
+    |> assert_has("#lock-title", text: "Not locked")
+    |> click_button("dialog[open] button", "Cancel")
+    |> assert_has("#lock-box:focus")
+  end
+
+  @tag browser_context_opts: [
+         viewport: %{width: 390, height: 800},
+         extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+       ]
+  test "S71 unlock when it stops: on a narrow screen the lock box has room for it all", ctx do
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    test = self()
+
+    fits = fn conn ->
+      evaluate(
+        conn,
+        "(box => [box.scrollHeight - box.clientHeight, document.documentElement.scrollWidth - innerWidth, box.offsetHeight])(document.querySelector('#lock-box'))",
+        &send(test, {:room, &1})
+      )
+
+      assert_receive {:room, [0, sideways, height]}
+      assert sideways <= 0
+      height
+    end
+
+    conn =
+      ctx.conn
+      |> visit("/instances/#{ctx.id}")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("#lock-title", text: "Not locked")
+
+    height = fits.(conn)
+    conn = conn |> click_button("#lock", "Lock") |> assert_has("#lock-title", text: "by you")
+    assert fits.(conn) == height
+    Inventory.unlock_instance!(ctx.id, actor: user("sam@example.com"))
+    lock_as(ctx.id, "bartholomew.featherstone@example.com")
+
+    conn =
+      conn
+      |> assert_has("#lock-title", text: "bartholomew.featherstone")
+      |> screenshot("s71_narrow.png")
+
+    assert fits.(conn) == height
   end
 end

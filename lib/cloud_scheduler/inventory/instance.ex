@@ -10,12 +10,30 @@ defmodule CloudScheduler.Inventory.Instance do
     data_layer: AshSqlite.DataLayer,
     extensions: [AshJsonApi.Resource]
 
+  alias CloudScheduler.Accounts.User
   alias CloudScheduler.Inventory.Instance.ListFilter
-  alias CloudScheduler.Scheduling.{Run, Schedule}
+  alias CloudScheduler.Scheduling.{Commands, Run, Schedule}
+
+  @override "Admins can change a lock that someone else has set, if this is true."
 
   json_api do
     type "instance"
     includes [:open_run, :schedules]
+
+    default_fields [
+      :external_id,
+      :region,
+      :name,
+      :observed_state,
+      :last_seen_at,
+      :tags,
+      :managed,
+      :controllable,
+      :power_error,
+      :power_error_at,
+      :locked_by_email,
+      :unlock_on_stop
+    ]
   end
 
   sqlite do
@@ -89,6 +107,36 @@ defmodule CloudScheduler.Inventory.Instance do
       description "Records why a start or stop was given up on. Nil clears it."
       accept [:power_error, :power_error_at]
     end
+
+    update :set_lock do
+      accept [:locked_by_id, :unlock_on_stop]
+    end
+
+    # What users do about the lock. Each returns the instance.
+
+    action :lock, :struct do
+      description "Locks an instance that is on, until it stops. Only you and admins can change it then."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      run fn input, context -> Commands.lock(input.arguments, context.actor) end
+    end
+
+    action :unlock, :struct do
+      description "Takes a lock away. Works while the instance is off too."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :override_lock, :boolean, description: @override
+      run fn input, context -> Commands.unlock(input.arguments, context.actor) end
+    end
+
+    action :set_unlock_on_stop, :struct do
+      description "Whether the lock ends when the instance next stops. If not, it stays until someone unlocks it."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :unlock_on_stop, :boolean, allow_nil?: false
+      argument :override_lock, :boolean, description: @override
+      run fn input, context -> Commands.set_unlock_on_stop(input.arguments, context.actor) end
+    end
   end
 
   attributes do
@@ -119,11 +167,20 @@ defmodule CloudScheduler.Inventory.Instance do
     attribute :controllable, :boolean, allow_nil?: false, public?: true
     attribute :power_error, :string, public?: true
     attribute :power_error_at, :utc_datetime_usec, public?: true
+
+    attribute :unlock_on_stop, :boolean do
+      description "Whether the lock, if there is one, ends when the instance stops."
+      allow_nil? false
+      public? true
+      default true
+    end
   end
 
   relationships do
     # Not public: the API could be asked to filter on an account's details.
     belongs_to :account, CloudScheduler.Inventory.CloudAccount, allow_nil?: false
+
+    belongs_to :locked_by, User
 
     has_one :open_run, Run do
       public? true
@@ -134,6 +191,10 @@ defmodule CloudScheduler.Inventory.Instance do
       public? true
       sort id: :asc
     end
+  end
+
+  calculations do
+    calculate :locked_by_email, :string, expr(locked_by.email), public?: true
   end
 
   identities do

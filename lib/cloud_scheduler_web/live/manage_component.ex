@@ -65,10 +65,16 @@ defmodule CloudSchedulerWeb.ManageComponent do
     do: {:noreply, assign(socket, done: nil, visits: socket.assigns.visits + 1)}
 
   def handle_event("lock", _params, socket),
-    do: {:noreply, set_lock(socket, &Scheduling.lock_instance/2)}
+    do: {:noreply, set_lock(socket, &Inventory.lock_instance/2)}
 
-  def handle_event("unlock", _params, socket),
-    do: {:noreply, set_lock(socket, &Scheduling.unlock_instance/2)}
+  def handle_event("unlock", params, socket),
+    do: {:noreply, set_lock(socket, &Inventory.unlock_instance(&1, override(params), &2))}
+
+  # It sends what to set, so that a double click doesn't undo itself.
+  def handle_event("unlock_on_stop", %{"on" => on?} = params, socket) do
+    set = &Inventory.set_unlock_on_stop(&1, on?, override(params), &2)
+    {:noreply, set_lock(socket, set)}
+  end
 
   # A second click, when the first one has been dealt with. A stop that someone
   # confirms after another change is no second click.
@@ -102,9 +108,10 @@ defmodule CloudSchedulerWeb.ManageComponent do
   def handle_event("stop", _params, %{assigns: %{busy?: true}} = socket), do: {:noreply, socket}
 
   def handle_event("stop", params, socket) do
-    override = %{override_lock: params["override"] == true}
-    {:noreply, send_command(socket, :stop, &Scheduling.stop_run(&1, override, &2))}
+    {:noreply, send_command(socket, :stop, &Scheduling.stop_run(&1, override(params), &2))}
   end
+
+  defp override(params), do: %{override_lock: params["override"] == true}
 
   # The box says whose lock it is now, also when someone else was first.
   defp set_lock(socket, command) do
@@ -112,7 +119,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
     message =
       case command.(id, actor: user) do
-        {:ok, _run} -> nil
+        {:ok, _instance} -> nil
         {:error, error} -> {:error, explain(error)}
       end
 
@@ -562,16 +569,29 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
       <.confirm_modal
         id={"lock-modal-#{@instance.id}"}
-        title={"Change #{@name} anyway?"}
-        confirm="Save stop time"
+        title={if @form.mode == :on, do: "Change #{@name} anyway?", else: "Turn on #{@name} anyway?"}
+        confirm={button_words(@form, assigns)}
         kind="btn-primary"
         on_confirm={JS.push("save", value: %{mode: @form.mode, override: true}, target: @myself)}
       >
         {lock_warning(@lock)}{sentence(assigns, @form)}
       </.confirm_modal>
 
+      <.confirm_modal
+        id={"unlock-modal-#{@instance.id}"}
+        title={"Unlock #{@name}?"}
+        confirm={"Unlock #{@name}"}
+        on_confirm={JS.push("unlock", value: %{override: @override?}, target: @myself)}
+      >
+        {lock_warning(@lock)}Without the lock, anyone can {if @on?,
+          do: "change or stop",
+          else: "start"} it.
+      </.confirm_modal>
+
       <.lock_box
         lock={@lock}
+        unlock_on_stop?={@instance.unlock_on_stop}
+        ask={ask("unlock-modal-#{@instance.id}")}
         on?={@on? and !@stopping?}
         target={@myself}
       />
@@ -720,17 +740,22 @@ defmodule CloudSchedulerWeb.ManageComponent do
   end
 
   attr :lock, :any, required: true
+  attr :unlock_on_stop?, :boolean, required: true
   attr :on?, :boolean, required: true
+  attr :ask, JS, required: true, doc: "opens the question before someone else's lock is ended"
   attr :target, :any, required: true
 
   # The same height whatever it says, so that locking moves nothing.
   defp lock_box(assigns) do
+    assigns = assign(assigns, :override?, match?({:admin, _}, assigns.lock))
+
     ~H"""
     <section
       id="lock-box"
       aria-label="Lock"
+      tabindex="-1"
       phx-hook=".KeepFocus"
-      class="grid items-center h-36 max-sm:h-56 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50"
+      class="grid grid-rows-[1fr_auto] items-center h-48 max-sm:h-68 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50 outline-none"
     >
       <div class="flex max-sm:flex-wrap items-center gap-3">
         <span class={[
@@ -764,16 +789,32 @@ defmodule CloudSchedulerWeb.ManageComponent do
           <.icon name="hero-lock-closed-solid" class="size-5" /> Lock
         </button>
         <button
-          :if={match?({:own, _}, @lock)}
+          :if={match?({:own, _}, @lock) or @override?}
           id="unlock"
           type="button"
-          phx-click="unlock"
-          phx-target={@target}
+          phx-click={if @override?, do: @ask, else: JS.push("unlock", target: @target)}
           class="btn btn-plain settle w-32 max-sm:ml-14"
         >
           <.icon name="hero-lock-open-solid" class="size-5" /> Unlock
         </button>
       </div>
+      <%!-- Not an input: a browser would keep its own idea of the tick while it has the focus. --%>
+      <label class="flex items-center gap-3 w-fit h-11 ml-14 has-enabled:cursor-pointer has-disabled:text-base-content/60">
+        <button
+          id="unlock-on-stop"
+          type="button"
+          role="checkbox"
+          aria-checked={to_string(@unlock_on_stop?)}
+          phx-click={
+            JS.push("unlock_on_stop",
+              value: %{on: !@unlock_on_stop?, override: @override?},
+              target: @target
+            )
+          }
+          disabled={@lock == :open or match?({:shut, _}, @lock)}
+          class="checkbox checkbox-primary border-base-content/55"
+        ></button> Unlock when it stops
+      </label>
     </section>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".KeepFocus">
       // Lock and Unlock take each other's place, and so the focus of whoever pressed one.
@@ -784,8 +825,17 @@ defmodule CloudSchedulerWeb.ManageComponent do
         updated() {
           if (!this.pressed || this.pressed.isConnected) return
           this.pressed = null
-          if (document.activeElement === document.body)
-            this.el.querySelector("button")?.focus({preventScroll: true})
+          // Behind a question that is still open, it waits for the answer.
+          const question = document.querySelector("dialog[open]")
+          if (question) question.addEventListener("close", () => this.focus(), {once: true})
+          else this.focus()
+        },
+        // Lock is disabled while the instance is off, and then the box itself gets it.
+        focus() {
+          const now = document.activeElement
+          // Right after a question is closed its own button can still have it.
+          if (now === document.body || now.closest("dialog:not([open])"))
+            (this.el.querySelector("button:enabled") || this.el).focus({preventScroll: true})
         }
       }
     </script>
@@ -797,14 +847,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
   defp lock_words(:open, true),
     do: "Anyone can change it. Lock it to stop other people changing it."
 
-  defp lock_words({:own, user}, _on?) do
+  defp lock_words({:own, user}, on?) do
     "Only you or an admin can change it." <>
-      if(warned?(user), do: " Slack warns you before it stops.", else: "")
+      if(on? and warned?(user), do: " Slack warns you before it stops.", else: "")
   end
 
-  defp lock_words({:shut, holder}, _on?) do
+  defp lock_words({:shut, holder}, on?) do
     "Only they or an admin can change it." <>
-      if(warned?(holder), do: " Slack warns them before it stops.", else: "")
+      if(on? and warned?(holder), do: " Slack warns them before it stops.", else: "")
   end
 
   defp lock_words({:admin, _holder}, _on?),

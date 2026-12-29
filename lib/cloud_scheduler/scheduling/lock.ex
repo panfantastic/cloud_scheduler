@@ -1,17 +1,17 @@
 defmodule CloudScheduler.Scheduling.Lock do
   @moduledoc """
   Someone can lock an instance while it is on, and then only they can change it. The lock
-  is part of the run, so it is over when the instance stops. Admins can still change it,
-  if they say that they know about the lock. SPEC.md, section 5.
+  is over when the instance stops, unless they have asked to keep it. Admins can still
+  change the instance, or end the lock, if they say that they know about it. SPEC.md,
+  section 5.
   """
 
-  alias CloudScheduler.{Scheduling, Settings}
+  alias CloudScheduler.{Inventory, Settings}
 
   @doc """
-  What the lock on `run`, which has `locked_by` loaded, means for `user`: there is none, it
-  is their own, or it is someone else's, which only an admin can override.
+  What the lock on `instance`, which has `locked_by` loaded, means for `user`: there is
+  none, it is their own, or it is someone else's, which only an admin can override.
   """
-  def verdict(nil, _user), do: :open
   def verdict(%{locked_by_id: nil}, _user), do: :open
   def verdict(%{locked_by_id: id}, %{id: id} = user), do: {:own, user}
 
@@ -20,18 +20,12 @@ defmodule CloudScheduler.Scheduling.Lock do
   end
 
   @doc "`:ok`, or why this user can't change the instance now."
-  def check(run, user, override?) do
-    case run |> with_holder() |> verdict(user) do
+  def check(instance, user, override?) do
+    case instance |> Ash.load!(:locked_by) |> verdict(user) do
       {:shut, holder} ->
         refuse(
           "#{holder.email} has locked this instance. Ask them to change or unlock it. " <>
             "If you can't reach them, ask support."
-        )
-
-      {:admin, holder} when override? == :never ->
-        refuse(
-          "#{holder.email} has locked this instance. Only they can unlock it, and otherwise " <>
-            "the lock is over when the instance stops."
         )
 
       {:admin, holder} when override? != true ->
@@ -45,12 +39,19 @@ defmodule CloudScheduler.Scheduling.Lock do
     end
   end
 
-  @doc "The same, for whatever run the instance has now."
+  @doc "The same, for the instance as it is now."
   def check_instance(instance_id, user, override?),
-    do: instance_id |> Scheduling.get_open_run!() |> check(user, override?)
+    do: instance_id |> Inventory.get_instance!() |> check(user, override?)
 
-  defp with_holder(nil), do: nil
-  defp with_holder(run), do: Ash.load!(run, :locked_by)
+  @doc "The instance has stopped, or a start of it has failed. Ends a lock that was only until then."
+  def stopped(instance_id) do
+    instance = Inventory.get_instance!(instance_id)
+    if instance.unlock_on_stop, do: clear(instance), else: instance
+  end
+
+  @doc "Ends the lock, if there is one."
+  def clear(%{locked_by_id: nil} = instance), do: instance
+  def clear(instance), do: Inventory.set_lock!(instance, nil, true)
 
   def refuse(message) do
     {:error, Ash.Error.Action.InvalidArgument.exception(field: :instance_id, message: message)}

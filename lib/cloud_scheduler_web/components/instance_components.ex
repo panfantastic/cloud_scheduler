@@ -12,7 +12,8 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   def details do
     [
       account: [:region_statuses],
-      open_run: [:power_actions, :locked_by],
+      locked_by: [],
+      open_run: [:power_actions],
       schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
     ]
   end
@@ -119,7 +120,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   end
 
   @doc "What the instance's lock means for this user. See `CloudScheduler.Scheduling.Lock`."
-  def lock(instance, user), do: Lock.verdict(instance.open_run, user)
+  def lock(instance, user), do: Lock.verdict(instance, user)
 
   attr :instance, :map, required: true
   attr :user, :map, required: true

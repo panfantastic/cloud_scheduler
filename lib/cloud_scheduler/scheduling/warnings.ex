@@ -15,7 +15,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
       now
       |> Scheduling.list_runs_to_warn!(
         DateTime.shift(now, minute: Settings.warn_minutes()),
-        [load: [:locked_by, :last_touched_by, :power_actions, instance: :account]] ++
+        [load: [:last_touched_by, :power_actions, instance: [:account, :locked_by]]] ++
           Inventory.only(scope)
       )
       |> Enum.filter(&set_in_time?/1)
@@ -25,7 +25,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   # Whoever sets a stop that near knows about it already, but not someone else who has
   # locked the instance.
-  defp set_in_time?(%{locked_by_id: holder, last_touched_by_id: setter})
+  defp set_in_time?(%{instance: %{locked_by_id: holder}, last_touched_by_id: setter})
        when holder != nil and holder != setter,
        do: true
 
@@ -91,7 +91,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
   # Whoever locked it is the first to know.
   defp targets(%{instance: %{account: account, tags: tags}} = run) do
     people =
-      [run.locked_by, run.last_touched_by]
+      [run.instance.locked_by, run.last_touched_by]
       |> Enum.reject(&(&1 == nil or DirectAdmin.email?(&1.email)))
       |> Enum.map(&{:user, &1.email})
 

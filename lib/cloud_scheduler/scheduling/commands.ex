@@ -115,36 +115,69 @@ defmodule CloudScheduler.Scheduling.Commands do
     end)
   end
 
-  # An admin can change what someone else has locked, but not take the lock over or away.
+  @doc "Locks an instance that is on, until it stops."
   def lock(args, user) do
-    own_lock(args, user, fn
-      _instance, run, _now when run == nil or run.status == :stopping ->
-        refuse("It can only be locked while it is on.")
+    change_lock(args, fn instance, now ->
+      with :ok <- can_control(instance) do
+        run = open_run(instance, now)
 
-      _instance, run, _now ->
-        cond do
-          user == nil -> refuse("Only someone who is signed in can lock an instance.")
-          run.locked_by_id -> {:ok, run}
-          true -> Scheduling.lock_run(run, user.id, not_warned_yet(run, user))
+        case Lock.verdict(Ash.load!(instance, :locked_by), user) do
+          {:own, _user} ->
+            {:ok, instance}
+
+          {:admin, holder} ->
+            refuse("#{holder.email} has locked this instance. Unlock it first, then lock it.")
+
+          {:shut, _holder} ->
+            Lock.check(instance, user, nil)
+
+          :open when user == nil ->
+            refuse("Only someone who is signed in can lock an instance.")
+
+          :open when run == nil or run.status == :stopping ->
+            refuse("It can only be locked while it is on.")
+
+          :open ->
+            # If someone else has been warned, this user hasn't.
+            if run.last_touched_by_id != user.id,
+              do: Scheduling.update_run!(run, %{warned_at: nil})
+
+            Inventory.set_lock(instance, user.id, true)
         end
+      end
     end)
   end
 
-  # If someone else has been warned, this user hasn't.
-  defp not_warned_yet(%{last_touched_by_id: id}, %{id: id}), do: %{}
-  defp not_warned_yet(_run, _user), do: %{warned_at: nil}
-
   def unlock(args, user) do
-    own_lock(args, user, fn
-      _instance, nil, _now -> refuse(@not_running)
-      _instance, run, _now -> Scheduling.lock_run(run, nil)
+    change_lock(args, fn instance, _now ->
+      with :ok <- Lock.check(instance, user, args[:override_lock]),
+           do: {:ok, Lock.clear(instance)}
+    end)
+  end
+
+  @doc "Whether the lock ends when the instance next stops."
+  def set_unlock_on_stop(args, user) do
+    change_lock(args, fn instance, _now ->
+      with :ok <- Lock.check(instance, user, args[:override_lock]) do
+        if instance.locked_by_id,
+          do: Inventory.set_lock(instance, instance.locked_by_id, args.unlock_on_stop),
+          else: refuse("Nobody has locked this instance, so there is no lock to change.")
+      end
     end)
   end
 
   # Nothing is sent to AWS for a lock.
-  defp own_lock(args, user, decide) do
-    with {:ok, run} <- args |> Map.put(:override_lock, :never) |> decide(user, decide),
-         do: changed(run)
+  defp change_lock(args, change) do
+    result =
+      Repo.transact(fn ->
+        with {:ok, instance} <- Inventory.get_instance(args.instance_id),
+             do: change.(instance, Clock.now())
+      end)
+
+    with {:ok, instance} <- result do
+      Inventory.broadcast_change()
+      Ash.load(instance, :locked_by_email)
+    end
   end
 
   defp never_sent?(%{status: :starting} = run) do
@@ -168,7 +201,7 @@ defmodule CloudScheduler.Scheduling.Commands do
       with {:ok, instance} <- Inventory.get_instance(args.instance_id),
            :ok <- can_control(instance),
            run = open_run(instance, now),
-           :ok <- Lock.check(run, user, args[:override_lock]) do
+           :ok <- Lock.check(instance, user, args[:override_lock]) do
         decide.(instance, run, now)
       end
     end)
@@ -176,7 +209,7 @@ defmodule CloudScheduler.Scheduling.Commands do
 
   defp changed(run) do
     Inventory.broadcast_change()
-    Scheduling.get_run(run.id, load: [:last_touched_by_email, :locked_by_email])
+    Scheduling.get_run(run.id, load: [:last_touched_by_email])
   end
 
   @doc "The open run. An instance can be on without one for a moment, such as after a dry run."

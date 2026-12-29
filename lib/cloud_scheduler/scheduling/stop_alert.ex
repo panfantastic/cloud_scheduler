@@ -1,0 +1,74 @@
+defmodule CloudScheduler.Scheduling.StopAlert do
+  @moduledoc """
+  The words of the message before a stop. SPEC.md, section 6.
+
+  It has the time of the stop and not how long that is away, which is wrong as soon as
+  someone reads it late.
+  """
+
+  alias CloudScheduler.Accounts.{DirectAdmin, User}
+  alias CloudScheduler.Inventory.ListField
+  alias CloudScheduler.Notifier.Message
+  alias CloudScheduler.Scheduling.RegionZone
+  alias CloudScheduler.Settings
+
+  @doc "For the `:channel`, or for the `:holder` of the lock. The run has its instance loaded."
+  def message(%{instance: instance} = run, whom, now) do
+    name = instance.name || instance.external_id
+    url = "#{CloudSchedulerWeb.Endpoint.url()}/instances/#{instance.id}"
+    title = "#{name} stops at #{time(run.stop_at, now, zone(instance.region))}"
+
+    %Message{
+      title: if(whom == :holder, do: "Your instance #{title}", else: title),
+      text: locked(instance.locked_by, whom),
+      link: {"#{verb(instance.locked_by, whom)} #{name}", url},
+      small: Enum.join([account(instance.account.name) | groups(instance)], ", ")
+    }
+  end
+
+  defp locked(nil, _whom), do: nil
+  defp locked(_holder, :holder), do: "You locked it. Only you or an admin can add time."
+
+  defp locked(%{email: email}, :channel) do
+    if DirectAdmin.email?(email),
+      do: "Locked by an admin. Only an admin can add time.",
+      else: "Locked by #{User.name(email)}. Only #{User.name(email)} or an admin can add time."
+  end
+
+  # Most people in the channel can't add time to one that is locked.
+  defp verb(holder, :channel) when holder != nil, do: "Open"
+  defp verb(_holder, _whom), do: "Add time to"
+
+  defp zone(region) do
+    case RegionZone.fetch(region) do
+      {:ok, zone} -> zone
+      :error -> Settings.default_timezone()
+    end
+  end
+
+  # "18:00 today (London time)"
+  defp time(at, now, zone) do
+    at = DateTime.shift_zone!(at, zone)
+    today = now |> DateTime.shift_zone!(zone) |> DateTime.to_date()
+    day = if DateTime.to_date(at) == today, do: "today", else: "tomorrow"
+    "#{Calendar.strftime(at, "%H:%M")} #{day} (#{place(zone)})"
+  end
+
+  defp place(zone) when zone in ["Etc/UTC", "UTC"], do: "UTC"
+
+  defp place(zone) do
+    city = zone |> String.split("/") |> List.last() |> String.replace("_", " ")
+    "#{city} time"
+  end
+
+  defp account(name), do: if(name =~ ~r/\baccount\b/i, do: name, else: "#{name} account")
+
+  # The tags that the list is grouped by. The other things it can be grouped by aren't tags.
+  defp groups(instance) do
+    for {key, _order} <- Settings.list_layout().groups,
+        not ListField.detail?(key),
+        value = String.trim(instance.tags[key] || ""),
+        value != "",
+        do: value
+  end
+end

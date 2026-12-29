@@ -3,6 +3,7 @@ defmodule CloudScheduler.SlackNotifierTest do
 
   alias CloudScheduler.Accounts.SlackContact
   alias CloudScheduler.{FakeSlackHttp, SlackNotifier}
+  alias CloudScheduler.Notifier.Message
 
   @moduletag :capture_log
 
@@ -25,6 +26,52 @@ defmodule CloudScheduler.SlackNotifierTest do
 
     assert %{"channel" => "ops", "text" => "&lt;!channel&gt; R&amp;D stops"} = request.input
     assert request.input["unfurl_links"] == false
+  end
+
+  test "S78 the alert: bold, text, a link and small text, with nothing read as markup" do
+    slack(%{"chat.postMessage" => {200, %{ok: true}}})
+
+    message = %Message{
+      title: "R&D <*1*> stops at 18:00 today (London time)",
+      text: "Locked by Sam.",
+      link: {"Open R&D", "https://example.com/instances/1"},
+      small: "Main account, prod"
+    }
+
+    assert :ok = SlackNotifier.notify({:channel, "ops"}, message)
+    assert [%{input: input}] = FakeSlackHttp.requests()
+    assert input["text"] == "R&amp;D &lt;*1*&gt; stops at 18:00 today (London time)"
+
+    assert [
+             %{
+               "type" => "rich_text",
+               "elements" => [%{"type" => "rich_text_section", "elements" => elements}]
+             },
+             %{
+               "type" => "context",
+               "elements" => [
+                 %{"type" => "plain_text", "text" => "Main account, prod", "emoji" => false}
+               ]
+             }
+           ] = input["blocks"]
+
+    assert elements == [
+             %{"type" => "text", "text" => message.title, "style" => %{"bold" => true}},
+             %{"type" => "text", "text" => "\nLocked by Sam."},
+             %{"type" => "text", "text" => "\n"},
+             %{
+               "type" => "link",
+               "text" => "Open R&D",
+               "url" => "https://example.com/instances/1"
+             }
+           ]
+
+    assert :ok = SlackNotifier.notify({:channel, "ops"}, %{message | text: nil})
+
+    assert [_, %{input: %{"blocks" => [%{"elements" => [section]}, _]}}] =
+             FakeSlackHttp.requests()
+
+    assert [_title, %{"text" => "\n"}, %{"type" => "link"}] = section["elements"]
   end
 
   test "a person is found by email once, and then remembered" do
@@ -96,15 +143,18 @@ defmodule CloudScheduler.SlackNotifierTest do
     put_setting(:notifier, SlackNotifier)
     user = user() |> CloudScheduler.Accounts.set_slack!(%{slack_user_id: "UOLD"})
     slack(%{"users.info" => {200, @found}, "chat.postMessage" => {200, %{ok: true}}})
-    assert {:ok, %{slack_contact: "U123"}, "U123"} = SlackContact.save(user, " U123 ")
+    assert {:ok, %{slack_contact: "U123"}, "U123", nil} = SlackContact.connect(user, " U123 ")
     assert :ok = SlackNotifier.notify({:user, user.email}, "Hello")
     assert List.last(FakeSlackHttp.requests()).input["channel"] == "U123"
 
     # A page that was opened before that can still go back to the email.
-    slack(%{"users.lookupByEmail" => {200, %{ok: true, user: %{id: "UOLD", real_name: "Sam"}}}})
+    slack(%{
+      "users.lookupByEmail" => {200, %{ok: true, user: %{id: "UOLD", real_name: "Sam"}}},
+      "chat.postMessage" => {200, %{ok: true}}
+    })
 
-    assert {:ok, %{slack_contact: nil, slack_user_id: "UOLD"}, "Sam"} =
-             SlackContact.save(user, "")
+    assert {:ok, %{slack_contact: nil, slack_user_id: "UOLD"}, "Sam", nil} =
+             SlackContact.connect(user, "")
 
     assert CloudScheduler.Accounts.get_user!(user.email).slack_contact == nil
   end

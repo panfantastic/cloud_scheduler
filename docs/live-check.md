@@ -206,8 +206,8 @@ SLACK_BOT_TOKEN=
   `PUBLIC_URL` to the proxy's address, and set `ACCOUNT_ADMIN_EMAILS` to your email. If
   the proxy is on another machine, keep `LISTEN_IP`, set `TRUSTED_PROXIES` to the proxy's
   address, and let only the proxy reach port 4000. You need the proxy
-  to test direct messages on Slack. Someone who connects straight has no email, so their
-  warnings go to the channel.
+  to test direct messages on Slack. Someone who connects straight has no email, so they get
+  none.
 
 ### Start it
 
@@ -254,7 +254,7 @@ If you are refused, the page and the log say which address the scheduler saw.
 
 ### Add the target account
 
-Open **Accounts**, then **Add account**:
+Open **Provider accounts**, then **Add account**:
 
 | Field | What to enter |
 |---|---|
@@ -269,7 +269,7 @@ Open **Accounts**, then **Add account**:
 Click **Save**. The scheduler asks AWS first, which can take a few seconds. If that doesn't
 work, it saves nothing and says why under the button. The table below explains the errors.
 
-- [ ] Within a minute or two, **Last update** on the Accounts page has a time and says
+- [ ] Within a minute or two, **Last update** on the Provider accounts page has a time and says
       "Polling", and **Last error** is empty.
 - [ ] **Instances** lists `check-tagged` as stopped, and doesn't list `check-untagged`.
 - [ ] After you tick **Show unmanaged**, `check-untagged` is there too.
@@ -331,15 +331,17 @@ then stays on.
 
 ### Start, warn, extend, stop
 
-This takes about 40 minutes, mostly waiting. A stop must be more than 15 minutes ahead to
-get a warning.
+This takes about 40 minutes, mostly waiting. If you came through oauth2-proxy, first open
+**Account**. It should say that you are connected to Slack. If not, type the email or member
+ID that you have on Slack, and click **Connect and send a test**.
 
 1. Click **Manage** next to `check-tagged`. Choose **Until a time**, about 20 minutes from
    now, and click **Turn on until ...**.
    - [ ] It goes to Running here within a few minutes, and in the EC2 console.
+   Then click **Lock**.
 2. Wait about 5 minutes, until 15 minutes before the stop.
-   - [ ] A warning arrives on Slack. Through oauth2-proxy it is a direct message to you.
-         Otherwise it is in the channel.
+   - [ ] A message arrives in the channel, with the right time and time zone. Through
+         oauth2-proxy you also get a direct message.
 3. Click the link in the warning.
    - [ ] The instance's page opens, and nothing has changed.
 4. Choose **Until a time**, about 20 minutes from now, and click **Save**.
@@ -433,7 +435,7 @@ aws iam put-role-policy --role-name instance-scheduler-target \
 
 ### In the scheduler
 
-On the **Accounts** page, click **Edit** on the account. Enter `instance-scheduler` as the
+On the **Provider accounts** page, click **Edit** on the account. Enter `instance-scheduler` as the
 **SQS event queue name**, and click **Save**. It needs no restart. The
 scheduler tries the queue first, and saves nothing if it can't read it in any region.
 
@@ -443,7 +445,7 @@ scheduler tries the queue first, and saves nothing if it can't read it in any re
       seconds.
 - [ ] Repeat "Start, warn, extend, stop" from part 6. Everything shows within seconds.
 - [ ] Change one of its tags. That shows within seconds too.
-- [ ] On the Accounts page, **Last update** says "EventBridge" for that region.
+- [ ] On the Provider accounts page, **Last update** says "EventBridge" for that region.
 - [ ] Click **Events** on the account. Each change is there, with what the scheduler did. If
       one is missing, the rule or the queue's policy in that region didn't let it through.
 
@@ -572,7 +574,7 @@ To add another target account, add its number to `account` in `pattern.json`, an
    policy: set `TAG=InstanceScheduler`, then run the part 2 commands that make
    `target-policy.json` and `put-role-policy` again.
 3. Restart the scheduler, and wait for a **Last update** on every region.
-4. On the **Accounts** page, add every other real account and region. Each account needs
+4. On the **Provider accounts** page, add every other real account and region. Each account needs
    its own role from part 2, and has to be in the app role's `Resource` list. Wait for a
    **Last update** on each region, with no **Last error**.
 5. If another scheduler does this job now, add its schedules here, on each instance's page under **Add a
@@ -588,7 +590,8 @@ To add another target account, add its number to `account` in `pattern.json`, an
    stop an instance that someone has extended here.
 8. Go live when no stop on the list is less than 20 minutes away. If one is, move it to at
    least 20 minutes from now, or wait until it has passed. The dry run may already have
-   logged its warning, and then none is sent to Slack.
+   logged its warning, and then none is sent to Slack. For one that someone has locked, that
+   can be up to 2 hours before the stop, because people choose when they get their own message.
 9. Set `POWER_ACTIONS=live` and restart.
 
 **Adding an account or a region later** is like going live again, because its running

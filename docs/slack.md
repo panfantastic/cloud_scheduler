@@ -1,7 +1,7 @@
 # Set up Slack
 
-The app warns people on Slack about 15 minutes before an instance stops. This guide
-makes the Slack app that sends those messages. It takes about ten minutes.
+Before an instance stops, the app tells a Slack channel, and whoever has locked the
+instance. This guide makes the Slack app that sends those messages. It takes about ten minutes.
 
 You don't need a webhook. A webhook posts to one channel only, and this app also sends
 direct messages. So it uses a **bot token**, a kind of password that starts with `xoxb-`.
@@ -109,27 +109,32 @@ With the setup in the [live-check guide](live-check.md), that is the file
 The development version (`mix phx.server`) never sends anything to Slack, even with a
 token. It writes its warnings to its log.
 
-## 5. Choose who gets the warnings
+## 5. Choose who gets the messages
 
-The scheduler tries these in order, and stops at the first that works:
+**The channel is always told**, 15 minutes before each stop. It is the first of these that
+works:
 
-1. A direct message to the person who has locked the instance, if anyone has.
-2. A direct message to the person who last started the instance or changed its stop time.
-   Their email in the scheduler must be the same as in Slack. If it isn't, they can open
-   **Your details** in the scheduler and type the other one, or their Slack member ID. The
-   same page can send them a test message. Someone who connects
-   straight from an admin network has no email, so the first two skip them.
-3. The channel named in a tag on the instance.
-4. The default channel of its AWS account.
+1. The channel named in a tag on the instance.
+2. The default channel of its AWS account.
 
-You set the last two in the scheduler, on the **Accounts** page. Click **Edit** next to
+You set both in the scheduler, on the **Provider accounts** page. Click **Edit** next to
 the account:
 
 - **Tag that names a Slack channel** is the *key* of an EC2 tag, such as `slack_channel`.
   Then add that tag to an instance in AWS, with a channel as its value, such as `ops`.
 - **Default Slack channel** is a channel, such as `ops`.
 
-Set a default channel, so that there is always somewhere to send a warning.
+**Whoever has locked the instance also gets a direct message.** Nobody else does. On the
+**Account** page they can:
+
+- See whether Slack knows them by the email they sign in with. If it doesn't, they type
+  their other email, or their Slack member ID, and click **Connect and send a test**.
+- Choose how long before a stop they get their message.
+
+Someone who connects straight from an admin network has no email, so they get none.
+
+Set a default channel, so that there is always somewhere to send a message. The page says
+which accounts have none.
 
 **Private channels** need two more things:
 
@@ -145,12 +150,12 @@ The scheduler only sends warnings when `POWER_ACTIONS=live`. In a dry run nothin
 stop, so it only writes "Dry run: would warn" to its log. The
 [live-check guide](live-check.md) goes through a real warning on a throwaway instance.
 
-A stop that is set less than 15 minutes ahead has no warning, because whoever set it
-already knows.
+The channel is told at once about a stop that is set for less than 15 minutes ahead. Whoever
+has locked the instance and sets such a stop gets no direct message, because they know.
 
 ## If something goes wrong
 
-When nobody could be warned, the scheduler shows why with the instance.
+When a message couldn't be sent, the scheduler shows why with the instance.
 
 | Slack's error | What to do |
 |---|---|
@@ -159,7 +164,7 @@ When nobody could be warned, the scheduler shows why with the instance.
 | `channel_not_found` | Check the spelling. For a private channel, see part 5 |
 | `not_in_channel` | Invite the app to the channel, as in part 5 |
 | `is_archived` | The channel is archived. Choose another |
-| `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", uses the channel instead, and looks again after a day |
+| `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", and looks again after a day. They can type another on the **Account** page |
 
 ## Slack's own pages
 

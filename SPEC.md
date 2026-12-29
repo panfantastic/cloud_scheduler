@@ -6,7 +6,7 @@ Draft 15, 27 December 2026. Built step by step (section 11). Everything is built
 
 ## 1. Purpose
 
-A small web app that starts and stops cloud instances, EC2 first, so that they don't run (and cost money) when nobody needs them. Instances start on a recurring schedule or on demand. Each start gets a stop time, 3 hours later by default. Before a stop, Slack warns the person involved, who can extend the run or keep the instance on indefinitely.
+A small web app that starts and stops cloud instances, EC2 first, so that they don't run (and cost money) when nobody needs them. Instances start on a recurring schedule or on demand. Each start gets a stop time, 3 hours later by default. Before a stop, Slack tells the instance's channel, and whoever has locked the instance. They can extend the run or keep it on indefinitely.
 
 The instances are spread over several AWS accounts. The app runs on one instance and assumes a role in each account to see and control what is there (section 5, "AWS accounts and access").
 
@@ -125,7 +125,8 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `stop_mode`, `stop_at` | `at` with a time, or `indefinite` with no time. A missing `stop_at` alone never means indefinite |
 | `last_touched_by` | User who last started or extended it. Empty for `cron` and `external` until someone does |
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
-| `warned_at`, `warn_error` | When someone was warned, or why nobody could be. Cleared whenever the stop time changes |
+| `warned_at`, `warn_error` | When the channel was told about the stop, or why it couldn't be. Cleared whenever the stop time changes |
+| `told_holder_id`, `dm_error` | The holder of a lock who needs no more messages about this stop, because they got theirs or knew. Or why it didn't arrive. Cleared in the same way |
 | `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
 
 An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Finished runs are kept as history.
@@ -149,7 +150,7 @@ An instance has **at most one open run** (`starting`, `running`, `stopping` or `
 
 ### Accounts
 
-**User [P]** (new): `email` (unique, lower case), `slack_contact` (what they typed on their own page, if anything), `slack_user_id`, `slack_checked_at`, `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
+**User [P]** (new): `email` (unique, lower case), `slack_contact` (what they typed on Account, if anything), `slack_user_id`, `slack_checked_at`, `warn_minutes` (how long before a stop they get their message; empty follows the setting), `last_seen_at`. Created the first time an email arrives in the header. `last_touched_by`, `requested_by` and `last_edited_by` point here.
 
 ## 5. Behaviour
 
@@ -192,7 +193,7 @@ The app's instance role needs permission to call `sts:AssumeRole` on the managed
 
 **AWS resources are named by their ARN** wherever the app is told about one, such as a role or a central queue. An account's queue is the exception, because its ARN follows from its name.
 
-**[P]** Assumed credentials are temporary, so the app renews them before they expire. If a role can't be assumed, the Accounts page shows the error for that account and the others carry on.
+**[P]** Assumed credentials are temporary, so the app renews them before they expire. If a role can't be assumed, the Provider accounts page shows the error for that account and the others carry on.
 
 ### Keeping up with AWS
 
@@ -211,7 +212,7 @@ Whatever the app finds without an event goes into the same log, whether by polli
 - The quiet period follows the Nyquist rule: check at least twice within the shortest time that matters. **[P]** That time is the 15-minute warning window, so the quiet period is 7 minutes.
 - **[P]** Every region is also polled when the app starts, and at least once an hour, because hearing about one instance doesn't prove that nothing was missed about another.
 - **[P]** An account with no queue is kept up to date by quiet-period polling alone. It can therefore be used before EventBridge is ready.
-- **[P]** A queue that is missing, or can't be read or emptied, is tried again every 30 seconds. The Accounts page says why, for that region. A central queue has no account, so its errors are only in the log. Polling carries on, so its instances have no warning symbol.
+- **[P]** A queue that is missing, or can't be read or emptied, is tried again every 30 seconds. The Provider accounts page says why, for that region. A central queue has no account, so its errors are only in the log. Polling carries on, so its instances have no warning symbol.
 
 If reading a region fails, nothing in it is marked `gone` or `external_stop`.
 
@@ -278,7 +279,8 @@ Someone with a long job on an instance can lock it, so that nobody else stops it
 - **Admins can override**, and only they. Those are the people in `ACCOUNT_ADMIN_EMAILS` and on the admin networks (section 7). They are first told who has locked the instance. The lock stays, unless they unlock it.
 - **[P]** A lock always ends when the instance is terminated or gone, or when the scheduler no longer manages it, because nobody could unlock it then. It stays while the account is switched off, if it doesn't have the tick.
 - **[P]** A lock keeps an instance neither on nor off. The stop time still counts, a schedule can still start it or move the stop later, and changes made in AWS still count.
-- Whoever has locked an instance is the first to be warned before it stops (section 6). If someone else set the stop, they are warned even if that person was warned already, or if the stop was near when it was set.
+- Whoever has locked an instance gets a direct message before it stops (section 6).
+- The lock stays with its holder whatever an admin changes, unless the admin unlocks it or the change is a stop that ends it.
 
 ### Changes made outside the app
 
@@ -297,7 +299,7 @@ An account can be switched off and on again, or removed, by the people who can e
 - Its schedules and history are kept. Scheduled times that pass meanwhile count as downtime.
 - It is only switched on after AWS has answered for every region, as when it was added. It is polled at once, and what is running there then counts as started outside the app at that moment, even if an older event says when it came on.
 
-Removing an account does the same, and also takes it off the Accounts page. Nothing is deleted: adding the same account number again brings its schedules and history back.
+Removing an account does the same, and also takes it off the Provider accounts page. Nothing is deleted: adding the same account number again brings its schedules and history back.
 
 ### Failures
 
@@ -311,18 +313,20 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 ## 6. Slack
 
-- **[P]** Warn 15 minutes before a stop. Skip it if the stop was less than 15 minutes away when it was set.
-- Send to the first of these that works:
-  1. The user in `locked_by`, as a direct message.
-  2. The user in `last_touched_by`, as a direct message.
-  3. The channel in the instance's Slack tag.
-  4. The account's default channel.
-- **[P]** If none works, try again each minute until the stop. If there is nobody to send to, the app says so.
+- **The channel is always told**, 15 minutes before a stop. It is the one in the instance's Slack tag, or else the account's default channel, also if the first doesn't work. **[P]** A stop that is set for sooner is told at once.
+- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. If the stop was already nearer than that when they locked the instance, or when they set the stop themselves, they get none for that stop. If someone else or a schedule set it, they do.
+- Each stop has one message to the channel and one to the holder. A stop that is moved is another one.
+- **[P]** One that doesn't arrive is tried again each minute until the stop, and doesn't hold up the other. If there is no channel to send to, the app says so.
 - **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
-- Someone whose email on Slack is another one can say so on **Your details** (section 8). Then that email, or their member ID, is used in place of the one they sign in with. **[P]** A member ID is checked with [`users.info`](https://docs.slack.dev/reference/methods/users.info) (scope `users:read`). Someone who has left Slack, or a bot, counts as not found.
+- Someone whose email on Slack is another one can say so on **Account**. Then that email, or their member ID, is used in place of the one they sign in with. **[P]** A member ID is checked with [`users.info`](https://docs.slack.dev/reference/methods/users.info) (scope `users:read`). Someone who has left Slack, or a bot, counts as not found.
 - **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
-- The message names the instance, its stop time in the schedule's time zone (otherwise the fallback time zone), and a link that opens it in the app, where it can be extended. Opening the link changes nothing.
-- A Slack failure is logged. When nobody could be warned, the app shows why with the instance. It never delays a stop.
+- **The message** is up to four short lines, always in this order:
+  1. In bold, the instance and when it stops: "db-1 stops at 18:00 today (London time)". The direct message starts "Your instance". This line is also what a notification shows.
+  2. Only if it is locked: "Locked by Priya. Only Priya or an admin can add time." The direct message says "You locked it. Only you or an admin can add time." The name is made from their email. Someone on an admin network is "an admin".
+  3. One link to the instance in the app: "Add time to db-1", or "Open db-1" in the channel if it is locked. Opening it changes nothing.
+  4. In small text, the account and the tags that the list is grouped by: "Main account, prod, acme".
+- The time is on a 24-hour clock in the time zone of the instance's AWS region, or in the fallback time zone if the app doesn't know the region. It isn't "in 15 minutes", which is wrong as soon as someone reads it late, nor Slack's own date format, which can show AM and PM. After midnight it says "tomorrow".
+- A Slack failure is logged. When the channel or the holder couldn't be told, the app shows why with the instance. It never delays a stop.
 - **[P]** In `dry_run` the warning is only logged, because nothing will be stopped. Without `SLACK_BOT_TOKEN` there are no warnings.
 
 ## 7. Sign-in and safety
@@ -335,7 +339,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   - A connection from `TRUSTED_PROXIES` is never an admin because of its network, even if a listed network includes it.
   - A direct request that has a proxy's headers is refused, because it means that a proxy is missing from `TRUSTED_PROXIES`. Otherwise everyone behind that proxy would be an admin.
   - Any other address gets a 403 that names it, before anything else is done.
-  - What they do is recorded as `direct-admin@` and their address. The proxy can't sign anyone in with such a name. They get no direct message on Slack, so the instance's channel is warned. An instance they lock is locked by everyone at that address, and others see "Admin" in the list.
+  - What they do is recorded as `direct-admin@` and their address. The proxy can't sign anyone in with such a name. They get no direct message on Slack. An instance they lock is locked by everyone at that address, and others see "Admin" in the list.
   - Websites that an admin visits must not be able to use that access. So a direct request must name the app by an IP address, a name without dots, or the host in `PUBLIC_URL`, and no request, live connection or change may come from another website. That last rule holds behind the proxy too.
   - The app speaks plain HTTP, so use this only on a network where nobody can listen in. A network can't tell people apart, so everyone in it is an admin.
 - **Test users.** `TEST_USERS` lists email addresses that someone on an admin network can act as, so that a test copy can be tried as several people without oauth2-proxy. It is empty by default. **[P]** The rules:
@@ -358,22 +362,34 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, instance type (such as `t3.micro`, in quieter text), state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, and one Manage button. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what.
-3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. **Save** is lit once something in the form differs from what is stored, or, for a new account, once something is filled in. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
+3. **Provider accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. **Save** is lit once something in the form differs from what is stored, or, for a new account, once something is filled in. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
+
+   An account that is on and has no default Slack channel says so in a notice, because nobody would be told about an instance there that nobody has locked. If the account has a Slack tag, the notice names it. Without a Slack token there is no notice.
 
    **Switch off** and **Remove** (a trash icon) are on the page where an account is edited. Each asks first, and names the instances that nothing will stop any more. An account that is off stays on the page, says so, and has **Switch on** in place of Check. If AWS refuses then, it stays off, and the reason is shown in space kept for it.
 
    **Events** on an account opens its event log, newest first: when the app noticed each one, whether that was from an event or by polling, when it happened, the instance, what happened, and what the app did. New ones wait behind a button that says how many there are, so no line moves while someone reads. If one that is on the page has only come again, the button says "Update the list". The page says so if the account is off, has no queue, or has one that can't be read.
-4. **Settings**, only for the same people as Accounts, linked and refused in the same way. There is no API for them.
+4. **Settings**, only for the same people as Provider accounts, linked and refused in the same way. There is no API for them.
    - The settings that can be changed here are the default length of a run, the warning time, the quiet and full polling times, the first retry and the give-up time, how many days to keep the event log, and the fallback time zone, with a line that says when it is used. Until one is changed here, its value comes from the environment. After that, the one saved here counts, also after a restart.
    - Everything else stays in the environment only, because it decides who gets in or which machines can be touched, or is needed before the database opens. That includes `POWER_ACTIONS`, the managed tag, the admins and the networks.
    - **Save settings** is lit only when something has changed and nothing is marked as wrong. Nothing is saved until it is pressed, and then it counts at once, without a restart. Runs and schedules that are already there keep their times. Keeping events for fewer days asks first, because older ones are then deleted.
    - Each value has limits, and a mistake is explained next to it, in space kept for it. The quiet time can be at most half the warning time, so that a change made in AWS is noticed before a stop near it. The full polling time can't be shorter than the quiet time, and the give-up time must be longer than the first retry.
    - If someone else changes another setting meanwhile, both changes stay. Below the settings is who changed what, and when. The app's version is at the bottom, and `CHANGELOG.md` has what is new in each one.
    - **Instances list**, first on the page, says in words how the list is arranged, and **Edit** opens a page of its own for that. See "Grouping, sorting, search and filters" below. That is the only way there.
-5. **Your details**, for everyone, and only ever about oneself. There is no API for it. **[P]** It has one field, for an email or a member ID on Slack. Empty means the email they sign in with.
-   - **Save** is lit once the field differs from what is saved, and also after Slack didn't know them, because saving the same again asks Slack again. It is saved only once Slack knows it, and then the page says whom Slack found. If the field is emptied and their own email isn't on Slack either, that is saved, and the page says that warnings go to the instance's channel.
-   - **Send a test message** sends a direct message to what is saved, also in a dry run.
-   - Someone who connects straight from an admin network has no email, so the page says why there is nothing to fill in. It also says so if the app has no Slack token.
+5. **Account**, for everyone, and only ever about oneself. There is no API for it.
+   - **Slack** says "Connected as Sam", with the name that Slack gives, or "Not connected". The page asks Slack when it opens, so someone whose sign-in email is known there has nothing to do. There is one field, "Slack email or member ID", which starts out with that email.
+   - Its one button looks the person up, saves, and sends a test, all in one press and also in a dry run. It says **Connect and send a test**, or, when they are connected and the field is unchanged, **Send a test message**.
+   - Under it is one line, in space kept for it: "Test sent. Look for it in Slack.", or what went wrong and what to do. If Slack doesn't know them, the field has a red edge, and nothing is saved, so an earlier connection is kept. If Slack can't be asked, or the app has no token, it says that, and never blames what they typed.
+   - **Warning time** is how long before a stop they get their message: 5, 10, 15 or 30 minutes, or 1 or 2 hours, with its own **Save**. Until they choose, it is the warning time in the settings. It can be chosen before Slack is connected.
+   - Someone who connects straight from an admin network has no email, so they only see "Sign in to set up your account."
+
+**Help.** A small "i" in a circle, straight after what it explains, opens a box over the page. There are few of them, and none on a button that says what it does.
+
+- It opens on a press only, never when the pointer passes over it, and nothing moves. One box is open at a time. **Close**, Escape or a press outside closes it, and the focus goes back to the icon. It also works when the controls beside it are disabled.
+- In the side panel the box opens to the left of the panel, so what it explains stays in view. Elsewhere it opens below the icon, or wherever there is room.
+- It has a title and two or three short steps. The lock and the schedule editor also have an animated picture. It plays once when the box is opened, one step at a time, for about nine seconds, and the button then says **Play again**. The step that it shows is marked, and all of them stay on the screen. It is only a picture, and changes nothing.
+- With reduced motion set on the computer, nothing plays. The button says **Show me** and then **Next step**, and each press shows the next still picture.
+- They are beside the lock, the heading of the choices, "Follow the schedule", the heading of the schedule editor, its cron line, the groups and the filters in the list's settings, the role ARN and queue name of an account, and the Slack field on Account. The one on the cron line explains its five parts, for someone who has never seen one, with three examples.
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
@@ -575,7 +591,7 @@ Database tests run one at a time, because SQLite allows one writer.
 
 | ID | Given | When | Then | Layers |
 |---|---|---|---|---|
-| S1 example day | A 09:00 schedule for 180 minutes | A user adds an hour during the run | The stop moves from 12:00 to 13:00, that user is warned at 12:45, one stop is sent at 13:00, and the next day's stop is 12:00 | D, U |
+| S1 example day | A 09:00 schedule for 180 minutes | A user adds an hour during the run | The stop moves from 12:00 to 13:00, the channel is told at 12:45, one stop is sent at 13:00, and the next day's stop is 12:00 | D, U |
 | S2 outside start | A managed instance with no run | It is started in AWS at 15:00 | It gets an 18:00 stop, shown in the app | D, U |
 | S3 outside stop | A run due to stop at 18:00 | The instance is stopped in AWS at 16:00 | The run ends as `external_stop` and no stop is sent | D |
 | S4 not managed | Running instances with no `InstanceScheduler` tag and with it set to `false` | Any amount of time passes, or a user asks to stop one | No start or stop is ever sent, the API refuses, and the list hides both until "Show unmanaged" is on, then offers no actions | D, A, U |
@@ -596,14 +612,14 @@ Database tests run one at a time, because SQLite allows one writer.
 | S24 off the schedule | A scheduled instance | A user deletes its only schedule | It no longer shows a schedule, nothing starts it at 09:00, and it can still be started by hand | D, U |
 | S16 any user edits | Two users, neither with a special role | One creates a schedule and the other edits it | Both succeed, and the last editor is recorded | A, U |
 | S17 no email | A request without the email header | It reaches any page or API route | 401 | A |
-| S18 warning order | A run nobody has touched | Its stop is 15 minutes away | The channel in the instance's tag is warned, or the default channel if it has none or it fails | D |
-| S19 Slack down | A run due to stop | Slack returns an error, or doesn't answer | The stop is still sent on time, and the instance shows that nobody was warned | D, U |
+| S18 warning order | An instance whose tag names a channel, in an account with a default one | The first doesn't work | The default channel is told | D |
+| S19 Slack down | A run due to stop | Slack returns an error, or doesn't answer | The stop is still sent on time, and the instance shows that the channel wasn't told | D, U |
 | S20 stop keeps failing | A stop due at 18:00 | AWS refuses every request | The stop is sent at 18:00 and retried at 18:02, 18:06 and 18:14. At 18:15 the error symbol appears and no more are sent. No Slack message is sent. A user can try again | D, U |
 | S26 start never confirmed | A requested start that AWS accepts | The instance never leaves `stopped` | After 15 minutes the run is `failed` and the error symbol appears. If it comes on later, the symbol clears and it gets the default stop | D, U |
 | S27 events arrive | Instances in two accounts | An event says one was started | Only that instance is read, using its own account's role, and the page updates without a poll | D, U |
 | S28 repeated and late events | An instance that was started, then stopped | Its events arrive twice and in the wrong order | The app shows `stopped`, as AWS reports, no run is left open, and no run is recorded twice | D |
 | S29 silence | A region with no events | 7 minutes pass, and an instance was started in AWS meanwhile | One poll finds it and gives it a 3-hour stop. A region that had an event 3 minutes ago isn't polled | D |
-| S30 one account fails | Two accounts | One role can't be assumed | The Accounts page shows that account's error, and the other works normally | D, U |
+| S30 one account fails | Two accounts | One role can't be assumed | The Provider accounts page shows that account's error, and the other works normally | D, U |
 | S31 can't be controlled | A tagged Spot Instance | A user opens the list, or calls the API to stop it | It is greyed out with no controls, and the API refuses | A, U |
 | S32 accounts are restricted | Someone whose email isn't in `ACCOUNT_ADMIN_EMAILS`, or an empty list | They open any accounts page, call the API for accounts, or hold a live connection to the page | They get a 403 with an explanation and see no account's details or link, while instances work as before. A listed person gets in, whatever the case of their email | A, U |
 | S33 no accidents | A running instance | A user changes a choice, presses Enter in a field, or clicks a button twice | Nothing changes until the main button is pressed, or the stop is confirmed. A second click does nothing more, also after a refusal | U |
@@ -620,14 +636,14 @@ Database tests run one at a time, because SQLite allows one writer.
 | S44 says what happened | An instance open in the panel | A user starts it, changes its stop or stops it, live or in a dry run, and AWS accepts or refuses | The panel says what happened, without anything around it moving, until the user goes back or closes it. The choice they made never jumps to another | U |
 | S45 starting and stopping | AWS accepts a start or stop, but still reports the old state | The user looks at the list or the panel | They say "Starting" or "Stopping". After a refusal, or in a dry run, they don't. With no events, the new state shows within about 10 seconds of AWS reporting it | D, U |
 | S46 minutes for testing | `MINUTES_FOR_TESTING` is `true`, or not set | A user opens an instance | It offers minutes in steps of 1, or hours | U |
-| S47 last update | An account that is only polled, and one with events | Someone opens the Accounts page | Each region shows when the app last heard from AWS, and whether that was by polling or from EventBridge | U |
+| S47 last update | An account that is only polled, and one with events | Someone opens the Provider accounts page | Each region shows when the app last heard from AWS, and whether that was by polling or from EventBridge | U |
 | S48 check now | Two accounts, one with a role that can't be assumed | Someone presses Check on one, or Check all, more than once | Each account checked gets new credentials and one poll of every region, and shows how it went. The others aren't touched, and nothing on the page moves | D, U |
 | S49 can't be read | A region that can't be read, and one that can | Someone who can't open the accounts looks at the list and the panel | Only the instances in the first have the warning symbol, with the time they were last read and no account details. It clears when reading works again, and no row moves | U |
 | S50 adding to ∞ | An instance that is kept on | A user adds hours or minutes and saves | They are asked first, with the time it will stop, counted from now. Nothing changes until they confirm, and Cancel leaves it kept on | U |
 | S51 settings | The settings from the environment | An account admin changes some, with and without a mistake, and the app restarts | They count at once and after the restart, and the page says who changed what. A mistake is explained and nothing is saved | D, U |
 | S52 settings are restricted | Someone who can't open the accounts | They open the settings page, or hold a live connection to it, or try to change a setting in any other way | They are refused with a 403, see no link, and nothing changes | D, A |
 | S53 an account's queue | Two accounts, one with a queue name | An event arrives in the queue of one of its regions, and then the other gets a queue name too | Each is read by ARN, with that account's own role, without a restart. Only the instance in the event is read. With the name taken away, the app stops reading the queue | D, U |
-| S54 a queue can't be read | A queue name that is wrong in one region | The app reads the queues and polls | The Accounts page says so for that region only, polling carries on, and no instance has the warning symbol. It clears when the queue can be read | D, U |
+| S54 a queue can't be read | A queue name that is wrong in one region | The app reads the queues and polls | The Provider accounts page says so for that region only, polling carries on, and no instance has the warning symbol. It clears when the queue can be read | D, U |
 | S55 upgraded meanwhile | A tab that was opened before an upgrade | It connects to the new version | It loads the same page again, once, and with the new styling | A |
 | S56 checked before it is saved | A new account, or an edit that changes what the app reaches | Someone saves it, and AWS accepts or refuses, or they leave meanwhile | It is stored only after AWS has accepted, and then polled. Otherwise nothing is stored, and the form says why without moving. A broken account can still be renamed | D, U |
 | S57 switched off | Two accounts, one with a running instance and a schedule | An admin switches that one off, and later on again | They are asked first, and told what nothing will stop. Nothing is read, started, stopped or warned about there, and the other account carries on. It is only switched on if AWS accepts, and then running instances get a stop time | D, U |
@@ -636,8 +652,8 @@ Database tests run one at a time, because SQLite allows one writer.
 | S60 on time | A stop and a scheduled start that are due between two ticks, and another account that is slow | Their time comes | They are sent then and not at the next tick. The page says "Stopping" or "Starting" as soon as AWS accepts, and until then that the stop is due | D, U |
 | S61 a slow account | Several accounts, one of which doesn't answer or crashes | Stops, starts and polls come due in all of them | The others go out on time, and are polled. The slow one catches up when it answers, and only a crashed one is restarted | D |
 | S62 the event log | An account with a queue | Events arrive that the app reads, ignores or can't handle, some more than once, and then the days to keep them pass | Someone who may open the accounts sees each once, with what the app did and why. No line moves until they ask for the new ones. Old ones are gone. Nobody else can open the log | D, A, U |
-| S63 own Slack details | Someone whose email on Slack isn't the one they sign in with | They type another email or a member ID on their own page | It is saved only if Slack knows it, and their warnings go there. If Slack doesn't know it or can't be asked, nothing is saved, and the page says what to do | D, U |
-| S64 a lock | An instance that is on | A user locks it, and then they, another user and an admin try to change it or its schedules, in the app and over the API | Only the first can, and the other is told who has locked it. The admin is told too, and can if they confirm. The holder is warned first on Slack. Nothing on the page moves | D, A, U |
+| S63 own Slack details | Someone whose email on Slack is the one they sign in with, and someone else | They open Account, or type another email or a member ID and press the button | The first is connected already. The second is looked up, saved and sent a test at once. If Slack doesn't know them or can't be asked, nothing is saved, and the page says what to do | D, U |
+| S64 a lock | An instance that is on | A user locks it, and then they, another user and an admin try to change it or its schedules, in the app and over the API | Only the first can, and the other is told who has locked it. The admin is told too, and can if they confirm. The lock stays with its holder, who gets a message before a stop. Nothing on the page moves | D, A, U |
 | S65 schedules in a modal | Instances with and without schedules | Someone opens the schedules from "Follow the schedule", and adds, edits and removes one, or cancels | One view at a time in one modal, which says what was done. The panel is as it was, and focus is back on Edit | U |
 | S66 the time picker | Any time that can be chosen | Someone scrolls, drags, clicks, uses the arrow keys or types | The box and the cron line follow, going round at midnight. Nothing moves and nothing is saved. It fits a phone, above the box if there is no room below, or else beside it, and shorter if it fits nowhere | U |
 | S67 what a poll finds | Instances that the app knows, managed and not | Some are created, terminated, started or stopped in AWS without an event, and the app polls | The account's log has one line for each, which says that polling found it and what the app did. Starts and stops count for managed ones only. There is no line for what the app did itself, for what an event already showed, or for the first look at a region | D, U |
@@ -649,7 +665,12 @@ Database tests run one at a time, because SQLite allows one writer.
 | S73 save beside stop | An instance that is on, and then off | A user chooses each kind of stop, one that is no change, and one that has passed | Save is lit only when it would change something, and a sentence says why not. Stop now stays red and usable beside it, and still asks. Nothing moves | U |
 | S74 take time off | An open run | A user takes hours off the stop, to nothing, below it and into the past, in the app and over the API, or someone else keeps it on meanwhile | The words change to "Subtract hours". The new stop counts from the current one. One in the past is refused, and so is one with no stop to take it from | D, A, U |
 | S75 more groups | The list settings, with many tags | An admin adds groups up to ten, removes them down to none, double clicks a trash icon, and saves | Only what was chosen counts, and only one group goes at a time. Saving is possible only for a change, and goes back to Settings | D, U |
-| S76 lit for a change | The settings, an account, a schedule, one's own details | Someone opens the page, changes something and puts it back | Save is lit only while something differs and can be saved, and a line says why not | U |
+| S76 lit for a change | The settings, an account, a schedule, one's own warning time | Someone opens the page, changes something and puts it back | Save is lit only while something differs and can be saved, and a line says why not | U |
+| S77 who is alerted | Instances that are locked, and that nobody has locked | Their stops come near, or are set or moved when they already are | The channel is told of each stop once. Only the holder of a lock gets a message too, at their own time, unless they knew. One that fails doesn't hold up the other | D |
+| S78 the alert | A locked instance and one that isn't, in several regions | The channel and the holder are told | The lines are as in section 6, in the region's own time, and no name is read as markup | D |
+| S79 one's own warning time | Someone who has chosen none | They choose one and save it, also without Slack | Until then the setting counts, and then theirs. Nothing on the page moves | D, U |
+| S80 help | Every "i" | Someone opens it, plays its picture, presses Escape or somewhere else, asked for less movement, or is kept out by a lock | One box at a time, over the page, and nothing moves or changes. The picture plays once by itself, or step by step with reduced motion | U |
+| S81 no Slack channel | Accounts with and without a default channel | An admin opens Provider accounts | Only those without one have the notice, and none has it when there is no Slack | U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -667,8 +688,8 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76 |
-| 5. Slack | Warnings | S1, S18, S19, S63 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76, S80 |
+| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 
 ### Replacing an older scheduler

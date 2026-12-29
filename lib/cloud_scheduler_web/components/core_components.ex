@@ -290,6 +290,8 @@ defmodule CloudSchedulerWeb.CoreComponents do
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
 
+  slot :help, doc: "a help icon, for text and the like only"
+
   def input(%{field: %Phoenix.HTML.FormField{} = field} = assigns) do
     errors = if Phoenix.Component.used_input?(field), do: field.errors, else: []
 
@@ -385,8 +387,13 @@ defmodule CloudSchedulerWeb.CoreComponents do
   def input(assigns) do
     ~H"""
     <div class="fieldset mb-2">
+      <%!-- Not in the other label, which would take the clicks of the help. --%>
+      <div :if={@help != []} class="flex items-center gap-2">
+        <label for={@id} class="label">{@label}</label>
+        {render_slot(@help)}
+      </div>
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label && @help == []} class="label mb-1">{@label}</span>
         <input
           type={@type}
           name={@name}

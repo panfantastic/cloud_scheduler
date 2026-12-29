@@ -149,7 +149,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:instances} flash={@flash} current_user={@current_user}>
       <.dry_run_note />
       <%!-- Room for the warning, so that the list stays where it is. --%>
       <div class="flex flex-wrap items-center gap-x-8 min-h-20">

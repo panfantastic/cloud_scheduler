@@ -199,7 +199,7 @@ machine's network address in both settings.
 - [ ] The page says "Dry run: starts and stops are only written to the log. Nothing is
       sent to AWS." **If it doesn't, stop here.** The scheduler is live.
 
-Open **Accounts**, click **Add account**, fill these in, and click **Save**:
+Open **Provider accounts**, click **Add account**, fill these in, and click **Save**:
 
 | Field | What to enter |
 |---|---|
@@ -241,7 +241,7 @@ After you fix something, press **Check** on the account to try again at once.
 A sign-in lasts up to 12 hours with `aws login`. With SSO, your organization decides. The
 scheduler renews its credentials by itself until then. It can go on working for about an
 hour more, and longer with SSO. To cut it off sooner, stop it. After that it can't reach
-AWS any more, and **Last error** on the Accounts page says so.
+AWS any more, and **Last error** on the Provider accounts page says so.
 
 **While it can't reach AWS, or isn't running, it can't stop anything.** Without AWS, it keeps trying a stop for 15
 minutes, then shows an error on the instance and leaves it running. So before you leave it

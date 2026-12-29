@@ -9,15 +9,17 @@ Amazon EC2, across several AWS accounts.
 - **Every start gets a stop time**, 3 hours later unless you choose something else. You can
   also keep an instance on with no stop time.
 - **Schedules** turn an instance on once, or again and again at set times.
-- **Slack warns someone 15 minutes before a stop**, with a link to extend it.
+- **Slack tells a channel 15 minutes before a stop**, with a link to add time. Whoever has
+  locked the instance also gets a direct message, at a time they choose.
 - **Anyone can lock an instance while it is on**, so that only they or an admin can
   stop it. The lock ends when the instance stops, unless they untick that.
 - **An EC2 tag decides what it may touch.** It never starts or stops an instance without
   the tag, even one that is already running.
 - **It starts in a dry run**, which only logs what it would do.
+- **A small "i" explains** whatever needs it, in a few steps, some with a moving picture.
 - **The pages stay calm.** Nothing moves by itself, and turning on, extending and stopping
   each take two deliberate steps. That helps people with dyslexia, and anyone in a hurry.
-- **A JSON API** can do what the pages do, except manage accounts and settings.
+- **A JSON API** can do what the pages do, except manage provider accounts and settings.
 
 It is written in Elixir, with Phoenix LiveView, Ash and SQLite. It has no login of its own:
 it sits behind [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), or is open to
@@ -97,7 +99,7 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `PORT` | Default 4000 |
 | `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
 | `MANAGED_TAG_VALUES` | Default `true,t,yes,y,on,1`. Case doesn't matter. With any other value, or none, the app leaves the instance alone |
-| `EVENT_QUEUE_ARNS` | Only for [one central queue](docs/live-check.md#one-queue-for-every-account). The ARNs of SQS queues, with commas between. An account's own queue is set on the Accounts page |
+| `EVENT_QUEUE_ARNS` | Only for [one central queue](docs/live-check.md#one-queue-for-every-account). The ARNs of SQS queues, with commas between. An account's own queue is set on the Provider accounts page |
 | `QUIET_POLL_MINUTES` * | Default 7. How long to hear nothing from a region before asking AWS |
 | `FULL_POLL_MINUTES` * | Default 60. How often to ask AWS even so |
 | `EVENT_LOG_DAYS` * | Default 30. How many days to keep the events in each account's log |
@@ -105,8 +107,8 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts and settings, with commas between. None means nobody |
 | `DEFAULT_RUN_MINUTES` * | Default 180 |
 | `SLACK_BOT_TOKEN` | For warnings before a stop. None means no warnings. See [Set up Slack](docs/slack.md) |
-| `WARN_MINUTES` * | Default 15. How long before a stop to warn |
-| `DEFAULT_TIMEZONE` * | Default `Europe/London`. The fallback time zone. A new schedule starts out with the local time of its instance's AWS region, and with this one only if the app doesn't know that region. Warnings about instances without a schedule use it too |
+| `WARN_MINUTES` * | Default 15. How long before a stop to tell the channel. People can choose another time for their own messages |
+| `DEFAULT_TIMEZONE` * | Default `Europe/London`. The fallback time zone. A new schedule starts out with the local time of its instance's AWS region, and with this one only if the app doesn't know that region. Messages on Slack do the same |
 | `MINUTES_FOR_TESTING` | Default `false`. `true` offers minutes in place of hours in the Manage panel, for short tests |
 | `ACTION_FIRST_WAIT_MINUTES` * | Default 2. How long after a start or stop to try it again. The wait then doubles |
 | `ACTION_GIVE_UP_MINUTES` * | Default 15 |

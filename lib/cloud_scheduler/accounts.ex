@@ -10,6 +10,7 @@ defmodule CloudScheduler.Accounts do
       define :get_user, action: :read, get_by: [:email]
       define :remember_slack, args: [:contact, :slack_user_id, :slack_checked_at]
       define :set_slack
+      define :set_warn_minutes, args: [:warn_minutes]
     end
   end
 end

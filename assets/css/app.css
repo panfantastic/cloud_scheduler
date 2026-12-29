@@ -125,6 +125,7 @@ body { letter-spacing: 0.02em; word-spacing: 0.08em; line-height: 1.5; }
   font-weight: 400;
 }
 .input, .select { border-color: color-mix(in oklab, var(--color-base-content) 55%, transparent); }
+.input-error { border-color: var(--color-error); }
 .btn-plain:hover:enabled, a.btn-plain:hover { background-color: color-mix(in oklab, var(--color-primary) 12%, #ffffff); }
 [data-theme=dark] .btn-plain { background-color: var(--color-base-200); }
 [data-theme=dark] .btn-plain:hover:enabled, a.btn-plain:hover { background-color: var(--color-base-300); }
@@ -173,7 +174,7 @@ body { letter-spacing: 0.02em; word-spacing: 0.08em; line-height: 1.5; }
 }
 
 /* Someone else's lock keeps this user out. */
-fieldset:disabled .choice { border-color: var(--color-base-300); background-color: var(--color-base-200); color: color-mix(in oklab, currentColor 70%, transparent); }
+fieldset:disabled .choice, .choice.shut { border-color: var(--color-base-300); background-color: var(--color-base-200); color: color-mix(in oklab, currentColor 70%, transparent); }
 
 /* Three values instead of five, where five would cover the box they are for. */
 .time-picker.short [data-row]:is(:first-child, :last-child) { display: none; }
@@ -196,3 +197,48 @@ fieldset:disabled .choice { border-color: var(--color-base-300); background-colo
 
 /* As easy to read as the rest of the page. */
 .tooltip::before { font-size: 1rem; line-height: 1.5; letter-spacing: 0.02em; padding: 0.25rem 0.75rem; }
+
+/* The guide in a help box. `data-at` is the step that is shown, "start" or "end". */
+.help-box[data-at="1"] [data-step="1"],
+.help-box[data-at="2"] [data-step="2"],
+.help-box[data-at="3"] [data-step="3"] {
+  border-color: var(--color-primary);
+  background-color: color-mix(in oklab, var(--color-primary) 12%, transparent);
+}
+.guide {
+  margin-top: 0.75rem;
+  padding: 1rem 0.75rem;
+  border: 2px solid var(--color-base-300);
+  border-radius: 0.5rem;
+  background-color: var(--color-base-100);
+  overflow: hidden;
+  user-select: none;
+}
+/* Both lie in the same place, so that nothing in the picture moves when they swap. */
+.guide-swap { display: grid; }
+.guide-swap > * { grid-area: 1/1; }
+.guide-lock [data-is=locked] { visibility: hidden; }
+.help-box:is([data-at="2"], [data-at="3"]) .guide-lock [data-is=locked] { visibility: visible; }
+.help-box:is([data-at="2"], [data-at="3"]) .guide-lock [data-is=open] { visibility: hidden; }
+.guide-lock [data-pointer] { translate: -5rem 1.2rem; }
+.help-box:is([data-at="1"], [data-at="3"]) .guide-lock [data-pointer] { translate: 0.5rem 0; }
+
+.guide-schedule [data-part] { border-radius: 0.5rem; }
+.help-box[data-at="1"] .guide-schedule [data-part=days],
+.help-box[data-at="2"] .guide-schedule [data-part=time],
+.help-box[data-at="3"] .guide-schedule [data-part=length] { outline: 3px solid var(--color-primary); }
+.guide-schedule :is([data-part=time], [data-part=length], [data-part=words]) span { visibility: hidden; }
+.help-box:is([data-at="2"], [data-at="3"], [data-at=end]) .guide-schedule [data-part=time] span,
+.help-box:is([data-at="3"], [data-at=end]) .guide-schedule :is([data-part=length], [data-part=words]) span { visibility: visible; }
+.help-box:is([data-at="1"], [data-at="2"], [data-at="3"], [data-at=end]) .guide-schedule [data-on] {
+  color: var(--color-primary-content);
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .guide-lock [data-pointer] { transition: translate 1.1s ease-in-out 0.4s; }
+  .help-box:is([data-at="1"], [data-at="3"]) .guide-lock [data-press] { animation: guide-press 0.4s 1.8s; }
+  .help-box[data-at="1"] .guide-schedule [data-on] { transition: all 0.2s calc(0.4s + var(--day) * 0.35s); }
+}
+@keyframes guide-press { 50% { scale: 0.93; background-color: var(--color-base-300); } }

@@ -7,6 +7,8 @@ defmodule CloudScheduler.FakeNotifier do
 
   use Agent
 
+  alias CloudScheduler.Notifier.Message
+
   require Logger
 
   @empty %{attempts: [], error: nil, fails?: nil}
@@ -50,7 +52,7 @@ defmodule CloudScheduler.FakeNotifier do
         {result, %{state | attempts: [attempt | state.attempts]}}
       end)
 
-    Logger.info("Slack message to #{inspect(target)}: #{message}")
+    Logger.info("Slack message to #{inspect(target)}: #{Message.to_text(message)}")
     if result == {:error, :hang}, do: Process.sleep(:infinity), else: result
   end
 end

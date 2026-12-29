@@ -165,10 +165,10 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> click_button("Keep editing")
       |> refute_has("#leave-modal[open]")
       |> assert_has("#group-0", value: "team")
-      |> click_link("Accounts")
+      |> click_link("Provider accounts")
       |> assert_has("#leave-modal[open]")
       |> click_button("Leave")
-      |> assert_has("h1", text: "Accounts")
+      |> assert_has("h1", text: "Provider accounts")
 
     assert Settings.list_layout() == %ListLayout{}
 

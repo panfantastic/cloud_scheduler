@@ -2,6 +2,28 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.15.0 (build 15, 29 December 2026)
+
+- **The Slack channel is now always told before a stop.** Whoever has locked the instance also
+  gets a direct message. Nobody else does. Before, the app tried people first, and used the
+  channel only if that failed.
+- **The message is new:** the instance and its stop time in bold, who has locked it, one link,
+  and the account and tags in small text. The time is the local time of the instance's AWS
+  region.
+- **Your details is now Account**, with much less text. It shows whether you are connected to
+  Slack, and one button connects you and sends a test.
+- **Choose how long before a stop you get your message**, from 5 minutes to 2 hours, on Account.
+  Until you do, it is the warning time in Settings, which stays the time for the channel.
+- **Accounts is now Provider accounts.** An account without a default Slack channel has a notice
+  there.
+- **Help.** A small "i" explains the lock, the stop time choices, schedules, cron lines, list
+  settings, account fields and your member ID. For the lock and for schedules, a moving picture
+  plays when you open it. With reduced motion set on your computer it stays still, and you step
+  through it.
+- The menu at the top underlines the page that you are on.
+- People's names start with a capital, such as "Priya" for `priya@example.com`.
+- A field with a mistake in it has a red edge again.
+
 ## 0.14.0 (build 14, 29 December 2026)
 
 - **Stop now is red, and at the bottom of the panel next to Save**, with a clear gap between

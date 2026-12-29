@@ -140,10 +140,7 @@ defmodule CloudScheduler.Scheduling.Commands do
             refuse("It can only be locked while it is on.")
 
           :open ->
-            # If someone else has been warned, this user hasn't.
-            if run.last_touched_by_id != user.id,
-              do: Scheduling.update_run!(run, %{warned_at: nil})
-
+            Transitions.locked(run, now, user)
             Inventory.set_lock(instance, user.id, true)
         end
       end

@@ -9,6 +9,11 @@ defmodule CloudScheduler.Accounts.User do
     domain: CloudScheduler.Accounts,
     data_layer: AshSqlite.DataLayer
 
+  alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.Settings
+
+  @warn_choices [5, 10, 15, 30, 60, 120]
+
   sqlite do
     table "users"
     repo CloudScheduler.Repo
@@ -53,6 +58,14 @@ defmodule CloudScheduler.Accounts.User do
       description "Keeps what someone typed about themselves, and who Slack says it is."
       accept [:slack_contact, :slack_user_id, :slack_checked_at]
     end
+
+    update :set_warn_minutes do
+      description "Keeps how long before a stop they want to be told."
+      accept [:warn_minutes]
+      require_attributes [:warn_minutes]
+      require_atomic? false
+      validate attribute_in(:warn_minutes, @warn_choices)
+    end
   end
 
   attributes do
@@ -70,10 +83,35 @@ defmodule CloudScheduler.Accounts.User do
 
     attribute :slack_user_id, :string
     attribute :slack_checked_at, :utc_datetime_usec
+
+    attribute :warn_minutes, :integer,
+      description: "How long before a stop they get their message. Nil follows the app's setting."
+
     attribute :last_seen_at, :utc_datetime_usec, allow_nil?: false
   end
 
   identities do
     identity :unique_email, [:email]
+  end
+
+  @doc "How long before a stop someone can choose to be told, in minutes."
+  def warn_choices, do: @warn_choices
+
+  @doc "How long before a stop this person is told."
+  def warn_minutes(%{warn_minutes: own}), do: own || Settings.warn_minutes()
+
+  @doc "What other people see: \"Priya\" for `priya@example.com`, or \"Admin\"."
+  def name(email) do
+    if DirectAdmin.email?(email) do
+      "Admin"
+    else
+      email
+      |> String.split("@")
+      |> hd()
+      |> String.split(~r/[._]+/, trim: true)
+      |> Enum.map_join(" ", fn <<first::utf8, rest::binary>> ->
+        String.upcase(<<first::utf8>>) <> rest
+      end)
+    end
   end
 end

@@ -5,6 +5,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
   """
   use CloudSchedulerWeb, :live_view
 
+  import CloudSchedulerWeb.Help
   import CloudSchedulerWeb.InstanceComponents
   import CloudSchedulerWeb.ListFilters
 
@@ -281,7 +282,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
       )
 
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:settings} flash={@flash} current_user={@current_user}>
       <div>
         <.link id="back" navigate={~p"/settings"} class="link">Back to Settings</.link>
         <h1 class="text-2xl font-bold mt-3">Instances list settings</h1>
@@ -317,9 +318,16 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
             <div id="menus" phx-hook=".Menus" class="space-y-8">
               <section>
-                <h2 id="groups-heading" tabindex="-1" class="text-lg font-bold outline-none">
-                  Groups
-                </h2>
+                <div class="flex items-center gap-2">
+                  <h2 id="groups-heading" tabindex="-1" class="text-lg font-bold outline-none">
+                    Groups
+                  </h2>
+                  <.help id="help-groups" about="groups" title="Groups">
+                    <:step>Choose what splits the list, such as a tag.</:step>
+                    <:step>Add a group to split each one again.</:step>
+                    <:step>Look at the preview, then press Save.</:step>
+                  </.help>
+                </div>
                 <%!-- Room for three rows and the button, so that few groups move nothing below. --%>
                 <div id="groups" class="min-h-52 max-sm:min-h-79">
                   <p :if={@rows == []} class="mt-3">Not grouped. All instances are in one list.</p>
@@ -425,7 +433,14 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
             </div>
 
             <section>
-              <h2 class="text-lg font-bold">Search and filters</h2>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold">Search and filters</h2>
+                <.help id="help-search" about="search and filters" title="Search and filters">
+                  <:step>Tick Search, and typing in the search box finds it.</:step>
+                  <:step>Tick Filter, and it gets a menu above the list.</:step>
+                  <:step>Press Save. The list changes for everyone.</:step>
+                </.help>
+              </div>
               <p>
                 Tick Search to let the search box look there. It always looks in the name and ID.
                 Tick Filter to give something its own menu.

@@ -30,31 +30,31 @@ defmodule CloudSchedulerWeb.Layouts do
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :current_user, :map, required: true, doc: "the signed-in user"
 
+  attr :page, :atom,
+    default: nil,
+    values: [nil, :instances, :accounts, :settings, :me],
+    doc: "the one of the navigation that this belongs to"
+
   slot :inner_block, required: true
 
   def app(assigns) do
+    admin? = CloudScheduler.Settings.account_admin?(assigns.current_user.email)
+    assigns = assign(assigns, :admin?, admin?)
+
     ~H"""
     <.test_users current_user={@current_user} />
     <header class="navbar flex-wrap gap-y-2 px-4 sm:px-6 lg:px-8 border-b border-base-300">
-      <div class="flex-1 flex flex-wrap items-center gap-x-6">
+      <div class="flex-1 max-sm:basis-full flex flex-wrap items-center gap-x-6">
         <span class="font-semibold">Instance scheduler</span>
-        <nav class="flex gap-4 text-sm">
-          <.link navigate={~p"/"} class="link link-hover">Instances</.link>
-          <.link
-            :if={CloudScheduler.Settings.account_admin?(@current_user.email)}
-            navigate={~p"/accounts"}
-            class="link link-hover"
-          >
-            Accounts
-          </.link>
-          <.link
-            :if={CloudScheduler.Settings.account_admin?(@current_user.email)}
-            navigate={~p"/settings"}
-            class="link link-hover"
-          >
+        <nav class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <.nav_link to={~p"/"} current?={@page == :instances}>Instances</.nav_link>
+          <.nav_link :if={@admin?} to={~p"/accounts"} current?={@page == :accounts}>
+            Provider accounts
+          </.nav_link>
+          <.nav_link :if={@admin?} to={~p"/settings"} current?={@page == :settings}>
             Settings
-          </.link>
-          <.link navigate={~p"/me"} class="link link-hover">Your details</.link>
+          </.nav_link>
+          <.nav_link to={~p"/me"} current?={@page == :me}>Account</.nav_link>
         </nav>
       </div>
       <div class="flex-none flex items-center gap-4">
@@ -68,6 +68,23 @@ defmodule CloudSchedulerWeb.Layouts do
     </main>
 
     <.flash_group flash={@flash} />
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :current?, :boolean, required: true
+  slot :inner_block, required: true
+
+  # Not in bold when it is the current one, because then the others would move.
+  defp nav_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@to}
+      aria-current={@current? && "page"}
+      class={["link", if(@current?, do: "decoration-3 underline-offset-4", else: "link-hover")]}
+    >
+      {render_slot(@inner_block)}
+    </.link>
     """
   end
 

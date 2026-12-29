@@ -8,6 +8,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
   """
   use CloudSchedulerWeb, :live_component
 
+  import CloudSchedulerWeb.Help
   import CloudSchedulerWeb.InstanceComponents
   import CloudSchedulerWeb.ZoneField
 
@@ -405,16 +406,24 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
       />
       <%!-- Behind a question it stays in the page, so that what was typed can't get lost. --%>
       <div class={@asking && "hidden"}>
-        <h2
-          :if={!@asking}
-          id="editor-heading"
-          tabindex="-1"
-          autofocus
-          phx-mounted={JS.focus()}
-          class="text-2xl font-bold outline-none"
-        >
-          {if @new?, do: "Add a schedule", else: "Edit schedule"}
-        </h2>
+        <div class="flex items-center gap-3">
+          <h2
+            :if={!@asking}
+            id="editor-heading"
+            tabindex="-1"
+            autofocus
+            phx-mounted={JS.focus()}
+            class="text-2xl font-bold outline-none"
+          >
+            {if @new?, do: "Add a schedule", else: "Edit schedule"}
+          </h2>
+          <.help id="help-schedule" about="schedules" title="A repeating schedule" guide={:schedule}>
+            <:step>Choose the days.</:step>
+            <:step>Choose the start time.</:step>
+            <:step>Choose how long it stays on.</:step>
+            <p class="mt-3">The cron line is filled in for you, so you can ignore it.</p>
+          </.help>
+        </div>
         <p class="mt-1 mb-4 wrap-anywhere">For {@name}</p>
 
         <form
@@ -460,6 +469,7 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
                   <.time_field id="day-time" name="day_time" value={@form.day_time} />
                 </.labelled>
                 <.labelled for="cron" label="Or type a cron line">
+                  <:help><.cron_help /></:help>
                   <input
                     id="cron"
                     type="text"
@@ -629,12 +639,16 @@ defmodule CloudSchedulerWeb.ScheduleComponent do
 
   attr :for, :string, required: true
   attr :label, :string, required: true
+  slot :help
   slot :inner_block, required: true
 
   defp labelled(assigns) do
     ~H"""
     <div>
-      <label for={@for} class="block mb-1">{@label}</label>
+      <div class="flex items-center gap-2 min-h-7 mb-1">
+        <label for={@for}>{@label}</label>
+        {render_slot(@help)}
+      </div>
       {render_slot(@inner_block)}
     </div>
     """

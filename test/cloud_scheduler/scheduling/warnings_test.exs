@@ -1,7 +1,7 @@
 defmodule CloudScheduler.Scheduling.WarningsTest do
   use CloudScheduler.DataCase
 
-  alias CloudScheduler.{Inventory, Scheduling, Tick}
+  alias CloudScheduler.{Inventory, Notifier, Scheduling, Tick}
 
   @moduletag :capture_log
 
@@ -21,47 +21,229 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
         do: {Calendar.strftime(at, "%H:%M"), target}
   end
 
+  defp seen_account(ref), do: Enum.find(Inventory.list_accounts!(), &(&1.account_ref == ref))
+
   defp tried, do: for(%{target: target} <- FakeNotifier.attempts(), do: target)
 
-  test "S1 example day: extended by a user, who is warned", %{user: user} do
-    schedule("i-1", timezone: "Africa/Abidjan")
+  test "S1 example day: extended by a user, and the channel is alerted", %{user: user} do
+    schedule("i-1")
     tick_until("10:00")
     assert open_run("i-1").stop_at == utc("12:00")
     Scheduling.extend_run!(seen("i-1").id, 60, actor: user)
 
     tick_until("13:05")
-    assert warned() == [{"12:45", {:user, "sam@example.com"}}]
+    assert warned() == [{"12:45", {:channel, "team-web"}}]
     assert sent(:stop) == ["13:00"]
-
-    [%{message: message}] = FakeNotifier.messages()
-    assert message =~ "web-1"
-    assert message =~ "13:00 (Africa/Abidjan)"
-    assert message =~ "/instances/#{seen("i-1").id}"
 
     FakeClock.set(~U[2026-01-06 09:00:00Z])
     Tick.run()
     assert open_run("i-1").stop_at == ~U[2026-01-06 12:00:00.000000Z]
   end
 
-  test "S18 warning order: the tag's channel, then the default" do
+  test "S77 who is alerted: the tag's channel, or else the default, whoever set the stop", ctx do
     cloud_instance("i-2")
     Inventory.Poller.poll_all()
-    for id <- ["i-1", "i-2"], do: schedule(id, run_minutes: 60)
-    tick_until("10:01")
+    start(ctx.user, %{minutes: 60})
+    Scheduling.start_run!(seen("i-2").id, %{minutes: 60}, actor: ctx.user)
+    tick_until("09:57")
 
     assert Enum.sort(warned()) == [
-             {"09:45", {:channel, "ops"}},
-             {"09:45", {:channel, "team-web"}}
+             {"09:43", {:channel, "ops"}},
+             {"09:43", {:channel, "team-web"}}
            ]
   end
 
-  test "S18 warning order: the next one is tried when one fails", %{user: user} do
+  test "S18 warning order: the default channel is tried when the tag's fails", %{user: user} do
     start(user, %{minutes: 60})
     FakeNotifier.fail("no", &(&1 != {:channel, "ops"}))
     tick_until("09:57")
 
-    assert tried() == [{:user, "sam@example.com"}, {:channel, "team-web"}, {:channel, "ops"}]
+    assert tried() == [{:channel, "team-web"}, {:channel, "ops"}]
     assert open_run("i-1").warn_error == nil
+  end
+
+  test "S77 who is alerted: the holder of a lock as well, each at their own time", ctx do
+    start(ctx.user, %{minutes: 180})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 60)
+    tick_until("11:57")
+
+    assert warned() == [
+             {"10:58", {:user, "sam@example.com"}},
+             {"11:43", {:channel, "team-web"}}
+           ]
+
+    assert %{dm_error: nil, warn_error: nil} = open_run("i-1")
+  end
+
+  test "S79 one's own warning time: until they choose, it is the one in the settings",
+       ctx do
+    put_setting(:warn_minutes, 20)
+    start(ctx.user, %{minutes: 60})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    tick_until("09:57")
+
+    assert Enum.sort(warned()) == [
+             {"09:38", {:channel, "team-web"}},
+             {"09:38", {:user, "sam@example.com"}}
+           ]
+  end
+
+  test "S79 one's own warning time: only those on offer, and it counts for the next stop", ctx do
+    assert {:error, _} = CloudScheduler.Accounts.set_warn_minutes(ctx.user, 7)
+    assert {:error, _} = CloudScheduler.Accounts.set_warn_minutes(ctx.user, nil)
+    start(ctx.user, %{minutes: 180})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 5)
+    tick_until("11:57")
+
+    assert warned() == [{"11:43", {:channel, "team-web"}}, {"11:53", {:user, "sam@example.com"}}]
+  end
+
+  test "S77 who is alerted: a lock that changes hands while a message is on its way", ctx do
+    alex = user("alex@example.com") |> CloudScheduler.Accounts.set_warn_minutes!(30)
+    start(ctx.user, %{minutes: 60})
+    tick_until("09:00")
+    id = seen("i-1").id
+    Inventory.lock_instance!(id, actor: ctx.user)
+    tick_until("09:42")
+
+    swap = fn target ->
+      if match?({:user, _}, target) and seen("i-1").locked_by_id == ctx.user.id do
+        Inventory.unlock_instance!(id, actor: ctx.user)
+        Inventory.lock_instance!(id, actor: alex)
+      end
+
+      match?({:user, _}, target)
+    end
+
+    put_setting(:notifier, __MODULE__.Swapping)
+    Application.put_env(:cloud_scheduler, :swap, swap)
+    on_exit(fn -> Application.delete_env(:cloud_scheduler, :swap) end)
+    tick_until("09:43")
+
+    # Alex locked it when the stop was near, so needs no message, and Sam's error isn't theirs.
+    assert %{dm_error: nil, told_holder_id: told} = open_run("i-1")
+    assert told == alex.id
+  end
+
+  defmodule Swapping do
+    def notify(target, _message) do
+      if Application.fetch_env!(:cloud_scheduler, :swap).(target),
+        do: {:error, "sam@example.com isn't on Slack"},
+        else: :ok
+    end
+  end
+
+  test "S77 who is alerted: one that fails holds up neither, and is tried again", ctx do
+    start(ctx.user, %{minutes: 60})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    FakeNotifier.fail("sam@example.com isn't on Slack", &match?({:user, _}, &1))
+    tick_until("09:45")
+    assert warned() == [{"09:43", {:channel, "team-web"}}]
+    assert %{warn_error: nil, dm_error: "sam@example.com isn't on Slack"} = open_run("i-1")
+
+    FakeNotifier.recover()
+    tick_until("09:57")
+    assert warned() == [{"09:43", {:channel, "team-web"}}, {"09:46", {:user, "sam@example.com"}}]
+    assert open_run("i-1").dm_error == nil
+  end
+
+  test "S77 who is alerted: no message to a holder who set or locked it when it was near", ctx do
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.user, 60)
+    start(ctx.user, %{minutes: 50})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+    tick_until("09:02")
+    Scheduling.extend_run!(seen("i-1").id, 5, actor: ctx.user)
+    tick_until("09:52")
+    assert warned() == [{"09:38", {:channel, "team-web"}}]
+
+    # But they are told about one that an admin moves closer.
+    put_setting(:account_admin_emails, ["boss@example.com"])
+    boss = user("boss@example.com")
+    id = seen("i-1").id
+    Scheduling.set_stop_time!(id, %{stop_at: utc("09:58"), override_lock: true}, actor: boss)
+    tick_until("09:54")
+
+    assert [_first, {"09:53", _}, {"09:53", _}] = warned()
+    assert {"09:53", {:user, "sam@example.com"}} in warned()
+  end
+
+  test "S78 the alert: an instance that nobody has locked", %{user: user} do
+    tag = %{"Name" => "web-1", "slack" => "team-web", "environment" => "prod", "client" => "acme"}
+    cloud_instance("i-1", tags: tag)
+    Inventory.Poller.poll_all()
+    start(user, %{minutes: 60})
+    tick_until("09:50")
+    assert [%{message: message}] = FakeNotifier.messages()
+
+    # The region is in Ireland.
+    assert message == %Notifier.Message{
+             title: "web-1 stops at 09:58 today (Dublin time)",
+             link:
+               {"Add time to web-1",
+                CloudSchedulerWeb.Endpoint.url() <> "/instances/#{seen("i-1").id}"},
+             small: "Main account, prod, acme"
+           }
+  end
+
+  test "S78 the alert: a locked instance, in the channel and to its holder", %{user: user} do
+    start(user, %{minutes: 60})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: user)
+    tick_until("09:50")
+    by_target = Map.new(FakeNotifier.messages(), &{&1.target, &1.message})
+
+    assert %{
+             title: "web-1 stops at 09:58 today (Dublin time)",
+             text: "Locked by Sam. Only Sam or an admin can add time.",
+             link: {"Open web-1", _}
+           } = by_target[{:channel, "team-web"}]
+
+    assert %{
+             title: "Your instance web-1 stops at 09:58 today (Dublin time)",
+             text: "You locked it. Only you or an admin can add time.",
+             link: {"Add time to web-1", _},
+             small: "Main account"
+           } = by_target[{:user, "sam@example.com"}]
+  end
+
+  test "S78 the alert: a lock from an admin network gets no message, and has no name" do
+    admin = user("direct-admin@192.0.2.7")
+    start(admin, %{minutes: 60})
+    tick_until("09:00")
+    Inventory.lock_instance!(seen("i-1").id, actor: admin)
+    tick_until("09:57")
+    assert [%{target: {:channel, "team-web"}, message: message}] = FakeNotifier.messages()
+    assert message.text == "Locked by an admin. Only an admin can add time."
+    assert open_run("i-1").dm_error == nil
+  end
+
+  test "S78 the alert: the region's own time, and tomorrow when it is after midnight there" do
+    account(name: "Tokyo account", account_ref: "222222222222", regions: ["ap-northeast-1"])
+    cloud_instance("i-3", account_ref: "222222222222", region: "ap-northeast-1")
+    Inventory.update_account!(seen_account("222222222222"), %{default_slack_channel: "tokyo"})
+    Inventory.Poller.poll_all()
+    schedule("i-3", cron: "0 14 * * *", run_minutes: 65, timezone: "Europe/London")
+    tick_until("14:51")
+    assert [%{message: message}] = FakeNotifier.messages()
+    assert message.title == "i-3 stops at 00:05 tomorrow (Tokyo time)"
+    assert message.small == "Tokyo account"
+  end
+
+  test "S78 the alert: the fallback time zone for a region that isn't known", %{user: user} do
+    put_setting(:default_timezone, "Etc/UTC")
+    account(account_ref: "222222222222", regions: ["xx-new-1"], default_slack_channel: "x")
+    cloud_instance("i-3", account_ref: "222222222222", region: "xx-new-1")
+    Inventory.Poller.poll_all()
+    Scheduling.start_run!(seen("i-3").id, %{minutes: 60}, actor: user)
+    tick_until("09:50")
+    assert [%{message: %{title: "i-3 stops at 09:58 today (UTC)"}}] = FakeNotifier.messages()
   end
 
   test "S19 Slack down: the stop is on time, and the run says nobody was warned", %{user: user} do
@@ -79,7 +261,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     tick_until("09:50")
     FakeNotifier.recover()
     tick_until("09:57")
-    assert warned() == [{"09:51", {:user, "sam@example.com"}}]
+    assert warned() == [{"09:51", {:channel, "team-web"}}]
     assert open_run("i-1").warn_error == nil
   end
 
@@ -96,29 +278,20 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     assert open_run("i-2").warn_error =~ "didn't answer"
   end
 
-  test "a stop that was set less than 15 minutes ahead gets no warning", %{user: user} do
+  test "S77 who is alerted: the channel hears of a stop that is set for soon", %{user: user} do
     start(user, %{minutes: 14})
     tick_until("09:20")
     assert sent(:stop) == ["09:12"]
-    assert tried() == []
-
-    start(user, %{minutes: 60})
-    tick_until("10:00")
-    Scheduling.set_stop_time!(seen("i-1").id, %{stop_at: utc("10:10")}, actor: user)
-    tick_until("10:15")
-    assert tried() == []
+    assert warned() == [{"08:59", {:channel, "team-web"}}]
   end
 
-  test "a stop that is moved is warned about again, and one never set isn't", %{user: user} do
+  test "a stop that is moved is alerted again, and one never set isn't", %{user: user} do
     start(user, %{minutes: 60})
     tick_until("09:50")
     Scheduling.extend_run!(seen("i-1").id, 60, actor: user("alex@example.com"))
     tick_until("10:50")
 
-    assert warned() == [
-             {"09:43", {:user, "sam@example.com"}},
-             {"10:43", {:user, "alex@example.com"}}
-           ]
+    assert warned() == [{"09:43", {:channel, "team-web"}}, {"10:43", {:channel, "team-web"}}]
 
     Scheduling.set_stop_time!(seen("i-1").id, %{stop_mode: :indefinite}, actor: user)
     tick_until("13:00")
@@ -156,16 +329,6 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     tick_until("09:57")
     assert tried() == []
     assert open_run("i-1").warn_error == nil
-  end
-
-  test "the schedule's time zone is used, also when it has gone", %{user: user} do
-    schedule("i-1", cron: nil, start_at: utc("09:00"), timezone: "Asia/Tokyo", run_minutes: 60)
-    tick_until("09:30")
-    Scheduling.extend_run!(seen("i-1").id, 60, actor: user)
-    tick_until("10:46")
-    assert Scheduling.list_schedules!(seen("i-1").id) == []
-    assert [%{message: message}] = FakeNotifier.messages()
-    assert message =~ "20:00 (Asia/Tokyo)"
   end
 
   test "a warning that was on its way doesn't count for a stop moved meanwhile", %{user: user} do

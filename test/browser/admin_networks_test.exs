@@ -26,7 +26,7 @@ defmodule CloudSchedulerWeb.Browser.AdminNetworksTest do
     |> click_link("History and tags")
     |> assert_has("#history", text: "direct-admin@127.0.0.1")
     |> screenshot("s39_history.png")
-    |> click_link("Accounts")
+    |> click_link("Provider accounts")
     |> assert_has("h2", text: "Main")
     |> screenshot("s39_accounts.png")
   end

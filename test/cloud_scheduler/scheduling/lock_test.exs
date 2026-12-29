@@ -120,36 +120,40 @@ defmodule CloudScheduler.Scheduling.LockTest do
     assert message(Inventory.lock_instance(ctx.id)) =~ "signed in"
   end
 
-  test "S64 a lock: the stop time still counts, and whoever locked it is warned first", ctx do
+  test "S64 a lock: the stop time still counts, and whoever locked it gets a message", ctx do
     Scheduling.extend_run!(ctx.id, 60, actor: ctx.sam)
     lock(ctx)
-    FakeNotifier.fail("no", &(&1 == {:user, "priya@example.com"}))
     tick_until("14:01")
-
-    assert for(%{target: target} <- FakeNotifier.attempts(), do: target) ==
-             [{:user, "priya@example.com"}, {:user, "sam@example.com"}]
-
+    assert Enum.sort(alerted()) == [{:channel, "ops"}, {:user, "priya@example.com"}]
     assert sent(:stop) == ["14:00"]
   end
 
-  test "S64 a lock: set after someone else was warned, it gets a warning of its own", ctx do
+  test "S64 a lock: a new holder gets a message, also when the one before had theirs", ctx do
     # The stop is at 13:00.
-    tick_until("12:50")
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.priya, 120)
+    CloudScheduler.Accounts.set_warn_minutes!(ctx.sam, 30)
+    tick_until("10:30")
     lock(ctx)
-    tick_until("12:59")
-
-    assert for(%{target: target} <- FakeNotifier.messages(), do: target) ==
-             [{:channel, "ops"}, {:user, "priya@example.com"}]
+    tick_until("11:30")
+    assert alerted() == [{:user, "priya@example.com"}]
+    ok!(Inventory.unlock_instance(ctx.id, actor: ctx.priya))
+    lock(ctx, :sam)
+    tick_until("12:40")
+    assert alerted() == [{:user, "priya@example.com"}, {:user, "sam@example.com"}]
   end
 
-  test "S64 a lock: a warning reaches the holder of a stop that someone else set late", ctx do
-    Scheduling.set_stop_time!(ctx.id, %{stop_at: utc("10:10")}, actor: ctx.sam)
-    tick_until("10:01")
-    assert FakeNotifier.messages() == []
-    lock(ctx)
-    tick_until("10:03")
-    assert [%{target: {:user, "priya@example.com"}}] = FakeNotifier.messages()
+  test "S64 a lock: it stays with its holder whatever an admin changes", ctx do
+    keep_locked(ctx)
+    schedule("i-1", [], ctx.priya)
+    boss = changes(ctx, ctx.boss, %{override_lock: true})
+
+    for name <- [:extend, :set, :time, :start, :follow, :add, :edit, :remove, :stop] do
+      boss[name].()
+      assert {name, holder()} == {name, "priya@example.com"}
+    end
   end
+
+  defp alerted, do: for(%{target: target} <- FakeNotifier.messages(), do: target)
 
   test "S64 a lock: a dry-run stop ends it too", ctx do
     lock(ctx)
@@ -222,7 +226,7 @@ defmodule CloudScheduler.Scheduling.LockTest do
     assert open_run("i-1").origin == :cron
     FakeProvider.change_instance("i-1", state: :running)
     tick_until("12:58")
-    assert [%{target: {:user, "priya@example.com"}}] = FakeNotifier.messages()
+    assert Enum.sort(alerted()) == [{:channel, "ops"}, {:user, "priya@example.com"}]
     assert holder() == "priya@example.com"
   end
 

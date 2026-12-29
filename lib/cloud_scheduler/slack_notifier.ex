@@ -9,6 +9,7 @@ defmodule CloudScheduler.SlackNotifier do
   @behaviour CloudScheduler.Notifier
 
   alias CloudScheduler.{Accounts, Clock, Settings}
+  alias CloudScheduler.Notifier.Message
 
   @api "https://slack.com/api/"
   @nobody ["users_not_found", "user_not_found", "user_not_visible"]
@@ -89,10 +90,33 @@ defmodule CloudScheduler.SlackNotifier do
   end
 
   defp post(channel, message) do
-    body = %{channel: channel, text: escape(message), unfurl_links: false, unfurl_media: false}
+    body =
+      Map.merge(content(message), %{channel: channel, unfurl_links: false, unfurl_media: false})
+
     headers = [{"content-type", "application/json; charset=utf-8"}]
 
     with {:ok, _reply} <- call(:post, "chat.postMessage", Jason.encode!(body), headers), do: :ok
+  end
+
+  defp content(text) when is_binary(text), do: %{text: escape(text)}
+
+  # Nothing in a rich text block is read as markup, so a name can have any characters.
+  # Notifications use `text`.
+  # https://docs.slack.dev/reference/block-kit/blocks/rich-text-block
+  # https://docs.slack.dev/reference/block-kit/blocks/context-block
+  defp content(%Message{link: {words, url}} = message) do
+    lines =
+      [%{type: "text", text: message.title, style: %{bold: true}}] ++
+        if(message.text, do: [%{type: "text", text: "\n" <> message.text}], else: []) ++
+        [%{type: "text", text: "\n"}, %{type: "link", url: url, text: words}]
+
+    %{
+      text: escape(message.title),
+      blocks: [
+        %{type: "rich_text", elements: [%{type: "rich_text_section", elements: lines}]},
+        %{type: "context", elements: [%{type: "plain_text", text: message.small, emoji: false}]}
+      ]
+    }
   end
 
   defp call(method, path, body, headers) do

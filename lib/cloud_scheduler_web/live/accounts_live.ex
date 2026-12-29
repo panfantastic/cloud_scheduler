@@ -5,6 +5,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
   """
   use CloudSchedulerWeb, :live_view
 
+  import CloudSchedulerWeb.Help
+
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/accounts"}}
 
   alias CloudScheduler.{Clock, Inventory, Settings}
@@ -29,7 +31,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
     {:ok,
      assign(socket,
-       page_title: "Accounts",
+       page_title: "Provider accounts",
        accounts: Inventory.list_kept_accounts!(),
        checking: Checks.running(),
        checked: %{},
@@ -358,15 +360,20 @@ defmodule CloudSchedulerWeb.AccountsLive do
     "Nothing will stop these any more: #{Enum.join(shown, ", ")}."
   end
 
+  # Without Slack nobody is told about anything, and that isn't this account's fault.
+  defp no_channel?(account) do
+    Settings.slack_bot_token() != nil and String.trim(account.default_slack_channel || "") == ""
+  end
+
   defp joined(value) when is_list(value), do: Enum.join(value, ", ")
   defp joined(value), do: value
 
   @impl true
   def render(%{live_action: :index} = assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:accounts} flash={@flash} current_user={@current_user}>
       <div class="flex items-center justify-between">
-        <h1 class="text-2xl font-semibold">Accounts</h1>
+        <h1 class="text-2xl font-semibold">Provider accounts</h1>
         <div class="flex flex-wrap gap-3">
           <button
             :if={Enum.any?(@accounts, &(&1.status == :on))}
@@ -439,6 +446,17 @@ defmodule CloudSchedulerWeb.AccountsLive do
           class="h-7 overflow-y-auto"
         >
           {@checked[account.id]}
+        </p>
+
+        <p
+          :if={account.status == :on and no_channel?(account)}
+          data-role="no-channel"
+          class="max-w-3xl p-3 rounded-lg border-2 border-warning bg-warning/20"
+        >
+          <b>No default Slack channel.</b>
+          If nobody has locked an instance here{if account.slack_tag_key,
+            do: ", and it has no #{account.slack_tag_key} tag"}, nobody is told before it stops. Press
+          Edit to add a channel.
         </p>
 
         <dl class="grid sm:grid-cols-[12rem_1fr] gap-x-4 gap-y-1 text-sm">
@@ -515,7 +533,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
     assigns = assign(assigns, :changed?, shown(assigns.form) != assigns.start)
 
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:accounts} flash={@flash} current_user={@current_user}>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-2xl font-semibold">
           {if @account, do: "Edit #{@account.name}", else: "Add account"}
@@ -574,7 +592,15 @@ defmodule CloudSchedulerWeb.AccountsLive do
             field={@form[:role_arn]}
             label="Role ARN"
             placeholder="arn:aws:iam::123456789012:role/scheduler"
-          />
+          >
+            <:help>
+              <.help id="help-role" about="the role ARN" title="Find the role ARN">
+                <:step>In that AWS account, open IAM, then Roles.</:step>
+                <:step>Open the role that the scheduler uses there.</:step>
+                <:step>Copy the ARN from its summary.</:step>
+              </.help>
+            </:help>
+          </.input>
           <.input
             field={@form[:sts_external_id]}
             label="STS external ID (only if the role asks for one)"
@@ -588,7 +614,15 @@ defmodule CloudSchedulerWeb.AccountsLive do
           <.input
             field={@form[:event_queue_name]}
             label="SQS event queue name (leave empty for polling only)"
-          />
+          >
+            <:help>
+              <.help id="help-queue" about="the event queue" title="Find the queue name">
+                <:step>In that AWS account, open Simple Queue Service (SQS).</:step>
+                <:step>Copy the queue's name, not its ARN.</:step>
+                <:step>Use the same name in every region.</:step>
+              </.help>
+            </:help>
+          </.input>
           <.input field={@form[:slack_tag_key]} label="Tag that names a Slack channel" />
           <.input field={@form[:default_slack_channel]} label="Default Slack channel" />
         </div>

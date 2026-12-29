@@ -114,7 +114,7 @@ defmodule CloudSchedulerWeb.EventsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:accounts} flash={@flash} current_user={@current_user}>
       <.link navigate={~p"/accounts"} class="link">All accounts</.link>
 
       <div class="flex flex-wrap items-start justify-between gap-3">

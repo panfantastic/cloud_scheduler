@@ -27,6 +27,23 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     |> assert_has(~s([data-instance="i-2"]), text: "Running")
   end
 
+  test "S81 no Slack channel: an account without one says so, while Slack is used", %{conn: conn} do
+    account(slack_tag_key: "slack_channel")
+    account(name: "Second", account_ref: "222222222222", default_slack_channel: "ops")
+    account(name: "Off", account_ref: "333333333333") |> Inventory.set_account_status!(:off)
+
+    conn
+    |> visit("/accounts")
+    |> assert_has("[data-account='111111111111'] [data-role=no-channel]",
+      text: "and it has no slack_channel tag, nobody is told before it stops"
+    )
+    |> assert_has("[data-role=no-channel]", count: 1)
+    |> screenshot("s81_no_channel.png")
+
+    put_setting(:slack_bot_token, nil)
+    conn |> visit("/accounts") |> assert_has("h1") |> refute_has("[data-role=no-channel]")
+  end
+
   @tag browser_context_opts: [
          locale: "en-US",
          timezone_id: "Europe/London",
@@ -193,7 +210,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> assert_has(~s([data-instance="i-1"]), text: "Stopped")
       |> refute_has(~s([data-instance="i-1"]), text: "Can't reach AWS")
       |> refute_has("#problems", text: "Can't reach")
-      |> click_link("Accounts")
+      |> click_link("Provider accounts")
       |> assert_has("[data-region=eu-west-2] [data-role=error]", text: "Can't read")
 
     FakeEventSource.recover()
@@ -253,7 +270,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     |> assert_has("#problems",
       text: "Can't reach AWS, state is out of date, contact support. Affected: Main eu-west-1"
     )
-    |> refute_has("a", text: "Accounts")
+    |> refute_has("a", text: "Provider accounts")
     |> refute_has("a", text: "See what went wrong")
     |> screenshot("s32_no_accounts_link.png")
     |> visit("/accounts")
@@ -275,7 +292,12 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> fill_in("Role ARN", with: "arn:aws:iam::111111111111:role/typo")
       |> fill_in("Regions, with commas between", with: "eu-west-1")
 
-    before = places(conn, "#account-form input, #account-form a, #account-form button", 9)
+    before =
+      places(
+        conn,
+        "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+        9
+      )
 
     conn =
       conn
@@ -293,7 +315,12 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> assert_has("#save-account:not([disabled])")
       |> screenshot("s56_refused.png")
 
-    assert places(conn, "#account-form input, #account-form a, #account-form button", 9) == before
+    assert places(
+             conn,
+             "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+             9
+           ) == before
+
     assert Inventory.list_accounts!() == []
     FakeProvider.recover()
 
@@ -384,7 +411,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
 
     conn =
       conn
-      |> click_link("Accounts")
+      |> click_link("Provider accounts")
       |> click_button("Switch on Main")
       |> assert_has("[data-role=off]", text: "It is still switched off.")
       |> assert_has("[data-role=off]", text: "Can't read eu-west-1: AccessDenied.")
@@ -418,7 +445,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
 
     conn
     |> visit("/accounts/#{account.id}/edit")
-    |> assert_has("h1", text: "Accounts", exact: true)
+    |> assert_has("h1", text: "Provider accounts", exact: true)
     |> click_link("Add account")
     |> fill_in("Name", with: "Again")
     |> fill_in("AWS account number", with: "111111111111")
@@ -448,7 +475,12 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
         &assert(&1 == true)
       )
 
-    before = places(conn, "#account-form input, #account-form a, #account-form button", 9)
+    before =
+      places(
+        conn,
+        "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+        9
+      )
 
     conn =
       conn
@@ -456,7 +488,11 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> assert_has("#save-account:enabled")
       |> refute_has("#account-check", text: "No changes")
 
-    assert places(conn, "#account-form input, #account-form a, #account-form button", 9) == before
+    assert places(
+             conn,
+             "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+             9
+           ) == before
 
     conn
     |> fill_in("Name", with: "Main")

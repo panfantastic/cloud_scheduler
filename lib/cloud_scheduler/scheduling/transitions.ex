@@ -4,7 +4,8 @@ defmodule CloudScheduler.Scheduling.Transitions do
   is called inside a transaction, and none of them calls the cloud.
   """
 
-  alias CloudScheduler.{Clock, Inventory, Operations, Scheduling, Settings}
+  alias CloudScheduler.{Accounts, Clock, Inventory, Operations, Scheduling, Settings}
+  alias CloudScheduler.Accounts.User
   alias CloudScheduler.Scheduling.Lock
 
   @typedoc "When a run stops."
@@ -55,7 +56,10 @@ defmodule CloudScheduler.Scheduling.Transitions do
   end
 
   defp request_start(instance, attrs, now, stop, user) do
-    run = open(instance, Map.put(attrs, :status, :starting), stop)
+    attrs =
+      Map.merge(attrs, %{status: :starting, told_holder_id: told(instance, stop, now, user)})
+
+    run = open(instance, attrs, stop)
     request(run, :start, now, user)
     run
   end
@@ -90,14 +94,42 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
     if run.status == :stop_failed, do: clear_error(instance)
 
+    telling =
+      if stop == stop_of(run),
+        do: %{},
+        else: %{
+          warned_at: nil,
+          warn_error: nil,
+          told_holder_id: told(instance, stop, now, user),
+          dm_error: nil
+        }
+
     attrs = %{
       status: if(run.status == :stop_failed, do: :running, else: run.status),
-      last_touched_by_id: id(user) || run.last_touched_by_id,
-      warned_at: if(stop == stop_of(run), do: run.warned_at),
-      warn_error: if(stop == stop_of(run), do: run.warn_error)
+      last_touched_by_id: id(user) || run.last_touched_by_id
     }
 
-    Scheduling.update_run!(run, Map.merge(attrs, stop_attrs(stop)))
+    Scheduling.update_run!(run, attrs |> Map.merge(stop_attrs(stop)) |> Map.merge(telling))
+  end
+
+  @doc "The holder of a lock is about to be `user`, who sees the stop as it is now."
+  def locked(run, now, user) do
+    told = if near?(stop_of(run), now, user), do: user.id
+    Scheduling.update_run!(run, %{told_holder_id: told, dm_error: nil})
+  end
+
+  # Whoever holds the lock and sets a stop that near knows about it already.
+  defp told(%{locked_by_id: id}, stop, now, %{id: id} = user),
+    do: if(near?(stop, now, user), do: id)
+
+  defp told(_instance, _stop, _now, _user), do: nil
+
+  defp near?(:indefinite, _now, _user), do: false
+
+  # Read afresh, because a page can have been open since before they chose another time.
+  defp near?({:at, at}, now, user) do
+    minutes = user.email |> Accounts.get_user!() |> User.warn_minutes()
+    DateTime.diff(at, now) < minutes * 60
   end
 
   @doc "Asks for a stop. The caller has made the run `stopping`, or this does."

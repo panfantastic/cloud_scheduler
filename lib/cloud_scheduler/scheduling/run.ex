@@ -89,19 +89,20 @@ defmodule CloudScheduler.Scheduling.Run do
     end
 
     read :to_warn do
-      description "Those that stop by `until`, and nobody has been warned yet."
+      description "Those that stop by `until`, and still have someone to be told."
       argument :now, :utc_datetime_usec, allow_nil?: false
       argument :until, :utc_datetime_usec, allow_nil?: false
 
       filter expr(
-               status == :running and stop_mode == :at and is_nil(warned_at) and
-                 stop_at > ^arg(:now) and stop_at <= ^arg(:until)
+               status == :running and stop_mode == :at and
+                 stop_at > ^arg(:now) and stop_at <= ^arg(:until) and
+                 (is_nil(warned_at) or not is_nil(instance.locked_by_id))
              )
     end
 
     update :record_warning do
       description "Fails as stale if the stop has been moved since the run was read."
-      accept [:warned_at, :warn_error]
+      accept [:warned_at, :warn_error, :told_holder_id, :dm_error]
       argument :seen_stop_at, :utc_datetime_usec, allow_nil?: false
       require_atomic? false
       change filter(expr(status == :running and stop_at == ^arg(:seen_stop_at)))
@@ -117,7 +118,8 @@ defmodule CloudScheduler.Scheduling.Run do
         :stop_at,
         :last_touched_by_id,
         :schedule_id,
-        :timezone
+        :timezone,
+        :told_holder_id
       ]
     end
 
@@ -129,6 +131,8 @@ defmodule CloudScheduler.Scheduling.Run do
         :last_touched_by_id,
         :warned_at,
         :warn_error,
+        :told_holder_id,
+        :dm_error,
         :ended_at,
         :end_reason
       ]
@@ -234,10 +238,23 @@ defmodule CloudScheduler.Scheduling.Run do
       description "The schedule's, kept because the schedule can be gone before the run is over."
     end
 
-    attribute :warned_at, :utc_datetime_usec
+    attribute :warned_at, :utc_datetime_usec do
+      description "When the channel was told about the stop."
+    end
 
     attribute :warn_error, :string do
-      description "Why nobody could be warned about the stop, so far."
+      description "Why the channel couldn't be told, so far."
+    end
+
+    attribute :told_holder_id, :uuid do
+      description """
+      The user who needs no message about this stop any more if they hold the lock. They got
+      theirs, or it was already near when they set it or locked the instance.
+      """
+    end
+
+    attribute :dm_error, :string do
+      description "Why whoever holds the lock couldn't be told, so far."
     end
 
     attribute :ended_at, :utc_datetime_usec, public?: true

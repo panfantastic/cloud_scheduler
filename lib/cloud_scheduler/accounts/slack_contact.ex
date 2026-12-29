@@ -8,34 +8,63 @@ defmodule CloudScheduler.Accounts.SlackContact do
   require Logger
 
   alias CloudScheduler.{Accounts, Clock}
+  alias CloudScheduler.Accounts.User
 
-  @test "This is a test from the instance scheduler. Warnings before your instances stop will " <>
-          "arrive here."
+  @test "This is a test from the instance scheduler. Messages before an instance that you " <>
+          "locked stops will arrive here."
+
+  @doc "Who Slack says they are now, by what is saved."
+  @spec look(%User{}) :: {:ok, String.t()} | {:error, :not_found | String.t()}
+  def look(user) do
+    case notifier().find(shown(user)) do
+      {:ok, %{id: id, name: name}} ->
+        Accounts.remember_slack(user, user.slack_contact, id, Clock.now())
+        {:ok, name}
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        {:error, trouble("The app can't reach Slack.", error)}
+    end
+  end
+
+  @doc "What to show as theirs: the email they sign in with, if they saved nothing else."
+  def shown(user), do: user.slack_contact || user.email
 
   @doc """
-  Checks `text` with Slack and saves it. Returns the person's name there, or nil when they
-  typed nothing and their own email isn't on Slack, which is allowed.
+  Looks up `text`, saves it and sends a test, or changes nothing if Slack doesn't know it.
+  Returns the user, their name there, and nil or why the test wasn't sent. An empty text is
+  the email they sign in with.
   """
-  def save(user, text) do
-    contact = text |> String.trim() |> presence()
+  @spec connect(%User{}, String.t()) ::
+          {:ok, %User{}, String.t(), String.t() | nil} | {:error, :not_found | String.t()}
+  def connect(user, text) do
+    contact = String.trim(text)
+    contact = if String.downcase(contact) in ["", user.email], do: nil, else: contact
 
     if contact == nil or contact =~ ~r/\A([^\s@,]+@[^\s@,]+|[A-Za-z0-9]+)\z/,
-      do: check(user, contact),
+      do: find(user, contact),
       else: {:error, "Type an email address, or a member ID such as U012AB3CD."}
   end
 
-  defp check(user, contact) do
+  defp find(user, contact) do
     case notifier().find(contact || user.email) do
-      {:ok, %{id: id, name: name}} -> {:ok, store(user, contact, id), name}
-      {:error, :not_found} when contact == nil -> {:ok, store(user, nil, nil), nil}
-      {:error, :not_found} -> {:error, "Nothing was saved. " <> unknown(contact)}
-      {:error, error} -> {:error, "Nothing was saved. " <> trouble("check this", error)}
+      {:ok, %{id: id, name: name}} ->
+        user = store(user, contact, id)
+        {:ok, user, name, test(user)}
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        {:error, trouble("The app can't check this on Slack.", error)}
     end
   end
 
   defp trouble(what, error) do
-    Logger.warning("Can't #{what} on Slack: #{error}")
-    "The app can't #{what} on Slack. Contact support and give them this error. #{error}"
+    Logger.warning("#{what} #{error}")
+    "#{what} Contact support and give them this error. #{error}"
   end
 
   defp store(user, contact, id) do
@@ -49,32 +78,13 @@ defmodule CloudScheduler.Accounts.SlackContact do
     })
   end
 
-  defp unknown(contact) do
-    if String.contains?(contact, "@"),
-      do: "Nobody on Slack has the email #{contact}. Check it, or use your member ID.",
-      else: "Nobody on Slack has the member ID #{contact}. Copy it from your profile again."
-  end
-
-  @doc "Sends a message to what is saved, because someone asked for it."
-  def test(user) do
-    missing = "#{user.email} isn't on Slack"
-
+  # Also in a dry run, because someone asked for it.
+  defp test(user) do
     case notifier().notify({:user, user.email}, @test) do
-      :ok ->
-        :ok
-
-      {:error, ^missing} ->
-        {:error,
-         "Not sent. Slack doesn't know you by what is saved here. Type the email or member ID " <>
-           "that you have on Slack, and save it."}
-
-      {:error, error} ->
-        {:error, "Not sent. " <> trouble("send this", error)}
+      :ok -> nil
+      {:error, error} -> trouble("The test wasn't sent.", error)
     end
   end
 
   defp notifier, do: Application.fetch_env!(:cloud_scheduler, :notifier)
-
-  defp presence(""), do: nil
-  defp presence(text), do: text
 end

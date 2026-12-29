@@ -2,7 +2,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   @moduledoc "What the instance list and the page of one instance both show."
   use CloudSchedulerWeb, :html
 
-  alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.Accounts.User
   alias CloudScheduler.Inventory.PowerState
   alias CloudScheduler.Scheduling.{Commands, Lock}
   alias CloudScheduler.Settings
@@ -174,9 +174,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
 
   defp lock_name({:own, _user}), do: "You"
 
-  defp lock_name({_whose, %{email: email}}) do
-    if DirectAdmin.email?(email), do: "Admin", else: email |> String.split("@") |> hd()
-  end
+  defp lock_name({_whose, %{email: email}}), do: User.name(email)
 
   @doc "Whether the instance gets any controls."
   def controls?(instance), do: Commands.can_control(instance) == :ok

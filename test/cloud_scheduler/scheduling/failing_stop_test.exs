@@ -6,7 +6,7 @@ defmodule CloudScheduler.Scheduling.FailingStopTest do
   @moduletag :capture_log
 
   setup do
-    account()
+    account(default_slack_channel: "ops")
     user = user()
     at("14:59")
     cloud_instance("i-1")

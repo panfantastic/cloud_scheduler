@@ -15,6 +15,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
   """
   use CloudSchedulerWeb, :live_component
 
+  import CloudSchedulerWeb.Help
   import CloudSchedulerWeb.InstanceComponents
 
   alias CloudScheduler.{Inventory, Scheduling, Settings}
@@ -543,6 +544,22 @@ defmodule CloudSchedulerWeb.ManageComponent do
     end
   end
 
+  # Whom Slack couldn't tell about the stop.
+  defp untold(%{open_run: nil}), do: []
+
+  defp untold(%{open_run: run, locked_by: holder}) do
+    channel =
+      run.warn_error && "No Slack alert for this stop: #{run.warn_error}. Contact support."
+
+    # Only while the lock that it is about is there.
+    direct =
+      holder && run.dm_error &&
+        "No direct message to #{holder.email} about this stop: #{run.dm_error}. " <>
+          "They can check their Account page."
+
+    Enum.filter([channel, direct], & &1)
+  end
+
   defp schedule_words(assigns) do
     %{instance: instance, now: now, timezone: zone} = assigns
 
@@ -658,10 +675,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 <p class="text-error wrap-anywhere">
                   {Times.capitalize(Times.phrase(@instance.power_error_at, @now, @timezone))}: {@instance.power_error}
                 </p>
-              <% @instance.open_run && @instance.open_run.warn_error -> %>
-                <p class="text-error wrap-anywhere">
-                  No Slack warning for this stop: {@instance.open_run.warn_error}. Contact support.
-                </p>
+              <% untold(@instance) != [] -> %>
+                <p :for={line <- untold(@instance)} class="text-error wrap-anywhere">{line}</p>
               <% @instance.schedules != [] and not unreachable?(@instance) -> %>
                 <p class="text-base-content/70">
                   {if @on?, do: "Changing the stop time", else: "Turning it on now"} does not change the schedule.
@@ -686,42 +701,58 @@ defmodule CloudSchedulerWeb.ManageComponent do
           >
             <%!-- Enter presses the first submit button, so this makes it do nothing. --%>
             <button type="submit" disabled hidden></button>
-            <fieldset class="min-w-0 space-y-2" disabled={@shut?}>
+            <fieldset class="min-w-0">
               <%!-- A new ID each time that the user comes back, which gives it the focus. --%>
               <legend
                 id={"choices-heading-#{@visits}"}
                 tabindex="-1"
                 phx-mounted={@visits > 0 && JS.focus()}
-                class="text-lg font-bold mb-3 outline-none"
+                class="flex items-center gap-2 text-lg font-bold mb-3 outline-none"
               >
                 {if @form.mode == :on, do: "Change the stop time", else: "Choose how long it stays on"}
+                <.help id="help-choices" about="these choices" title="How long it stays on">
+                  <:step>Choose one of the four ways.</:step>
+                  <:step>Press the blue button. Nothing changes until you do.</:step>
+                </.help>
               </legend>
+              <%!-- Not around the last choice: its help works when someone else has locked it. --%>
+              <fieldset role="presentation" class="min-w-0 space-y-2" disabled={@shut?}>
+                <.choice value="hours" picked={@form.choice}>
+                  <:title>{hours_title(@form, @unit)}</:title>
+                  <.length_stepper id="hours" minutes={@form.minutes} target={@myself} unit={@unit} />
+                </.choice>
 
-              <.choice value="hours" picked={@form.choice}>
-                <:title>{hours_title(@form, @unit)}</:title>
-                <.length_stepper id="hours" minutes={@form.minutes} target={@myself} unit={@unit} />
-              </.choice>
+                <.choice value="until" picked={@form.choice}>
+                  <:title>Until a time</:title>
+                  <input
+                    id="until-date"
+                    type="date"
+                    name="date"
+                    aria-label="Day"
+                    value={@form.date}
+                    class="input w-42"
+                  />
+                  <.time_field id="until-time" name="time" aria-label="Time" value={@form.time} />
+                </.choice>
 
-              <.choice value="until" picked={@form.choice}>
-                <:title>Until a time</:title>
-                <input
-                  id="until-date"
-                  type="date"
-                  name="date"
-                  aria-label="Day"
-                  value={@form.date}
-                  class="input w-42"
-                />
-                <.time_field id="until-time" name="time" aria-label="Time" value={@form.time} />
-              </.choice>
-
-              <.choice value="keep" picked={@form.choice}>
-                <:title>Keep on</:title>
-                <span><.no_stop_time /></span>
-              </.choice>
-
-              <.choice value="follow" picked={@form.choice} disabled={!@under_way?}>
+                <.choice value="keep" picked={@form.choice}>
+                  <:title>Keep on</:title>
+                  <span><.no_stop_time /></span>
+                </.choice>
+              </fieldset>
+              <.choice
+                value="follow"
+                picked={@form.choice}
+                disabled={!@under_way? or @shut?}
+                shut?={@shut?}
+              >
                 <:title>Follow the schedule</:title>
+                <:help>
+                  <.help id="help-follow" about="following the schedule" title="Follow the schedule">
+                    <:step>Choose this to let the schedule stop it.</:step>
+                    <:step>Press Edit to see or change its schedules.</:step>
+                  </.help>
+                </:help>
                 <:button>
                   <.schedules_button
                     instance={@instance}
@@ -810,7 +841,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
       aria-label="Lock"
       tabindex="-1"
       phx-hook=".KeepFocus"
-      class="grid grid-rows-[1fr_auto] items-center h-48 max-sm:h-68 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50 outline-none"
+      class="grid grid-rows-[1fr_auto] relative items-center h-48 max-sm:h-68 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50 outline-none"
     >
       <div class="flex max-sm:flex-wrap items-center gap-3">
         <span class={[
@@ -826,7 +857,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           />
         </span>
         <div class="flex-1 max-sm:basis-[calc(100%-4rem)] min-w-0">
-          <p id="lock-title" class="font-bold wrap-anywhere">
+          <p id="lock-title" class="max-sm:pr-9 font-bold wrap-anywhere">
             {if @lock == :open, do: "Not locked", else: lock_title(@lock)}
           </p>
           <p aria-live="polite">{lock_words(@lock, @on?)}</p>
@@ -870,6 +901,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
           class="checkbox checkbox-primary border-base-content/55"
         ></button> Unlock when it stops
       </label>
+      <%!-- In the corner, because beside the words it would move when they change. --%>
+      <div class="absolute top-3 right-3">
+        <.help id="help-lock" about="the lock" title="Lock an instance" guide={:lock}>
+          <:step>Press Lock.</:step>
+          <:step>Only you or an admin can change it now.</:step>
+          <:step>Press Unlock when you finish.</:step>
+        </.help>
+      </div>
     </section>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".KeepFocus">
       // Lock and Unlock take each other's place, and so the focus of whoever pressed one.
@@ -890,7 +929,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           const now = document.activeElement
           // Right after a question is closed its own button can still have it.
           if (now === document.body || now.closest("dialog:not([open])"))
-            (this.el.querySelector("button:enabled") || this.el).focus({preventScroll: true})
+            (this.el.querySelector("button:enabled:not([data-help], .help-box *)") || this.el).focus({preventScroll: true})
         }
       }
     </script>
@@ -971,7 +1010,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
   attr :value, :string, required: true
   attr :picked, :string, required: true
   attr :disabled, :boolean, default: false
+  attr :shut?, :boolean, default: false, doc: "someone else's lock keeps this user out"
   slot :title, required: true
+  slot :help
   slot :button
   slot :inner_block, required: true
 
@@ -981,6 +1022,9 @@ defmodule CloudSchedulerWeb.ManageComponent do
     ~H"""
     <div class={
       [
+        @shut? && "shut",
+        # The others are in a group that keeps them apart.
+        @value == "follow" && "mt-2",
         "choice relative flex items-center gap-x-3 gap-y-1 px-3 py-2 rounded-lg border-2",
         case @value do
           "until" -> "flex-wrap"
@@ -996,7 +1040,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
     }>
       <label class={[
         "flex items-center gap-3 min-h-11 shrink-0 after:absolute after:inset-0",
-        if(@value == "follow", do: "flex-1", else: "w-46"),
+        if(@value == "follow", do: "-mr-1", else: "w-46"),
         !@disabled && "cursor-pointer after:cursor-pointer"
       ]}>
         <input
@@ -1009,7 +1053,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
           class="radio radio-primary relative z-10"
         /> {render_slot(@title)}
       </label>
-      <div :if={@button != []} class="relative z-10">{render_slot(@button)}</div>
+      {render_slot(@help)}
+      <div :if={@button != []} class="relative z-10 ml-auto">{render_slot(@button)}</div>
       <div class={[
         "flex items-center gap-x-2 min-w-0",
         @value in ~w(hours until) && "relative z-10",

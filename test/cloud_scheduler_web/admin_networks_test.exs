@@ -46,7 +46,7 @@ defmodule CloudSchedulerWeb.AdminNetworksTest do
   test "S39 admin network: every page and the API, accounts included", %{conn: conn} do
     for address <- ["10.1.2.3", "10.1.255.255", "2001:db8:1::5", "::ffff:10.1.2.3"] do
       conn = from(conn, address)
-      assert conn |> get("/") |> html_response(200) =~ "Accounts"
+      assert conn |> get("/") |> html_response(200) =~ "Provider accounts"
       assert conn |> get("/accounts") |> html_response(200) =~ "Main"
       assert {:ok, view, _html} = live(conn, "/accounts")
       assert render(view) =~ "direct-admin@"
@@ -77,9 +77,9 @@ defmodule CloudSchedulerWeb.AdminNetworksTest do
 
   test "S63 own Slack details: nobody's own when connected straight from a network", ctx do
     {:ok, view, html} = ctx.conn |> from("10.1.2.3") |> live("/me")
-    assert html =~ "doesn&#39;t know who you are"
+    assert html =~ "Sign in to set up your account."
     refute has_element?(view, "#contact")
-    render_click(view, "test")
+    render_click(view, "connect")
     render_click(view, "save")
     assert FakeNotifier.attempts() == []
     assert [%{slack_contact: nil, slack_checked_at: nil}] = Accounts.list_users!()

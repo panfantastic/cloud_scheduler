@@ -18,7 +18,9 @@ defmodule CloudSchedulerWeb.SettingsLive do
     default_run_minutes:
       {"How long a start lasts",
        "When nobody chooses. Also for instances that are started outside the app."},
-    warn_minutes: {"Warn this long before a stop", "On Slack, if that is set up."},
+    warn_minutes:
+      {"Warn this long before a stop",
+       "In the Slack channel. People choose the time of their own messages on Account."},
     quiet_poll_minutes:
       {"Ask AWS after hearing nothing for",
        "Shorter shows changes made in AWS sooner. At most half the warning time."},
@@ -176,7 +178,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
     assigns = assign(assigns, errors: errors, why_not: why_not(changes, errors))
 
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app page={:settings} flash={@flash} current_user={@current_user}>
       <h1 class="text-2xl font-bold">Settings</h1>
       <section
         id="list-summary"
@@ -225,8 +227,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
           <label for="default_timezone" class="font-bold">{@zone_label}</label>
           <p id="help-default_timezone">
             A new schedule starts out with the local time of its instance's AWS region. This one is
-            used if the app doesn't know that region, and in warnings about instances without a
-            schedule.
+            used if the app doesn't know that region, also in messages on Slack.
           </p>
           <.zone_field
             id="default_timezone"

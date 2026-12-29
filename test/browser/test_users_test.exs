@@ -42,7 +42,7 @@ defmodule CloudSchedulerWeb.Browser.TestUsersTest do
       |> within("#test-users", &click_button(&1, "ann@example.com"))
       |> assert_has("#test-users", text: "You are acting as ann@example.com")
       |> assert_has("#test-users [aria-pressed=true]", text: "ann@example.com")
-      |> refute_has("a", text: "Accounts")
+      |> refute_has("a", text: "Provider accounts")
 
     conn
     |> assert_has("[data-phx-main].phx-connected")
@@ -63,7 +63,7 @@ defmodule CloudSchedulerWeb.Browser.TestUsersTest do
     |> screenshot("s69_bob.png")
     |> within("#test-users", &click_button(&1, "Yourself"))
     |> assert_has("#current-user", text: "direct-admin@127.0.0.1")
-    |> assert_has("a", text: "Accounts")
+    |> assert_has("a", text: "Provider accounts")
     |> screenshot("s69_yourself.png")
   end
 end

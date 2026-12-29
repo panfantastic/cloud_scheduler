@@ -15,7 +15,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
   @panel "#manage"
 
   setup do
-    account()
+    account(default_slack_channel: "ops")
     at("14:59")
     cloud_instance("i-1")
     Tick.start()
@@ -1084,9 +1084,9 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
 
     FakeClock.set(~U[2026-01-06 12:45:00Z])
     Tick.run()
-    assert [%{target: {:user, "sam@example.com"}, message: message}] = FakeNotifier.messages()
-    assert message =~ "13:00 (Europe/London)"
-    assert [_, link] = Regex.run(~r"(http\S+)", message)
+    assert [%{target: {:channel, "ops"}, message: message}] = FakeNotifier.messages()
+    assert message.title == "i-1 stops at 13:00 today (Dublin time)"
+    assert {"Add time to i-1", link} = message.link
 
     conn
     |> open(URI.parse(link).path)
@@ -1112,11 +1112,40 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     tick_until("17:46")
 
     conn
-    |> assert_has("#notice", text: "No Slack warning for this stop:")
+    |> assert_has("#notice", text: "No Slack alert for this stop:")
     |> assert_has("#notice", text: "Contact support.")
     |> assert_has("#notice", text: "invalid_auth")
     |> assert_nothing_moved(before)
     |> screenshot("s19_slack_down.png")
+  end
+
+  test "S19 Slack down: and that whoever holds the lock wasn't told", %{conn: conn} do
+    start()
+    tick_until("15:01")
+    Inventory.lock_instance!(seen("i-1").id, actor: user())
+    conn = manage(conn)
+    before = places(conn)
+    FakeNotifier.fail("sam@example.com isn't on Slack", &match?({:user, _}, &1))
+    tick_until("17:46")
+
+    conn =
+      conn
+      |> assert_has("#notice", text: "No direct message to sam@example.com about this stop:")
+      |> assert_has("#notice", text: "isn't on Slack. They can check their Account page.")
+      |> refute_has("#notice", text: "No Slack alert")
+      |> assert_nothing_moved(before)
+
+    # And then the channel can't be told either.
+    FakeNotifier.fail("no")
+    admin = user("boss@example.com")
+    put_setting(:account_admin_emails, [admin.email])
+    Scheduling.extend_run!(seen("i-1").id, 30, %{override_lock: true}, actor: admin)
+    tick_until("18:16")
+
+    conn
+    |> assert_has("#notice", text: "No Slack alert for this stop:")
+    |> assert_has("#notice", text: "No direct message to sam@example.com")
+    |> screenshot("s19_nobody_told.png")
   end
 
   test "S26 start never confirmed: the symbol appears, then clears", %{conn: conn} do

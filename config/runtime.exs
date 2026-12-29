@@ -130,5 +130,8 @@ if config_env() == :prod do
 
   config :cloud_scheduler, CloudSchedulerWeb.Endpoint,
     url: [scheme: public_url.scheme, host: public_url.host, port: public_url.port],
+    # Only accept WebSocket (and other) connections whose Origin is the app's own address,
+    # so a page on another site can't open a live socket to it. Checked against the URL above.
+    check_origin: true,
     secret_key_base: required.("SECRET_KEY_BASE", "Make one with: mix phx.gen.secret")
 end

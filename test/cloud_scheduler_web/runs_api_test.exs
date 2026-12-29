@@ -78,4 +78,30 @@ defmodule CloudSchedulerWeb.RunsApiTest do
     missing = "/api/instances/#{Ash.UUID.generate()}/start"
     assert {404, _} = send_json(ctx.conn, missing)
   end
+
+  test "the runs list is capped at 100 per page, however large page[limit] is" do
+    id = seen("i-1").id
+    user = CloudScheduler.Factory.user()
+
+    # More than a page of runs.
+    for _ <- 1..101 do
+      {:ok, _} = CloudScheduler.Scheduling.start_run(id, %{minutes: 60}, actor: user)
+      {:ok, _} = CloudScheduler.Scheduling.stop_run(id, %{}, actor: user)
+    end
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> signed_in()
+      |> put_req_header("accept", "application/vnd.api+json")
+
+    for query <- ["", "?page[limit]=100000"] do
+      c = get(conn, "/api/instances/#{id}/runs" <> query)
+      assert c.status == 200
+      assert length(json_response(c, 200)["data"]) == 100
+    end
+
+    # A smaller page is still honoured.
+    c = get(conn, "/api/instances/#{id}/runs?page[limit]=5")
+    assert length(json_response(c, 200)["data"]) == 5
+  end
 end

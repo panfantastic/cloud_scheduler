@@ -65,6 +65,22 @@ defmodule CloudScheduler.Scheduling.Run do
       prepare build(sort: [id: :desc])
     end
 
+    # The same, for the JSON API. Runs pile up over an instance's life, so the API always
+    # pages them, at most 100 at a time, however large a page is asked for. Code inside the
+    # app uses `:for_instance` and still reads a plain list.
+    read :api_for_instance do
+      description "An instance's runs for the API, newest first, in pages of at most 100."
+      argument :instance_id, :uuid, allow_nil?: false
+      filter expr(instance_id == ^arg(:instance_id))
+      prepare build(sort: [id: :desc])
+
+      pagination offset?: true,
+                 default_limit: 100,
+                 max_page_size: 100,
+                 required?: true,
+                 countable: true
+    end
+
     read :open do
       argument :instance_id, :uuid, allow_nil?: false
       filter expr(instance_id == ^arg(:instance_id) and status in ^@open)

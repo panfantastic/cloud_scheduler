@@ -14,7 +14,7 @@ defmodule CloudScheduler.Scheduling do
   json_api do
     routes do
       base_route "/instances", Run do
-        index :for_instance, route: "/:instance_id/runs"
+        index :api_for_instance, route: "/:instance_id/runs"
         post :start, route: "/:instance_id/start"
         post :set_stop_time, route: "/:instance_id/stop-time"
         post :extend, route: "/:instance_id/extend"

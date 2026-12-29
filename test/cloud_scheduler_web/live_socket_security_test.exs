@@ -74,7 +74,13 @@ defmodule CloudSchedulerWeb.LiveSocketSecurityTest do
     test "save of a real change, with override forced on, is refused", ctx do
       stop_before = Inventory.get_instance!(ctx.id, load: :open_run).open_run.stop_at
       # Pick "keep on" (no stop time) then save: a genuine change an attacker would push.
-      forge(ctx.view, "change", %{"_target" => ["choice"], "choice" => "keep", "date" => "", "time" => ""})
+      forge(ctx.view, "change", %{
+        "_target" => ["choice"],
+        "choice" => "keep",
+        "date" => "",
+        "time" => ""
+      })
+
       forge(ctx.view, "save", %{"mode" => "on", "override" => true})
       html = render_async(ctx.view)
 

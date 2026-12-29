@@ -75,7 +75,12 @@ defmodule CloudScheduler.Inventory.CloudAccount do
   attributes do
     uuid_primary_key :id
 
-    attribute :name, :string, allow_nil?: false, public?: true
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+      # An admin types this. A cap keeps a mistake or a paste from filling the column.
+      constraints max_length: 200
+    end
 
     attribute :provider, :atom do
       allow_nil? false
@@ -118,8 +123,16 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       public? true
     end
 
-    attribute :slack_tag_key, :string, public?: true
-    attribute :default_slack_channel, :string, public?: true
+    attribute :slack_tag_key, :string do
+      public? true
+      # An AWS tag key is at most 128 characters.
+      constraints max_length: 128
+    end
+
+    attribute :default_slack_channel, :string do
+      public? true
+      constraints max_length: 200
+    end
   end
 
   relationships do

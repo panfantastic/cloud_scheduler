@@ -2,6 +2,17 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.17.0 (build 17, 29 December 2026)
+
+Security hardening, from a penetration test of build 16.
+
+- **A very long schedule line is now refused.** A cron line must be short, as a real one
+  always is. Before, a huge line was accepted and saved, and re-reading it on every tick and
+  every list could tie up the scheduler. Any signed-in person could have slowed it for
+  everyone. The editor now says the line is too long.
+- Updated the `mint` HTTP library to 1.12.2, which fixes a reported way for a slow or hostile
+  server to waste the app's time on a reply.
+
 ## 0.16.0 (build 16, 29 December 2026)
 
 - **A direct message that never came:** if you locked an instance that was due to stop sooner

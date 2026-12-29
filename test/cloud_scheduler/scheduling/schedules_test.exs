@@ -226,6 +226,7 @@ defmodule CloudScheduler.Scheduling.SchedulesTest do
   test "mistakes are refused with a clear message" do
     for {attrs, text} <- [
           {[cron: "0 9 * *"], "five"},
+          {[cron: "0 9 1 1 " <> String.duplicate("1,", 1000) <> "1"], "too long"},
           {[timezone: "Europe/Lndon"], "time zone"},
           {[run_minutes: 0], "1"}
         ] do

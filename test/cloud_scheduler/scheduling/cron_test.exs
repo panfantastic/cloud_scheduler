@@ -117,4 +117,16 @@ defmodule CloudScheduler.Scheduling.CronTest do
     for line <- ["0 9 1 * *", "0 9,10 * * *", "*/5 9 * * *", "0 9 * 6 *", "0 9 1 * 1"],
         do: assert(Cron.weekly(Cron.parse!(line)) == nil)
   end
+
+  test "a very long cron line is refused at once, so it can't be used to burn CPU" do
+    long = "0 9 1 1 " <> String.duplicate("1,", 500_000) <> "1"
+
+    {microseconds, result} = :timer.tc(fn -> Cron.parse(long) end)
+    assert {:error, message} = result
+    assert message =~ "too long"
+    # It must be rejected cheaply, not after expanding the whole field.
+    assert microseconds < 50_000, "took #{div(microseconds, 1000)}ms to refuse an over-long line"
+
+    assert_raise ArgumentError, fn -> Cron.parse!(long) end
+  end
 end

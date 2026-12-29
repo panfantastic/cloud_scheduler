@@ -29,6 +29,11 @@ defmodule CloudScheduler.Scheduling.Cron do
 
   @part ~r"^(?:(?<all>\*)|(?<from>[0-9a-z]+)(?:-(?<to>[0-9a-z]+))?)(?:/(?<step>[0-9]+))?$"
 
+  # A real five-field line is tiny. A longer one is a mistake, and must be refused before
+  # any field is expanded into its values, so that it can't be used to burn CPU here or at
+  # every later parse (the tick and the pages re-read the saved line).
+  @max_length 100
+
   @days ~w(Mon Tue Wed Thu Fri Sat Sun)
 
   # The most that clocks go back anywhere is two hours. This leaves some room.
@@ -37,7 +42,8 @@ defmodule CloudScheduler.Scheduling.Cron do
   def parse(text) do
     fields = String.split(text)
 
-    with :ok <- five(fields),
+    with :ok <- short_enough(text),
+         :ok <- five(fields),
          {:ok, values} <- values(fields),
          {:ok, expressions} <- fields |> expressions(values) |> parse_all(),
          :ok <- possible(expressions) do
@@ -51,6 +57,11 @@ defmodule CloudScheduler.Scheduling.Cron do
       {:error, message} -> raise ArgumentError, message
     end
   end
+
+  defp short_enough(text) when byte_size(text) <= @max_length, do: :ok
+
+  defp short_enough(_text),
+    do: {:error, "is too long. A cron line is short, such as 0 9 * * 1-5"}
 
   defp five(fields) when length(fields) == 5, do: :ok
   defp five(_fields), do: {:error, "needs five parts with spaces between: #{@names}"}

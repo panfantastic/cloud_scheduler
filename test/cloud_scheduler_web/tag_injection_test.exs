@@ -32,8 +32,9 @@ defmodule CloudSchedulerWeb.TagInjectionTest do
       refute html =~ "<svg onload=alert(1)>"
       # The text is still there, escaped.
       assert html =~ "alert(document.cookie)"
-      # No template engine evaluated the braces.
-      refute html =~ "49"
+      # No template engine evaluated the expressions: the literals survive as text.
+      assert html =~ "{{7*7}}"
+      assert html =~ "&lt;%= 7*7 %&gt;"
     end
   end
 

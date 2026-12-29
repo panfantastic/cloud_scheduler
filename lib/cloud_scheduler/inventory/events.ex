@@ -23,7 +23,23 @@ defmodule CloudScheduler.Inventory.Events do
     end
   end
 
+  # A message whose account or instance id can't be a real one would otherwise raise and
+  # abort the whole batch, and an undeleted message comes back for ever: one bad message
+  # from anyone who can write to the queue would stop every event. So drop it and carry on.
+  # Anything else (a database blip, say) is left on the queue to try again.
   defp take(queue, event) do
+    do_take(queue, event)
+  rescue
+    error in Ash.Error.Invalid ->
+      Logger.warning(
+        "Dropped an unusable message on #{queue.arn}: #{Exception.message(error)}. " <>
+          "It can't be about a real instance, so it is not tried again."
+      )
+
+      EventSource.delete_event(queue, event)
+  end
+
+  defp do_take(queue, event) do
     {account, outcome, note} = handle(queue, event)
 
     # One that couldn't be read stays, to be delivered again.

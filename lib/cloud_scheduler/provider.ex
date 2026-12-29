@@ -64,6 +64,7 @@ defmodule CloudScheduler.Provider do
             external_id: String.t(),
             region: String.t(),
             state: state(),
+            instance_type: String.t() | nil,
             tags: %{String.t() => String.t()},
             root_device_type: :ebs | :instance_store,
             spot?: boolean()
@@ -74,6 +75,7 @@ defmodule CloudScheduler.Provider do
       :external_id,
       :region,
       :state,
+      :instance_type,
       tags: %{},
       root_device_type: :ebs,
       spot?: false

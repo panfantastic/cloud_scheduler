@@ -1,10 +1,13 @@
 defmodule CloudScheduler.Inventory.ListLayout do
   @moduledoc """
-  How the instances list is arranged for everyone: the tags it is grouped by, how each
-  group is sorted, and which tags can be searched and filtered. SPEC.md, section 8.
+  How the instances list is arranged for everyone: what it is grouped by, how each group
+  is sorted, and what can be searched and filtered. SPEC.md, section 8. Groups, search
+  and filters are keys of `CloudScheduler.Inventory.ListField`: tags and AWS details.
 
   `CloudScheduler.Configuration` saves it, as the text that `encode/1` makes.
   """
+
+  import CloudScheduler.Inventory.ListField, only: [detail?: 1, in_order: 1, label: 1]
 
   defstruct groups: [{"environment", :asc}, {"client", :asc}],
             sort: {:name, :asc},
@@ -100,12 +103,10 @@ defmodule CloudScheduler.Inventory.ListLayout do
         &(Enum.map(&1.groups, fn {tag, _} -> tag end) ++ &1.search ++ &1.filters)
       )
 
-    (Enum.reject(keys, &(&1 == "Name")) ++ used) |> Enum.uniq() |> in_order()
+    (Enum.reject(keys, &(&1 == "Name")) ++ Enum.reject(used, &detail?/1))
+    |> Enum.uniq()
+    |> in_order()
   end
-
-  @doc "From A to Z, with those that AWS adds itself last."
-  def in_order(tags),
-    do: Enum.sort_by(tags, &{String.starts_with?(&1, "aws:"), String.downcase(&1), &1})
 
   def encode(layout) do
     {sort, order} = layout.sort
@@ -154,8 +155,8 @@ defmodule CloudScheduler.Inventory.ListLayout do
 
   defp grouped(groups) do
     words = fn
-      {tag, :asc} -> tag
-      {tag, :desc} -> "#{tag} (Z to A)"
+      {key, :asc} -> label(key)
+      {key, :desc} -> "#{label(key)} (Z to A)"
     end
 
     "Grouped by #{Enum.map_join(groups, ", then ", words)}."
@@ -168,10 +169,12 @@ defmodule CloudScheduler.Inventory.ListLayout do
     "Sorted by #{String.downcase(what)}, #{order}."
   end
 
-  defp searched(tags), do: "Search looks in #{listed(["name", "ID"] ++ in_order(tags))}."
+  defp searched(keys), do: "Search looks in #{listed(["name", "ID"] ++ labels(keys))}."
   defp filtered([]), do: "No filters."
-  defp filtered([tag]), do: "Filter: #{tag}."
-  defp filtered(tags), do: "Filters: #{listed(in_order(tags))}."
+  defp filtered([key]), do: "Filter: #{label(key)}."
+  defp filtered(keys), do: "Filters: #{listed(labels(keys))}."
+
+  defp labels(keys), do: keys |> in_order() |> Enum.map(&label/1)
 
   defp listed([one]), do: one
 

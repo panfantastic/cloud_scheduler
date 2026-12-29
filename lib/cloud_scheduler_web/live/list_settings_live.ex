@@ -11,8 +11,8 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings/list"}}
 
   alias CloudScheduler.{Clock, Configuration, Inventory, Settings}
-  alias CloudScheduler.Inventory.{Grouping, ListLayout}
-  alias CloudSchedulerWeb.{ListFilters, Viewer}
+  alias CloudScheduler.Inventory.{Grouping, ListField, ListLayout}
+  alias CloudSchedulerWeb.{ListFilters, Times, Viewer}
 
   @unsaved "Not saved yet."
   @unchanged "No changes to save."
@@ -128,7 +128,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
     case target do
       ["group", at] ->
-        put_group(layout, at, text(params["group"][at]), tags)
+        put_group(layout, at, text(params["group"][at]), ListField.details_for(:group) ++ tags)
 
       ["order", at] ->
         with_row(layout, at, &ListLayout.put_group_order(&1, &2, params["order"][at]))
@@ -140,19 +140,19 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
         ListLayout.put_sort_order(layout, params["sort_order"])
 
       ["search" | _] ->
-        %{layout | search: ticked(params["search"], tags)}
+        %{layout | search: ticked(params["search"], ListField.details_for(:search) ++ tags)}
 
       ["filters" | _] ->
-        %{layout | filters: ticked(params["filters"], tags)}
+        %{layout | filters: ticked(params["filters"], ListField.details_for(:filter) ++ tags)}
 
       _other ->
         layout
     end
   end
 
-  defp put_group(layout, at, tag, tags) do
-    if tag == "" or tag in tags,
-      do: with_row(layout, at, &ListLayout.put_group(&1, &2, tag)),
+  defp put_group(layout, at, key, keys) do
+    if key == "" or key in keys,
+      do: with_row(layout, at, &ListLayout.put_group(&1, &2, key)),
       else: layout
   end
 
@@ -166,7 +166,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
   defp ticked(chosen, tags) when is_list(chosen), do: Enum.filter(tags, &(&1 in chosen))
   defp ticked(_chosen, _tags), do: []
 
-  # Rows without a tag send no order.
+  # Rows without a group send no order.
   defp from_browser(params) do
     rows =
       for at <- 0..(ListLayout.most_groups() - 1),
@@ -194,17 +194,20 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
 
   defp load(socket) do
     %{arrangement: layout, saved: saved, filters: filters} = socket.assigns
+    # As on the list itself, no row comes or goes because its instance has started or stopped.
+    same? = socket.assigns[:shown_for] == {filters, layout}
+    power = if same?, do: socket.assigns.power, else: %{}
+    {shown, power} = ListFilters.instances(filters, layout, details(), power)
     every = Inventory.list_instances!(%{show_unmanaged: true})
 
     assign(socket,
       now: Clock.now(),
+      shown_for: {filters, layout},
+      power: power,
       changed?: not same?(layout, saved),
       tags: ListLayout.offered(every, [layout, saved]),
       all: if(filters.show_unmanaged, do: every, else: Enum.filter(every, & &1.managed)),
-      sections:
-        filters
-        |> ListFilters.instances(layout, details())
-        |> Grouping.sections(length(Inventory.list_accounts!()), layout)
+      sections: Grouping.sections(shown, length(Inventory.list_accounts!()), layout)
     )
   end
 
@@ -284,14 +287,26 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
                     disabled={at > length(@arrangement.groups)}
                     class="select w-full"
                   >
-                    <option value="">No tag</option>
-                    <option
-                      :for={tag <- @tags}
-                      value={tag}
-                      selected={group != nil and tag == elem(group, 0)}
+                    <option value="">Nothing</option>
+                    <optgroup
+                      :for={
+                        {label, keys} <- [
+                          {"AWS details", ListField.details_for(:group)},
+                          {"Tags", @tags}
+                        ]
+                      }
+                      label={label}
                     >
-                      {tag}
-                    </option>
+                      <option
+                        :for={key <- keys}
+                        value={key}
+                        selected={group != nil and key == elem(group, 0)}
+                      >
+                        {if ListField.detail?(key),
+                          do: Times.capitalize(ListField.label(key)),
+                          else: key}
+                      </option>
+                    </optgroup>
                   </select>
                   <select
                     id={"order-#{at}"}
@@ -309,7 +324,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
                     </option>
                   </select>
                 </div>
-                <p class="mt-3">Instances without the tag come last.</p>
+                <p class="mt-3">Instances without a value come last.</p>
               </section>
 
               <section>
@@ -347,17 +362,46 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
             <section>
               <h2 class="text-lg font-bold">Search and filters</h2>
               <p>
-                Tick Search to let the search box look in a tag. It always looks in the name and ID.
-                Tick Filter to give a tag its own menu.
+                Tick Search to let the search box look there. It always looks in the name and ID.
+                Tick Filter to give something its own menu.
               </p>
               <%!-- So that these are sent even when nothing is ticked. --%>
               <input type="hidden" name="search[]" value="" />
               <input type="hidden" name="filters[]" value="" />
-              <div id="tags" class="mt-3 max-h-110 overflow-y-auto">
+              <table id="aws-details" class="w-full table-fixed mt-3">
+                <thead class="text-left">
+                  <tr>
+                    <th class="py-2">AWS details</th>
+                    <th class="py-2 w-24">Search</th>
+                    <th class="py-2 w-24">Filter</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    :for={{key, label, uses} <- ListField.details()}
+                    class="border-t border-base-content/25"
+                  >
+                    <td class="py-2 pr-3">{Times.capitalize(label)}</td>
+                    <td>
+                      <.tick
+                        :if={:search in uses}
+                        name="search[]"
+                        tag={key}
+                        on={@arrangement.search}
+                        label="Search in"
+                      />
+                    </td>
+                    <td>
+                      <.tick name="filters[]" tag={key} on={@arrangement.filters} label="Filter by" />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div id="tags" class="mt-6 max-h-110 overflow-y-auto">
                 <table class="w-full table-fixed">
                   <thead class="sticky top-0 bg-base-100 text-left">
                     <tr>
-                      <th class="py-2">Tag</th>
+                      <th class="py-2">Tags</th>
                       <th class="py-2 w-24">Search</th>
                       <th class="py-2 w-24">Filter</th>
                     </tr>
@@ -423,7 +467,10 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
                     !instance.controllable && "opacity-40"
                   ]}
                 >
-                  <span class="font-bold wrap-anywhere">{instance.name || instance.external_id}</span>
+                  <span class="wrap-anywhere">
+                    <span class="font-bold">{instance.name || instance.external_id}</span>
+                    <span class="block min-h-[1lh]"><.instance_type instance={instance} /></span>
+                  </span>
                   <div><.state instance={instance} /></div>
                   <span><.stop instance={instance} now={@now} timezone={@timezone} /></span>
                 </li>
@@ -506,7 +553,7 @@ defmodule CloudSchedulerWeb.ListSettingsLive do
         checked={@tag in @on}
         class="checkbox checkbox-primary border-base-content/55"
       />
-      <span class="sr-only">{@label} {@tag}</span>
+      <span class="sr-only">{@label} {ListField.label(@tag)}</span>
     </label>
     """
   end

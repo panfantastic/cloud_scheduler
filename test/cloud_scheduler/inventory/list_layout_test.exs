@@ -2,7 +2,7 @@ defmodule CloudScheduler.Inventory.ListLayoutTest do
   use CloudScheduler.DataCase
 
   alias CloudScheduler.{Configuration, Settings}
-  alias CloudScheduler.Inventory.ListLayout
+  alias CloudScheduler.Inventory.{Grouping, ListField, ListLayout}
 
   setup do
     put_setting(:list_layout, nil)
@@ -57,6 +57,64 @@ defmodule CloudScheduler.Inventory.ListLayoutTest do
              "No filters."
            ]
   end
+
+  @region "aws:detail:region"
+  @type_ "aws:detail:instance_type"
+  @state "aws:detail:state"
+
+  test "S72 AWS details: a tag with the same name isn't mistaken for one" do
+    instance = %{region: "eu-west-1", instance_type: "t3.micro", tags: %{"region" => "north"}}
+    assert ListField.value(instance, "region") == "north"
+    assert ListField.value(instance, @region) == "eu-west-1"
+    assert ListField.value(instance, @type_) == "t3.micro"
+
+    layout = %ListLayout{
+      groups: [{@region, :asc}, {"region", :desc}],
+      search: ["owner", @type_],
+      filters: ["region", @state, @region]
+    }
+
+    assert ListLayout.describe(layout) == [
+             "Grouped by region, then region (tag) (Z to A).",
+             "Sorted by name, A to Z.",
+             "Search looks in name, ID, instance type and owner.",
+             "Filters: region, running or stopped and region (tag)."
+           ]
+
+    assert {:ok, same} = layout |> ListLayout.encode() |> ListLayout.decode()
+    assert same.groups == layout.groups
+    # They have a place of their own, apart from the tags.
+    assert ListLayout.offered([instance], [layout]) == ["owner", "region"]
+  end
+
+  test "S72 AWS details: groups by region and type, and one without a type comes last" do
+    machine = fn id, region, type ->
+      %{id: id, external_id: id, name: id, tags: %{}, region: region, instance_type: type}
+    end
+
+    instances = [
+      machine.("a", "us-east-1", "t3.micro"),
+      machine.("b", "eu-west-1", nil),
+      machine.("c", "eu-west-1", "m5.large")
+    ]
+
+    layout = %ListLayout{groups: [{@region, :asc}, {@type_, :asc}]}
+
+    assert for({label, own} <- Grouping.sections(instances, 1, layout), do: {label, ids(own)}) ==
+             [
+               {"eu-west-1, m5.large", ["c"]},
+               {"eu-west-1, No instance type", ["b"]},
+               {"us-east-1, t3.micro", ["a"]}
+             ]
+  end
+
+  test "S72 AWS details: one that is starting or stopping isn't off yet" do
+    power = &ListField.power(%{open_run: nil, observed_state: &1})
+    assert Enum.map([:pending, :running, :stopping], power) |> Enum.uniq() == ["running"]
+    assert power.(:stopped) == "stopped"
+  end
+
+  defp ids(instances), do: Enum.map(instances, & &1.id)
 
   test "S70 the list's settings: saved, and there after a restart" do
     layout = %ListLayout{groups: [{"team", :desc}], sort: {:stop, :asc}, search: ["b", "a"]}

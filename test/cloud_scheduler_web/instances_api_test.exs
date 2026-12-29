@@ -19,7 +19,12 @@ defmodule CloudSchedulerWeb.InstancesApiTest do
   end
 
   test "lists and reads instances, with a filter on any tag", %{conn: conn} do
-    cloud_instance("i-1", state: :running, tags: %{"environment" => "prod", "team" => "ops"})
+    cloud_instance("i-1",
+      state: :running,
+      instance_type: "t3.micro",
+      tags: %{"environment" => "prod", "team" => "ops"}
+    )
+
     cloud_instance("i-2", tags: %{"environment" => "dev"})
     Poller.poll_all()
 
@@ -29,8 +34,26 @@ defmodule CloudSchedulerWeb.InstancesApiTest do
 
     body = conn |> get("/api/instances/#{seen("i-1").id}") |> json_response(200)
 
-    assert %{"observed_state" => "running", "managed" => true, "tags" => %{"team" => "ops"}} =
+    assert %{
+             "observed_state" => "running",
+             "managed" => true,
+             "instance_type" => "t3.micro",
+             "tags" => %{"team" => "ops"}
+           } =
              body["data"]["attributes"]
+  end
+
+  test "S72 AWS details: the API gives them and filters by them", %{conn: conn} do
+    account(account_ref: "222222222222", regions: ["eu-west-1", "us-east-1"])
+    put = &cloud_instance(&1, [account_ref: "222222222222"] ++ &2)
+    put.("i-1", instance_type: "t3.micro", tags: %{"region" => "us-east-1"})
+    put.("i-2", instance_type: "m5.large", region: "us-east-1")
+    Poller.poll_all()
+
+    assert ids(conn, "/api/instances?filter[instance_type]=t3.micro") == ["i-1"]
+    assert ids(conn, "/api/instances?filter[region]=us-east-1") == ["i-2"]
+    # A tag of that name is still a tag.
+    assert ids(conn, "/api/instances?tags[region]=us-east-1") == ["i-1"]
   end
 
   test "S4 not managed: the API refuses and hides them by default", %{conn: conn} do

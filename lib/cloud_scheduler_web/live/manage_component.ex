@@ -531,9 +531,12 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
     ~H"""
     <div data-controls={@instance.external_id}>
-      <.dynamic_tag tag_name={"h#{@level}"} class="text-2xl font-bold wrap-anywhere">
-        {@name}
-      </.dynamic_tag>
+      <div class="flex flex-wrap items-baseline gap-x-3">
+        <.dynamic_tag tag_name={"h#{@level}"} class="text-2xl font-bold wrap-anywhere">
+          {@name}
+        </.dynamic_tag>
+        <.instance_type instance={@instance} />
+      </div>
 
       <div class="flex flex-wrap items-center content-start gap-x-5 min-h-7 max-sm:min-h-14 mt-1">
         <.state instance={@instance} mark?={false} />

@@ -91,6 +91,7 @@ All times are stored in UTC. Ash resources, grouped by domain.
 |---|---|
 | `external_id`, `region`, `name` | EC2 instance ID. Unique per account. `name` comes from the `Name` tag |
 | `observed_state`, `last_seen_at` | The EC2 state when last read, plus `gone` when AWS no longer returns it |
+| `instance_type` | Such as `t3.micro`, copied from AWS. Empty until the instance has been read once |
 | `tags` | Map, copied from AWS |
 | `managed`, `controllable` | Worked out each time the instance is read. `controllable` is false for the kinds in section 3, rule 3 |
 | `power_error`, `power_error_at` | Set when a start or stop is given up on. Shown as the error symbol |
@@ -355,7 +356,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 ### Screens [P]
 
-1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, and one Manage button. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
+1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, instance type (such as `t3.micro`, in quieter text), state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, and one Manage button. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what.
 3. **Accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
@@ -376,7 +377,7 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
-- The name, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
+- The name with the instance type in quieter text, the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
 - **The lock**, always there and the same size: who has locked the instance, what that means, **Lock** or **Unlock**, and a tick box, **Unlock when it stops**. Lock is disabled while the instance is off, and the tick box while there is no lock. If someone else has locked it, the tick box and everything below are disabled where they are, and there is no Unlock. For an admin they aren't, but saving, stopping or unlocking first asks: "priya@example.com has locked this instance." The tick box doesn't ask, because it is under that person's name and can be put back.
 - **Stop now**, always there and disabled while the instance is off. It opens a question over the page, "Stop db-1 now?", with **Stop db-1** and **Cancel**. The question never opens over the Stop now button, so a double click can't answer it. Focus starts on Cancel, Escape cancels, and clicking next to it does nothing. Adding hours to an instance that is kept on asks first too: "It is set to keep on. It will now stop today at 23:10, 3 hours from now." Cancel leaves it kept on.
 - Four choices, always all shown:
@@ -448,9 +449,10 @@ prod, No client   bastion
 
 **Instances list settings** is a page under Settings, only for account admins, with the choices next to a preview:
 
-- **Groups:** up to three tags, each from A to Z or Z to A. Choosing a tag that another row has swaps the two. Choosing "No tag" moves the rows after it up, and none at all means one list. A row can't be used until the one above it has a tag.
+- **Groups:** up to three, each a tag, the region or the instance type, from A to Z or Z to A. Choosing one that another row has swaps the two. Choosing "Nothing" moves the rows after it up, and none at all means one list. A row can't be used until the one above it has something.
 - **Inside each group:** sorted by name, by running or stopped, or by stop time, either way round.
-- **Search and filters:** for each tag, whether the search box looks in it, and whether it has a menu above the list. Search always looks in the name and ID. By default `client` and `environment` have menus.
+- **Search and filters:** for each tag, and for the region and the instance type, whether the search box looks in it, and whether it has a menu above the list. Search always looks in the name and ID. By default `client` and `environment` have menus. **Running or stopped** can have a menu too.
+- **AWS details** are what AWS says about every instance: region, instance type, and running or stopped. They have a table and a part of each menu of their own, apart from the tags, so that they can't be mistaken for a tag called `region`. Above the list and in the words on the Settings page, such a tag is called "region (tag)".
 - **The tags to choose from** are all that any instance has, managed or not, in every account and region that is switched on, as last read from AWS. `Name` is left out. They are from A to Z, with those that AWS adds itself (`aws:`) last. One that is in use here stays, even once no instance has it.
 - **The preview** is the real list as these choices would show it, with a search box and filters that work. It changes at once and keeps its size.
 - Nothing counts until **Save list settings**. **Undo changes** goes back to what is saved. A line above them says which of the two holds. Following a link or going back in the browser with unsaved changes asks first, in a modal, and the browser asks before the tab is closed. If someone else saves meanwhile, a page without changes follows, and one with changes keeps them and says so.
@@ -462,7 +464,7 @@ prod, No client   bastion
 - Instances without the tag come last in either order, under "No environment" or "No client". If nothing in a group has the next tag, that level is left out, as in `dev` above.
 - Tag keys must match AWS exactly, including case. Values that differ only in case, such as `Prod` and `prod`, share a group.
 - Sorting ignores case and takes numbers as numbers, so `web-2` comes before `web-10`. Instances that are alike are sorted by name, A to Z. By stop time, those without one come last in either order.
-- A row doesn't move while someone looks at it. When an instance starts, stops or gets another stop time, its row stays where it is until the page is opened again, a filter is changed, or an admin saves another arrangement.
+- A row doesn't move while someone looks at it. When an instance starts, stops or gets another stop time, its row stays where it is until the page is opened again, a filter is changed, or an admin saves another arrangement. In the same way no row comes or goes because its instance has started or stopped, while the list is filtered by running or stopped. There, one that is starting or stopping is still running. A lost connection to the app counts as opening the page again.
 - With more than one account, the account comes first in the heading, from A to Z.
 - A filter offers All, the values in use, and "No client" if an instance lacks the tag. A filter that is switched off no longer counts for anyone who was using it, so nothing is hidden unseen.
 - All of this is only for viewing. It never affects what is managed, and schedules are set per instance.
@@ -472,7 +474,7 @@ prod, No client   bastion
 
 A JSON API at `/api`, built with `ash_json_api` 1.9 from the same Ash actions as the pages, so the two can't behave differently. Access is the same as for the pages (section 7). There is no other way in, and no separate account for scripts.
 
-- **Instances:** list and read, including any schedule, its next start and any error, who has locked it, with a filter on any tag. Lock, unlock, and choose whether the lock ends with a stop. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
+- **Instances:** list and read, including any schedule, its next start and any error, who has locked it, with a filter on any tag, and `filter[region]` and `filter[instance_type]`. Lock, unlock, and choose whether the lock ends with a stop. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
 - **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend, follow the schedule, stop now. An admin who changes an instance that someone else has locked, its lock or its schedules, gives `override_lock`.
 - **Schedules:** list, create, edit, delete. Give either `cron` or `start_at`. Giving a saved schedule the other one changes its kind.
 - **Errors:** a refused action returns a 4xx status with a message a person can act on.
@@ -638,6 +640,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S69 test users | `TEST_USERS` names some people, or nobody | Someone on an admin network switches to one, and back, and others try to | Pages, live connections and the API act as that person, and every page says so. Nobody can become anyone else, or switch from elsewhere, and nobody can sign in through the proxy. With nobody named there is no strip, and an earlier choice no longer counts | A, U |
 | S70 the list's settings | Instances with several tags, in several states | An admin changes the groups, order, search and filters, and saves, undoes or leaves, and someone else tries to | The preview follows at once, and the list only once it is saved, for everyone and after a restart. Leaving with changes asks first. Nothing on the page moves. Someone who isn't an admin gets a 403 | D, A, U |
 | S71 unlock when it stops | A locked instance, with the tick or without | It stops, by the app or outside it, or is terminated, and the holder, another user and an admin start it, change the tick or unlock | With the tick the lock ends at the stop. Without it the lock stays, only the holder or an admin can start the instance, and its schedules still do. Only those two can change the tick or unlock, and an admin is first told whose lock it is. A terminated instance has no lock. Nothing on the page moves | D, A, U |
+| S72 AWS details | Instances in two regions, of several types, and one with a tag called `region` | An admin groups, searches and filters by region and instance type, and filters by running or stopped, and an instance then starts | They work as tags do, and are never mixed up with one. Every row and the controls show the instance type. The row of the instance that started stays where it is | D, A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -655,7 +658,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 1. Skeleton | App, database, header sign-in, the five test tools above, `mix check`, the hook, the reviewer, CLAUDE.md with the real commands | S17 |
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
-| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S71 |
+| 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S72 |
 | 5. Slack | Warnings | S1, S18, S19, S63 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 

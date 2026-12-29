@@ -86,6 +86,7 @@ defmodule CloudScheduler.AWS.EC2Provider do
         external_id: instance["instanceId"],
         region: region,
         state: Map.fetch!(@states, instance["instanceState"]["name"]),
+        instance_type: instance["instanceType"],
         tags: Map.new(items(instance["tagSet"]), &{&1["key"], text(&1["value"])}),
         root_device_type:
           if(instance["rootDeviceType"] == "instance-store", do: :instance_store, else: :ebs),

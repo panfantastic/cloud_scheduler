@@ -25,7 +25,7 @@ defmodule CloudScheduler.AWS.EC2ProviderTest do
     """
     <item><instanceId>#{id}</instanceId>
     <instanceState><code>16</code><name>#{state}</name></instanceState>
-    <rootDeviceType>ebs</rootDeviceType>#{extra}</item>
+    <instanceType>t3.micro</instanceType><rootDeviceType>ebs</rootDeviceType>#{extra}</item>
     """
   end
 
@@ -68,6 +68,7 @@ defmodule CloudScheduler.AWS.EC2ProviderTest do
                external_id: "i-1",
                region: "eu-west-1",
                state: :running,
+               instance_type: "t3.micro",
                tags: %{"Name" => "Café & co", "empty" => ""},
                spot?: false
              },

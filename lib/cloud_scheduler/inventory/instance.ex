@@ -24,6 +24,7 @@ defmodule CloudScheduler.Inventory.Instance do
       :external_id,
       :region,
       :name,
+      :instance_type,
       :observed_state,
       :last_seen_at,
       :tags,
@@ -88,6 +89,7 @@ defmodule CloudScheduler.Inventory.Instance do
       upsert_fields [
         :region,
         :name,
+        :instance_type,
         :observed_state,
         :last_seen_at,
         :tags,
@@ -145,6 +147,11 @@ defmodule CloudScheduler.Inventory.Instance do
     attribute :external_id, :string, allow_nil?: false, public?: true
     attribute :region, :string, allow_nil?: false, public?: true
     attribute :name, :string, public?: true
+
+    attribute :instance_type, :string do
+      description "Such as t3.micro. Empty until the instance is read again after an update."
+      public? true
+    end
 
     attribute :observed_state, :atom do
       allow_nil? false
@@ -215,6 +222,7 @@ defmodule CloudScheduler.Inventory.Instance do
         external_id: info.external_id,
         region: info.region,
         name: info.tags["Name"],
+        instance_type: info.instance_type,
         observed_state: info.state,
         tags: info.tags,
         managed: Rules.managed?(info.tags),
@@ -229,6 +237,8 @@ defmodule CloudScheduler.Inventory.Instance do
     so that they work the same on any database.
     """
     use Ash.Resource.Preparation
+
+    alias CloudScheduler.Inventory.ListField
 
     @none "(none)"
     def none, do: @none
@@ -253,7 +263,7 @@ defmodule CloudScheduler.Inventory.Instance do
          |> Enum.filter(&matches_search?(&1, search, search_tags))
          |> Enum.filter(fn instance ->
            Enum.all?(wanted, fn {key, value} ->
-             normalize(instance.tags[key]) == if(value == @none, do: "", else: value)
+             normalize(ListField.value(instance, key)) == if(value == @none, do: "", else: value)
            end)
          end)
          |> Enum.sort_by(&{normalize(&1.name || &1.external_id), &1.external_id})}
@@ -262,7 +272,7 @@ defmodule CloudScheduler.Inventory.Instance do
 
     defp matches_search?(instance, search, tags) do
       Enum.any?(
-        [instance.name, instance.external_id | Enum.map(tags, &instance.tags[&1])],
+        [instance.name, instance.external_id | Enum.map(tags, &ListField.value(instance, &1))],
         &String.contains?(normalize(&1), search)
       )
     end

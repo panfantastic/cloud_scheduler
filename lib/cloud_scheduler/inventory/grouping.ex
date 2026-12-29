@@ -1,10 +1,10 @@
 defmodule CloudScheduler.Inventory.Grouping do
   @moduledoc """
-  Arranges instances for the list: by account when there are several, then by the tags of
+  Arranges instances for the list: by account when there are several, then by the groups of
   a `CloudScheduler.Inventory.ListLayout`, and sorted within each group. SPEC.md, section 8.
   """
 
-  alias CloudScheduler.Inventory.PowerState
+  alias CloudScheduler.Inventory.{ListField, PowerState}
 
   @doc """
   The groups in order, each with its whole path as one label, such as "prod, acme". The
@@ -54,7 +54,7 @@ defmodule CloudScheduler.Inventory.Grouping do
       |> Enum.group_by(&String.downcase(value(&1, key)))
       |> Enum.sort_by(fn {value, _own} -> natural(value) end, order)
       |> Enum.map(fn {_value, own} -> {label(own, key), own} end)
-      |> Enum.concat([{"No #{key}", untagged}])
+      |> Enum.concat([{"No #{ListField.label(key)}", untagged}])
       |> Enum.flat_map(fn {label, own} -> by_tags(own, groups, path ++ [label]) end)
     end
   end
@@ -69,7 +69,7 @@ defmodule CloudScheduler.Inventory.Grouping do
 
   # An empty tag says no more than a missing one.
   defp value(instance, key) do
-    value = instance.tags[key]
+    value = ListField.value(instance, key)
     if value != nil and String.trim(value) != "", do: String.trim(value)
   end
 

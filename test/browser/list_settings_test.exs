@@ -9,19 +9,23 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
   setup do
     put_setting(:list_layout, nil)
     put_setting(:account_admin_emails, ["sam@example.com", "kim@example.com"])
-    account()
+    account(regions: ["eu-west-1", "us-east-1"])
     at("15:00")
     machine("web-1", :running, %{"environment" => "prod", "client" => "acme", "owner" => "Ann"})
     machine("web-10", :running, %{"environment" => "prod", "client" => "acme"})
     machine("web-2", :stopped, %{"environment" => "prod", "client" => "acme", "team" => "red"})
-    machine("db-1", :running, %{"environment" => "prod", "client" => "globex"})
+
+    machine("db-1", :running, %{"environment" => "prod", "client" => "globex"},
+      instance_type: "m5.large"
+    )
+
     machine("build-1", :stopped, %{"environment" => "dev"})
     machine("hidden", :stopped, %{"InstanceScheduler" => nil, "aws:stack" => "x"})
     Tick.start()
   end
 
-  defp machine(name, state, tags),
-    do: cloud_instance("i-#{name}", state: state, tags: Map.put(tags, "Name", name))
+  defp machine(name, state, tags, more \\ []),
+    do: cloud_instance("i-#{name}", [state: state, tags: Map.put(tags, "Name", name)] ++ more)
 
   defp open(conn) do
     conn |> visit("/settings/list") |> assert_has("[data-phx-main].phx-connected")
@@ -84,7 +88,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
 
     conn =
       conn
-      |> select("#group-1", "Then by", option: "No tag")
+      |> select("#group-1", "Then by", option: "Nothing")
       |> assert_has("#group-2:disabled")
       |> select("Sort by", option: "Running or stopped")
       |> select("Order of the instances", option: "Stopped first")
@@ -186,7 +190,7 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
       |> open()
       # As with a mouse or the keyboard, the cursor stays in the menu.
       |> evaluate("document.querySelector('#group-0').focus()")
-      |> select("Group by", option: "No tag")
+      |> select("Group by", option: "Nothing")
       |> assert_has("#preview h3:first-child", text: "acme")
       |> assert_has("#group-2:disabled")
 
@@ -301,5 +305,117 @@ defmodule CloudSchedulerWeb.Browser.ListSettingsTest do
     |> assert_has("#list-message", text: "Saved.")
 
     assert %{groups: [{"team", :asc}], search: ["owner"]} = Settings.list_layout()
+  end
+
+  test "S72 AWS details: apart from the tags, to group, search and filter by", %{conn: conn} do
+    machine("us-1", :stopped, %{"region" => "north"},
+      region: "us-east-1",
+      instance_type: "t3.micro"
+    )
+
+    CloudScheduler.Inventory.Poller.poll_all()
+
+    conn =
+      conn
+      |> open()
+      |> assert_has("#aws-details tbody tr", count: 3)
+      |> refute_has("#tags td", text: "Instance type")
+      |> select("Group by", option: "Region")
+      |> select("#group-1", "Then by", option: "Nothing")
+      |> assert_has("#preview h3", text: "eu-west-1")
+      |> assert_has("#preview h3", text: "us-east-1")
+      |> check("Search in region", exact: true)
+      |> check("Filter by region (tag)")
+      |> check("Search in instance type")
+      |> check("Filter by region", exact: true)
+      |> check("Filter by instance type")
+      |> check("Filter by running or stopped")
+      |> assert_has("#preview label", text: "Running or stopped")
+      |> assert_has("#preview [data-preview=db-1]", text: "m5.large")
+      |> screenshot("s72_settings.png")
+      |> click_button("Save list settings")
+      |> assert_has("#list-message", text: "Saved.")
+      |> click_link("Back to Settings")
+      |> assert_has("#list-summary", text: "Grouped by region.")
+      |> visit("/")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("[data-group=us-east-1] [data-instance]", count: 1)
+      |> assert_has("[data-instance=i-db-1] [data-part=name]", text: "m5.large")
+      |> click_link("Manage db-1")
+      |> assert_has("#manage [data-role=type]", text: "m5.large")
+      |> screenshot("s72_list.png")
+      |> type("#filters [type=search]", "us-ea")
+      |> assert_has("[data-instance]", count: 1)
+      |> assert_has("[data-instance=i-us-1]")
+      |> evaluate("document.querySelector('#filters [type=search]').select()")
+      |> type("#filters [type=search]", "m5.l")
+      |> assert_has("[data-instance]", count: 1)
+      |> assert_has("[data-instance=i-db-1]")
+      |> visit("/")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> select("Region", option: "us-east-1", exact: true)
+      |> assert_has("[data-instance]", count: 1)
+      |> select("Region", option: "All", exact: true)
+      |> select("Region (tag)", option: "north")
+      |> assert_has("[data-instance]", count: 1)
+      |> select("Region (tag)", option: "All")
+      |> select("Instance type", option: "t3.micro")
+      |> assert_has("[data-instance]", count: 1)
+
+    screenshot(conn, "s72_filtered.png")
+  end
+
+  test "S72 AWS details: a row that no longer matches running or stopped stays", ctx do
+    :ok = Configuration.change_list(%ListLayout{filters: ["aws:detail:state"]}, user())
+
+    conn =
+      ctx.conn
+      |> visit("/")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> select("Running or stopped", option: "Stopped")
+      |> assert_has("[data-instance]", count: 2)
+
+    CloudScheduler.FakeProvider.change_instance("i-web-2", state: :running)
+    CloudScheduler.FakeProvider.change_instance("i-web-1", state: :stopped)
+    event_arrives("i-web-2")
+    event_arrives("i-web-1")
+
+    conn =
+      conn
+      |> assert_has("[data-instance=i-web-2] [data-role=state]", text: "Running")
+      |> click_link("Manage build-1")
+      |> assert_has("#manage h2", text: "build-1")
+      |> assert_has("[data-instance]", count: 2)
+      |> refute_has("[data-instance=i-web-1]")
+
+    # Choosing again looks at them afresh.
+    conn
+    |> select("Running or stopped", option: "Running")
+    |> assert_has("[data-instance=i-web-2]")
+    |> assert_has("[data-instance]", count: 3)
+    |> select("Running or stopped", option: "Stopped")
+    |> assert_has("[data-instance=i-web-1]")
+    |> assert_has("[data-instance]", count: 2)
+  end
+
+  test "S72 AWS details: rows stay in the preview too, and a mangled link hides nothing", ctx do
+    :ok = Configuration.change_list(%ListLayout{filters: ["aws:detail:state"]}, user())
+
+    conn =
+      ctx.conn
+      |> open()
+      |> select("Running or stopped", option: "Stopped")
+      |> assert_has("[data-preview]", count: 2)
+
+    CloudScheduler.FakeProvider.change_instance("i-web-2", state: :running)
+    event_arrives("i-web-2")
+
+    conn
+    |> assert_has("[data-preview=web-2]", text: "Running")
+    |> assert_has("[data-preview]", count: 2)
+    |> visit("/?tags[aws:detail:state]=nonsense")
+    |> assert_has("[data-instance]", count: 5)
+    |> visit("/?tags[aws:detail:state]=Stopped")
+    |> assert_has("[data-instance]", count: 1)
   end
 end

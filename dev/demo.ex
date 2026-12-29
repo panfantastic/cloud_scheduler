@@ -79,6 +79,8 @@ defmodule CloudScheduler.Demo do
       |> Map.reject(fn {_key, value} -> value == nil end)
 
     id = "i-demo#{n}"
-    FakeProvider.put_instance(account, region, id, [state: state, tags: tags] ++ attrs)
+    type = if name =~ "db-", do: "m5.large", else: "t3.micro"
+    info = [state: state, instance_type: type, tags: tags] ++ attrs
+    FakeProvider.put_instance(account, region, id, info)
   end
 end

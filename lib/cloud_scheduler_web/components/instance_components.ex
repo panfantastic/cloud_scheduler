@@ -119,6 +119,21 @@ defmodule CloudSchedulerWeb.InstanceComponents do
     ~H|<span class="text-xl leading-none">∞</span> No stop time|
   end
 
+  attr :instance, :map, required: true
+
+  @doc "Its type, to go after its name. Nothing if AWS hasn't been asked for it yet."
+  def instance_type(assigns) do
+    ~H"""
+    <span
+      :if={@instance.instance_type}
+      data-role="type"
+      class="text-base-content/70 whitespace-nowrap"
+    >
+      {@instance.instance_type}
+    </span>
+    """
+  end
+
   @doc "What the instance's lock means for this user. See `CloudScheduler.Scheduling.Lock`."
   def lock(instance, user), do: Lock.verdict(instance, user)
 

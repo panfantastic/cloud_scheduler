@@ -78,7 +78,9 @@ defmodule CloudSchedulerWeb.InstancesLive do
     layout = Settings.list_layout()
     filters = ListFilters.only_offered(socket.assigns.filters, layout)
     accounts = Inventory.list_accounts!()
-    shown = ListFilters.instances(filters, layout, details())
+    same? = socket.assigns[:shown_for] == filters and socket.assigns[:arrangement] == layout
+    power = if same?, do: socket.assigns.power, else: %{}
+    {shown, power} = ListFilters.instances(filters, layout, details(), power)
 
     assign(socket,
       accounts: accounts,
@@ -86,6 +88,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
       now: Clock.now(),
       arrangement: layout,
       shown_for: filters,
+      power: power,
       filters: filters,
       all: Inventory.list_instances!(%{show_unmanaged: filters.show_unmanaged}),
       groups:
@@ -268,11 +271,11 @@ defmodule CloudSchedulerWeb.InstancesLive do
         !@instance.controllable && "opacity-40"
       ]}
     >
-      <.link
-        navigate={~p"/instances/#{@instance.id}"}
-        data-part="name"
-        class="link link-hover font-bold wrap-anywhere"
-      >{@name}</.link>
+      <div data-part="name" class="wrap-anywhere">
+        <.link navigate={~p"/instances/#{@instance.id}"} class="link link-hover font-bold">{@name}</.link>
+        <%!-- A line of its own, there even when it is empty, so that every row is alike. --%>
+        <p class="min-h-[1lh]"><.instance_type instance={@instance} /></p>
+      </div>
       <div data-part="state"><.state instance={@instance} /></div>
       <div data-part="times">
         <p><.stop instance={@instance} now={@now} timezone={@timezone} /></p>

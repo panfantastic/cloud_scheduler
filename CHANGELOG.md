@@ -11,6 +11,12 @@ The newest version is first. The app shows its version at the bottom of the Sett
 - **Admins can unlock an instance that someone else has locked**, after a question that names
   them. They can change the tick box too.
 - A lock always ends when the instance is terminated, or when its tag takes it off the scheduler.
+- **The instance type is next to each name**, in the list and in the panel.
+- **The list can be grouped, searched and filtered by AWS region and instance type**, and
+  filtered by running or stopped. An admin turns these on under Settings, Instances list,
+  where they are apart from your tags.
+- While you filter by running or stopped, an instance that starts or stops keeps its row until
+  you filter again or open the page again.
 - In the API, `lock` and `unlock` now return the instance instead of its run, and
   `unlock-on-stop` is new. `locked_by_email` has moved from the run to the instance.
 - Locks that are set now are carried over. An older version can't use the database once this

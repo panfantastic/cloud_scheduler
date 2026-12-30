@@ -4,8 +4,8 @@ defmodule CloudScheduler.Inventory.AccountSwitch do
 
   In an account that isn't on, the app does nothing at all: it reads, starts, stops and
   warns about nothing. Runs that were open are ended here, and the instances stay as they
-  are. Nothing is deleted, so a removed account that is added again has its schedules and
-  history back.
+  are. Nothing is deleted here, so a removed account that is added again has its schedules back,
+  and the history that `CloudScheduler.Scheduling.History` hasn't tidied away by then.
   """
 
   alias CloudScheduler.{Clock, Inventory, Repo, Scheduling}

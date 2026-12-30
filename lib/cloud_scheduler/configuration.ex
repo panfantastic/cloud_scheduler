@@ -138,5 +138,5 @@ defmodule CloudScheduler.Configuration do
   end
 
   @doc "The latest changes first."
-  def history, do: list_changes!(query: [limit: 50])
+  def history(query \\ [limit: 50]), do: list_changes!(query: query)
 end

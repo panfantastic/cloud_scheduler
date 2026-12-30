@@ -9,6 +9,7 @@ defmodule CloudScheduler.Settings do
 
   @build_env Mix.env()
 
+  @days [:event_log_days, :run_history_days]
   @at_least_1 [
     :quiet_poll_minutes,
     :full_poll_minutes,
@@ -37,6 +38,9 @@ defmodule CloudScheduler.Settings do
 
   @doc "For how many days an event stays in its account's log after it last came."
   def event_log_days, do: fetch!(:event_log_days)
+
+  @doc "For how many days a run stays in its instance's history after it ended."
+  def run_history_days, do: fetch!(:run_history_days)
 
   @doc "How the instances list is arranged. Only the Settings page changes it."
   def list_layout, do: fetch!(:list_layout) || %ListLayout{}
@@ -182,8 +186,8 @@ defmodule CloudScheduler.Settings do
       raise "DEFAULT_TIMEZONE must be a time zone such as Europe/London. Got: #{inspect(zone)}"
     end
 
-    for {:event_log_days, days} <- settings, days not in 1..366 do
-      raise "EVENT_LOG_DAYS must be from 1 to 366. Got: #{days}"
+    for {key, days} <- settings, key in @days, days not in 1..366 do
+      raise "#{key |> to_string() |> String.upcase()} must be from 1 to 366. Got: #{days}"
     end
 
     for {key, value} <- settings, key in @at_least_1, value < 1 do

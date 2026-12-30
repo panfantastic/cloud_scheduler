@@ -2,6 +2,17 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.20.0 (build 20, 30 December 2026)
+
+- **"Show older" on an instance's history and on the changes in Settings**, 50 at a time, as in
+  the event log of an account. Nothing that is on the page goes away when something new comes in.
+- **History is kept for 30 days.** A run is deleted, with what was done to it, 30 days after it
+  ended. One that is still going never is. Settings has a new number for it, **Keep history
+  for**, and asks before a lower one deletes anything. After an update from an earlier version,
+  runs that ended longer ago are deleted within about a minute. To keep them for longer, set
+  `RUN_HISTORY_DAYS` before you start it.
+- **A run with many changes is short**: the latest 10, and a button for the earlier ones.
+
 ## 0.19.0 (build 19, 29 December 2026)
 
 - **Install it with `make`.** `make release` tests the app and packs it into one file for a

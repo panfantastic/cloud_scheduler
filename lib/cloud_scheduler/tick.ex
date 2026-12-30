@@ -13,7 +13,7 @@ defmodule CloudScheduler.Tick do
   alias CloudScheduler.{Clock, Inventory, Operations, Scheduling}
   alias CloudScheduler.Inventory.{EventLog, Poller}
   alias CloudScheduler.Operations.Delivery
-  alias CloudScheduler.Scheduling.{DueSchedules, DueStops, Warnings}
+  alias CloudScheduler.Scheduling.{DueSchedules, DueStops, History, Warnings}
 
   # Seconds until the next look at what is still starting or stopping.
   @settling 10
@@ -31,7 +31,8 @@ defmodule CloudScheduler.Tick do
       fire: fn -> DueSchedules.run(now, scope) end,
       stop: fn -> DueStops.run(now, scope) end,
       send: fn -> Delivery.send_due(scope) end,
-      tidy: &EventLog.tidy/0,
+      tidy_events: &EventLog.tidy/0,
+      tidy_history: &History.tidy/0,
       warn: fn -> Warnings.run(Clock.now(), scope) end
     ]
   end
@@ -52,7 +53,7 @@ defmodule CloudScheduler.Tick do
 
   @doc "For every account at once, those that are off included."
   @spec tidy() :: :ok
-  def tidy, do: steps() |> Keyword.take([:tidy]) |> run()
+  def tidy, do: steps() |> Keyword.take([:tidy_events, :tidy_history]) |> run()
 
   @doc """
   When `look/0` next has something to do, or nil. It last did at `looked_at`, so what came

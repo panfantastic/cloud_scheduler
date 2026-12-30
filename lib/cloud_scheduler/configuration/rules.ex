@@ -9,7 +9,8 @@ defmodule CloudScheduler.Configuration.Rules do
     full_poll_minutes: {1, 24 * 60},
     action_first_wait_minutes: {1, 60},
     action_give_up_minutes: {2, 4 * 60},
-    event_log_days: {1, 366}
+    event_log_days: {1, 366},
+    run_history_days: {1, 366}
   ]
 
   def names, do: Keyword.keys(@numbers) ++ [:default_timezone]

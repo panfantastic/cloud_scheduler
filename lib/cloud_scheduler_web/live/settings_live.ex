@@ -11,7 +11,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   alias CloudScheduler.{Clock, Configuration, Inventory, Settings}
   alias CloudScheduler.Inventory.ListLayout
-  alias CloudSchedulerWeb.{Times, Viewer, Zones}
+  alias CloudSchedulerWeb.{Older, Times, Viewer, Zones}
 
   # In the order of the page: a label, and what it is for.
   @fields [
@@ -31,8 +31,15 @@ defmodule CloudSchedulerWeb.SettingsLive do
     action_give_up_minutes:
       {"Give up on a start or stop after", "Then the instance shows an error."},
     event_log_days:
-      {"Keep events for", "In the event log of each account. Older ones are deleted."}
+      {"Keep events for", "In the event log of each account. Older ones are deleted."},
+    run_history_days:
+      {"Keep history for",
+       "The runs of each instance, with what was done to them, after they end. Older ones are deleted."}
   ]
+
+  # Fewer of these delete something, so they are asked about. Each has the name under which
+  # the number that someone said yes to comes back.
+  @days [event_log_days: "days", run_history_days: "run_days"]
 
   @zone_label "Fallback time zone"
 
@@ -55,7 +62,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        form: current,
        arrangement: Settings.list_layout(),
        message: nil,
-       history: Configuration.history()
+       history: Older.again(&Configuration.history/1, nil)
      )}
   end
 
@@ -82,12 +89,17 @@ defmodule CloudSchedulerWeb.SettingsLive do
     {:noreply, assign(socket, form: form)}
   end
 
-  # `days` is the number that someone said yes to, when that deletes events. The page can't
-  # decide whether to ask: a quick click comes before it knows what was typed.
+  def handle_event("older", _params, socket),
+    do:
+      {:noreply,
+       update(socket, :history, fn shown -> Older.more(&Configuration.history/1, shown) end)}
+
+  # It comes with the numbers that someone said yes to, when those delete something. The page
+  # can't decide whether to ask: a quick click comes before it knows what was typed.
   def handle_event("save", params, socket) do
     %{form: form} = socket.assigns
 
-    if fewer_days?(socket.assigns) and params["days"] != form.event_log_days,
+    if Enum.any?(fewer_days(socket.assigns), &(params[@days[&1]] != form[&1])),
       do:
         {:noreply, push_event(socket, "confirm:ask", %{id: "days-modal", from: "save-settings"})},
       else: {:noreply, save(socket)}
@@ -103,7 +115,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
         assign(socket,
           current: current,
           form: current,
-          history: Configuration.history(),
+          history: Older.again(&Configuration.history/1, socket.assigns.history),
           message: "Saved. This counts from now."
         )
 
@@ -128,7 +140,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        current: current,
        form: form,
        arrangement: Settings.list_layout(),
-       history: Configuration.history(),
+       history: Older.again(&Configuration.history/1, socket.assigns.history),
        now: Clock.now()
      )}
   end
@@ -154,15 +166,25 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
   defp from_to(change), do: "#{change.old_value} to #{change.value} #{unit(change.name)}"
 
-  defp unit(:event_log_days), do: "days"
+  defp unit(name) when name in [:event_log_days, :run_history_days], do: "days"
   defp unit(_name), do: "minutes"
 
-  # Then events are deleted, which can't be undone.
-  defp fewer_days?(%{form: form, current: current} = assigns) do
-    Configuration.errors(changes(assigns)) == %{} and
-      String.to_integer(String.trim(form.event_log_days)) <
-        String.to_integer(current.event_log_days)
+  # Those that delete something, which can't be undone.
+  defp fewer_days(%{form: form, current: current} = assigns) do
+    if Configuration.errors(changes(assigns)) == %{} do
+      for {name, _param} <- @days,
+          String.to_integer(String.trim(form[name])) < String.to_integer(current[name]),
+          do: name
+    else
+      []
+    end
   end
+
+  defp delete_title([:run_history_days]), do: "Delete older history?"
+  defp delete_title([_events, _history]), do: "Delete older events and history?"
+  defp delete_title(_events), do: "Delete older events?"
+
+  defp said_yes(form), do: Map.new(@days, fn {name, param} -> {param, form[name]} end)
 
   # Why there is nothing to save, or nil.
   defp why_not(changes, _errors) when changes == %{}, do: "No changes to save."
@@ -175,7 +197,13 @@ defmodule CloudSchedulerWeb.SettingsLive do
   def render(assigns) do
     changes = changes(assigns)
     errors = Configuration.errors(changes)
-    assigns = assign(assigns, errors: errors, why_not: why_not(changes, errors))
+
+    assigns =
+      assign(assigns,
+        errors: errors,
+        why_not: why_not(changes, errors),
+        fewer: fewer_days(assigns)
+      )
 
     ~H"""
     <Layouts.app page={:settings} flash={@flash} current_user={@current_user}>
@@ -253,12 +281,19 @@ defmodule CloudSchedulerWeb.SettingsLive do
         </button>
         <.confirm_modal
           id="days-modal"
-          title="Delete older events?"
+          title={delete_title(@fewer)}
           confirm="Save and delete"
-          on_confirm={JS.push("save", value: %{days: @form.event_log_days})}
+          on_confirm={JS.push("save", value: said_yes(@form))}
         >
-          Events are kept for {@form.event_log_days} days instead of {@current.event_log_days}. In every
-          account, older ones are deleted within about a minute, and can't be brought back.
+          <p :if={@fewer != [:run_history_days]}>
+            Events are kept for {@form.event_log_days} days instead of {@current.event_log_days}. In
+            every account, older ones are deleted within about a minute, and can't be brought back.
+          </p>
+          <p :if={:run_history_days in @fewer}>
+            History is kept for {@form.run_history_days} days instead of {@current.run_history_days}.
+            For every instance, runs that ended before that are deleted within about a minute, and
+            can't be brought back.
+          </p>
         </.confirm_modal>
         <p id="saved" aria-live="polite" class="min-h-7 max-sm:min-h-14 mt-2 font-bold">
           {@message || @why_not}
@@ -267,13 +302,22 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
       <section class="pt-6">
         <h2 class="text-lg font-bold">Changes</h2>
-        <p :if={@history == []}>Nobody has changed anything here yet.</p>
+        <p :if={@history.items == []}>Nobody has changed anything here yet.</p>
         <ul id="changes" class="mt-2 space-y-3">
-          <li :for={change <- @history} class="border-l-2 border-base-300 pl-4">
+          <li :for={change <- @history.items} class="border-l-2 border-base-300 pl-4">
             <p class="font-bold">{label(change.name)}: {from_to(change)}</p>
             <p>{who(change)}, {Times.phrase(change.changed_at, @now, @timezone)}</p>
           </li>
         </ul>
+        <button
+          :if={@history.more?}
+          id="show-older"
+          type="button"
+          phx-click="older"
+          class="btn btn-plain mt-4"
+        >
+          Show older changes
+        </button>
       </section>
 
       <p id="version" class="pt-6">Version {Application.spec(:cloud_scheduler, :vsn)}</p>

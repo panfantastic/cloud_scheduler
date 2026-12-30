@@ -110,6 +110,25 @@ defmodule CloudSchedulerWeb.AccountAdminsTest do
     assert CloudScheduler.Settings.event_log_days() == 2
   end
 
+  test "S88 the history: a yes for one number of days is no yes for the other", ctx do
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    put_setting(:event_log_days, 30)
+    put_setting(:run_history_days, 30)
+    {:ok, view, _html} = ctx.conn |> signed_in("sam@example.com") |> live("/settings")
+
+    for name <- ["event_log_days", "run_history_days"],
+        do: render_change(view, "change", %{"_target" => [name], name => "7"})
+
+    render_click(view, "save", %{"days" => "7"})
+    render_click(view, "save", %{"run_days" => "7"})
+    assert CloudScheduler.Settings.event_log_days() == 30
+    assert CloudScheduler.Settings.run_history_days() == 30
+
+    render_click(view, "save", %{"days" => "7", "run_days" => "7"})
+    assert CloudScheduler.Settings.event_log_days() == 7
+    assert CloudScheduler.Settings.run_history_days() == 7
+  end
+
   test "S32 accounts are restricted: the API gives nothing away about them", ctx do
     cloud_instance("i-1")
     CloudScheduler.Inventory.Poller.poll_all()

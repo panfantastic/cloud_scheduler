@@ -52,11 +52,15 @@ defmodule CloudScheduler.Scheduling.Run do
         name: "runs_one_open_run_index",
         unique: true,
         where: "status IN ('starting', 'running', 'stopping', 'stop_failed')"
+
+      index [:instance_id, :id]
+      index [:ended_at]
     end
   end
 
   actions do
-    defaults [:read]
+    # Only for tidying up. The API has no way to it.
+    defaults [:read, :destroy]
 
     read :for_instance do
       description "An instance's runs, newest first."

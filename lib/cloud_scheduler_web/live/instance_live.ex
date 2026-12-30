@@ -6,9 +6,10 @@ defmodule CloudSchedulerWeb.InstanceLive do
   import CloudSchedulerWeb.SchedulesModal
 
   alias CloudScheduler.{Clock, Inventory, Scheduling, Settings}
-  alias CloudSchedulerWeb.{Times, Viewer}
+  alias CloudSchedulerWeb.{Older, Times, Viewer}
 
-  @history 50
+  # Of one run, unless someone asks for all of them.
+  @changes 10
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -17,12 +18,30 @@ defmodule CloudSchedulerWeb.InstanceLive do
       Viewer.every_minute()
     end
 
-    {:ok, socket |> assign(id: id, tag_key: Settings.managed_tag_key()) |> load()}
+    {:ok,
+     socket
+     |> assign(id: id, tag_key: Settings.managed_tag_key(), runs: nil, whole: MapSet.new())
+     |> load()}
   end
 
   @impl true
   def handle_params(params, _uri, socket),
     do: {:noreply, assign(socket, schedule: Viewer.id(params["schedule"]), said: nil)}
+
+  @impl true
+  def handle_event("older", _params, socket),
+    do: {:noreply, update(socket, :runs, &Older.more(reader(socket.assigns.id), &1))}
+
+  # All that was done to one run, or only the latest again.
+  def handle_event("whole", %{"run" => id}, socket) do
+    case Enum.find(socket.assigns.runs.items, &(to_string(&1.id) == id)) do
+      nil -> {:noreply, socket}
+      run -> {:noreply, update(socket, :whole, &toggle(&1, run.id))}
+    end
+  end
+
+  defp toggle(set, id),
+    do: if(id in set, do: MapSet.delete(set, id), else: MapSet.put(set, id))
 
   @impl true
   def handle_info(news, socket) when news in [:inventory_changed, :minute],
@@ -38,18 +57,17 @@ defmodule CloudSchedulerWeb.InstanceLive do
     instance =
       Inventory.get_instance!(socket.assigns.id, load: details())
 
-    runs =
-      Scheduling.list_runs!(instance.id,
-        query: [limit: @history],
-        load: [:last_touched_by, power_actions: :requested_by]
-      )
-
     assign(socket,
       instance: instance,
-      runs: runs,
+      runs: Older.again(reader(instance.id), socket.assigns.runs),
+      days: Settings.run_history_days(),
       now: Clock.now(),
       page_title: instance.name || instance.external_id
     )
+  end
+
+  defp reader(id) do
+    &Scheduling.list_runs!(id, query: &1, load: [power_actions: :requested_by])
   end
 
   @impl true
@@ -120,14 +138,29 @@ defmodule CloudSchedulerWeb.InstanceLive do
 
       <section class="space-y-2 pt-4">
         <h2 class="text-lg font-bold">History</h2>
-        <p :if={@runs == []} class="text-base-content/70">Nothing yet.</p>
+        <p id="history-kept" class="text-base-content/70">
+          A run is deleted {days_words(@days)} after it ends.
+        </p>
+        <p :if={@runs.items == []}>Nothing yet.</p>
         <ol id="history" class="space-y-3">
-          <li :for={run <- @runs} data-run={run.id} class="border-l-2 border-base-300 pl-4">
+          <li :for={run <- @runs.items} data-run={run.id} class="border-l-2 border-base-300 pl-4">
             <p class="font-bold">
               {origin(run.origin)}: {phrase(run.started_at, assigns)}
             </p>
-            <ul class="text-base-content/80">
-              <li :for={action <- run.power_actions}>
+            <button
+              :if={earlier(run) > 0}
+              id={"whole-#{run.id}"}
+              type="button"
+              phx-click="whole"
+              phx-value-run={run.id}
+              aria-expanded={to_string(run.id in @whole)}
+              aria-controls={"actions-#{run.id}"}
+              class="btn btn-plain my-2"
+            >
+              {whole_words(run, run.id in @whole)}
+            </button>
+            <ul id={"actions-#{run.id}"} class="text-base-content/80">
+              <li :for={action <- shown(run, run.id in @whole)}>
                 {what(action)} {action.new_stop_at && phrase(action.new_stop_at, assigns)} by {who(
                   action
                 )}, {phrase(
@@ -141,15 +174,36 @@ defmodule CloudSchedulerWeb.InstanceLive do
             </p>
           </li>
         </ol>
-        <p :if={length(@runs) == history()} class="text-base-content/70">
-          Only the latest {history()} runs are shown.
-        </p>
+        <button
+          :if={@runs.more?}
+          id="show-older"
+          type="button"
+          phx-click="older"
+          class="btn btn-plain"
+        >
+          Show older runs
+        </button>
       </section>
     </Layouts.app>
     """
   end
 
-  defp history, do: @history
+  defp days_words(1), do: "1 day"
+  defp days_words(n), do: "#{n} days"
+
+  defp earlier(run), do: length(run.power_actions) - @changes
+
+  defp shown(run, true), do: run.power_actions
+  defp shown(run, false), do: Enum.take(run.power_actions, -@changes)
+
+  defp whole_words(_run, true), do: "Show only the latest #{@changes} changes"
+
+  defp whole_words(run, false) do
+    case earlier(run) do
+      1 -> "Show 1 earlier change"
+      n -> "Show #{n} earlier changes"
+    end
+  end
 
   defp phrase(at, assigns), do: Times.phrase(at, assigns.now, assigns.timezone)
 

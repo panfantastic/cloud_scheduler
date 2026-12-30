@@ -14,7 +14,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
   alias CloudScheduler.Inventory.{AccessCheck, AccountSwitch, Checks, CloudAccount}
 
   @unfinished "The check didn't finish. Try again. If this lasts, look in the app's log."
-  @back ", with the schedules and history it had before"
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
   @fields ~w(name account_ref role_arn sts_external_id regions event_queue_name slack_tag_key
@@ -179,10 +178,22 @@ defmodule CloudSchedulerWeb.AccountsLive do
     values.(Inventory.get_account!(account.id)) != values.(account)
   end
 
+  # The history is tidied for an account that is off or removed too.
+  defp back,
+    do:
+      ", with the schedules and history it had before, except runs that ended over #{days()} ago"
+
+  defp days do
+    case Settings.run_history_days() do
+      1 -> "1 day"
+      n -> "#{n} days"
+    end
+  end
+
   defp submit(socket, params) do
     case AshPhoenix.Form.submit(socket.assigns.form, params: params) do
       {:ok, account} ->
-        again = if socket.assigns.form.source.source.action.name == :restore, do: @back, else: ""
+        again = if socket.assigns.form.source.source.action.name == :restore, do: back(), else: ""
 
         socket
         |> put_flash(:info, "#{account.name} is saved#{again}.")
@@ -564,7 +575,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
       >
         The scheduler will do nothing in this account until it is switched on again. {left_on(
           @due_to_stop
-        )} Its schedules and history are kept.
+        )} Its schedules are kept. Runs in its history are deleted {days()} after they end, as always.
       </.confirm_modal>
       <.confirm_modal
         :if={@account}
@@ -574,7 +585,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
         on_confirm={JS.push("remove")}
       >
         The scheduler will do nothing more in this account. {left_on(@due_to_stop)} Its schedules and
-        history come back if you add the same account number again.
+        history come back if you add the same account number again, except runs that ended over {days()} before that.
       </.confirm_modal>
 
       <.form

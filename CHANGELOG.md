@@ -2,6 +2,18 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.21.0 (build 21, 30 December 2026)
+
+- **Metrics for Prometheus and Grafana Alloy.** Set `METRICS_PORT`, such as 9568, and they are
+  at `/metrics` on that port. Without it there are none. Only the server itself can read them,
+  unless `METRICS_LISTEN_IP` says otherwise.
+- They are totals for each account and region: instances that are on, off, locked or kept on,
+  stops that failed or are late, when AWS was last heard, requests to AWS, events, Slack
+  messages, and how fast the app is. No single instance or person is in them.
+- Examples of the configuration for Alloy, and of alerts, such as for a stop that failed or an
+  account that hasn't been heard for 15 minutes. See
+  [the guide](docs/install.md#metrics).
+
 ## 0.20.0 (build 20, 30 December 2026)
 
 - **"Show older" on an instance's history and on the changes in Settings**, 50 at a time, as in

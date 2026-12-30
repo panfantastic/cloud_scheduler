@@ -48,6 +48,13 @@ defmodule CloudScheduler.EventSource do
 
   @doc "Like the callback of the same name, on the source in use."
   def receive_events(queue) do
+    result = try_receive(queue)
+    outcome = if match?({:ok, _events}, result), do: :ok, else: :error
+    CloudScheduler.Metrics.count(:queue_reads_total, [queue.arn, outcome])
+    result
+  end
+
+  defp try_receive(queue) do
     impl().receive_events(queue)
   catch
     # A library that breaks is one more way for a call to fail.

@@ -7,7 +7,7 @@ defmodule CloudScheduler.Accounts.SlackContact do
 
   require Logger
 
-  alias CloudScheduler.{Accounts, Clock}
+  alias CloudScheduler.{Accounts, Clock, Notifier}
   alias CloudScheduler.Accounts.User
 
   @test "This is a test from the instance scheduler. Messages before an instance that you " <>
@@ -80,7 +80,7 @@ defmodule CloudScheduler.Accounts.SlackContact do
 
   # Also in a dry run, because someone asked for it.
   defp test(user) do
-    case notifier().notify({:user, user.email}, @test) do
+    case Notifier.send_message({:user, user.email}, @test) do
       :ok -> nil
       {:error, error} -> trouble("The test wasn't sent.", error)
     end

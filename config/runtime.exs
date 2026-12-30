@@ -26,18 +26,25 @@ whole_number = fn name, value ->
   end
 end
 
+# By default only this machine can connect.
+address = fn name ->
+  value = System.get_env(name, "127.0.0.1")
+
+  case value |> String.to_charlist() |> :inet.parse_strict_address() do
+    {:ok, ip} -> ip
+    _ -> raise "#{name} must be an address such as 127.0.0.1. Got: #{inspect(value)}"
+  end
+end
+
 if config_env() != :test do
-  # By default only this machine can connect.
-  listen_ip = System.get_env("LISTEN_IP", "127.0.0.1")
-
-  ip =
-    case listen_ip |> String.to_charlist() |> :inet.parse_strict_address() do
-      {:ok, ip} -> ip
-      _ -> raise "LISTEN_IP must be an address such as 127.0.0.1. Got: #{inspect(listen_ip)}"
-    end
-
   config :cloud_scheduler, CloudSchedulerWeb.Endpoint,
-    http: [ip: ip, port: whole_number.("PORT", System.get_env("PORT", "4000"))]
+    http: [ip: address.("LISTEN_IP"), port: whole_number.("PORT", System.get_env("PORT", "4000"))]
+
+  # An empty value means no metrics, as a missing one does.
+  if (port = String.trim(System.get_env("METRICS_PORT", ""))) != "" do
+    config :cloud_scheduler,
+      metrics: [ip: address.("METRICS_LISTEN_IP"), port: whole_number.("METRICS_PORT", port)]
+  end
 
   if header = System.get_env("AUTH_EMAIL_HEADER") do
     config :cloud_scheduler, auth_email_header: String.downcase(header)

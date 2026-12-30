@@ -355,6 +355,14 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   - A strip at the top of every page, except the plain text of an error, says that this is a test copy and who one is acting as, with a button for each person. Switching opens the first page, and moves none of the buttons. A link or another website can't do it.
 - Use oauth2-proxy 7.15.2 or later. Earlier versions from 7.5.0 have an [authentication bypass](https://www.rapid7.com/db/vulnerabilities/cve-2026-40575/) when `--reverse-proxy` is combined with skip-auth rules.
 - **`GET /health`** says "ok" and the version, or a 503 if the database can't be read. It needs no sign-in, and only answers a connection from the machine that the app runs on, without a proxy's headers. For anyone else it is a page like any other, and doesn't exist.
+- **`GET /metrics` [P]** has totals for Prometheus, or for anything that reads its text format, such as Grafana Alloy. The rules:
+  - It is off unless `METRICS_PORT` is set. It has an address and port of its own, and nothing else is there. The app's own port doesn't have it.
+  - Nobody signs in there, so whoever can reach it can read it. So it listens on `METRICS_LISTEN_IP`, `127.0.0.1` by default.
+  - There are only totals: nothing about a single instance, and no people. An account is there by its name and its ID, and its own queue by its ARN.
+  - **How things are now** comes from the database at each request, for the accounts that are on: instances by state, how many are locked, kept on, failed to stop or are over a minute late to stop, when each region was last heard, whether it or its queue can't be read, and the app's version, start time, memory, database size and whether it is a dry run.
+  - **What happened** is counted since the app started: starts and stops that are over and how late they were, requests to AWS, reads of the queues, events and how late they were, Slack messages, and how long pages, clicks and database queries took. Everything that can be known beforehand is there from the start, at 0, because an alert can't see a first failure otherwise.
+  - A time is a Unix time and never "since", so that it goes on growing older when the app hangs.
+  - If the database can't be read, the answer is a 503 and not zeros. If the port is taken, the log says so and the app runs without it, because stopping instances matters more.
 - In development only, a configured email stands in for the header. The production build must refuse to start with it set.
 - **[P]** Power actions start in `dry_run`: the app records what it would have done and changes nothing in AWS. Someone must set `POWER_ACTIONS=live`. A dry-run start or stop ends its run with reason `dry_run`. An instance left on then gets a new `external` run once the app notices it, so the log shows a would-be stop about every 3 hours.
 - **Accounts are only for the email addresses in `ACCOUNT_ADMIN_EMAILS`**, compared without regard to case. That covers viewing and editing. If the list is empty, nobody can open them. Changing the list means changing the setting and restarting the app.
@@ -551,6 +559,8 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
 | `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
+| `METRICS_PORT` | None, so there are no metrics |
+| `METRICS_LISTEN_IP` | `127.0.0.1`. The address for the metrics, written as for `LISTEN_IP` |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
 | `TEST_USERS` | None. Only for a test copy. Email addresses that direct admins can act as. While it is set, nobody can sign in through the proxy |
 | `DEFAULT_TIMEZONE` * | `Europe/London` |
@@ -696,6 +706,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S86 the settings | Settings with a mistake that the app would only notice later | They are checked | It says which one is wrong | D |
 | S87 installing | Throwaway machines with Debian 12 and 13 | Someone installs, upgrades, rolls back, backs up and restores, an upgrade breaks or is interrupted, the app crashes, and the machine restarts | It is as in section 10, and no data is lost but what a rollback or restore said | `make test-install` |
 | S88 the history | An instance with many runs, one of them with many changes, and many changes of the settings | Someone asks for older ones, new ones come in, and then the days to keep them pass | Older ones come 50 at a time, and none that is shown goes away. A long run is short until someone asks. Runs that ended too long ago are gone with their actions, an open one never, and changes of the settings stay. Fewer days are never saved without asking | D, U |
+| S89 metrics | The app with and without `METRICS_PORT`, or with a port that is taken | Starts, stops, requests to AWS, events and Slack messages work or fail, and something reads `/metrics` | The totals are right and in Prometheus's format. No single instance or person is in them. Without the port there is nothing, and the app always runs | D, A |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -717,6 +728,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 | Installing | One file for a server, and `make` there | S84 to S87 |
+| Metrics | Totals for Prometheus, on a port of their own | S89 |
 
 ### Replacing an older scheduler
 

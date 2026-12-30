@@ -70,6 +70,41 @@ defmodule CloudScheduler.ReleaseTest do
     assert Release.address_problem({192, 0, 2, 1}, 4000) =~ "LISTEN_IP must be"
   end
 
+  test "S86 the settings: an address for the metrics that the app can't use" do
+    here = {127, 0, 0, 1}
+    assert Release.metrics_problem(nil, 4000) == nil
+    assert Release.metrics_problem([ip: here, port: 4001], 4000) == nil
+    assert Release.metrics_problem([ip: here, port: 4000], 4000) =~ "METRICS_PORT must be another"
+    assert Release.metrics_problem([ip: here, port: 80], 4000) =~ "METRICS_PORT must be from"
+
+    assert Release.metrics_problem([ip: {192, 0, 2, 1}, port: 4001], 4000) =~
+             "METRICS_LISTEN_IP must be"
+  end
+
+  test "S89 metrics: the settings for them" do
+    read = fn env ->
+      for {name, value} <- env, do: System.put_env(name, value)
+      config = Config.Reader.read!("config/runtime.exs", env: :dev)
+      for {name, _value} <- env, do: System.delete_env(name)
+      config[:cloud_scheduler][:metrics]
+    end
+
+    on_exit(fn ->
+      for name <- ["METRICS_PORT", "METRICS_LISTEN_IP"], do: System.delete_env(name)
+    end)
+
+    assert read.([]) == nil
+    assert read.(%{"METRICS_PORT" => " "}) == nil
+    assert read.(%{"METRICS_PORT" => "4001"}) == [ip: {127, 0, 0, 1}, port: 4001]
+
+    assert read.(%{"METRICS_PORT" => "4001", "METRICS_LISTEN_IP" => "::1"}) ==
+             [ip: {0, 0, 0, 0, 0, 0, 0, 1}, port: 4001]
+
+    assert_raise RuntimeError, ~r/METRICS_LISTEN_IP must be/, fn ->
+      read.(%{"METRICS_PORT" => "4001", "METRICS_LISTEN_IP" => "localhost"})
+    end
+  end
+
   test "S86 the settings: a number that isn't one" do
     for name <- ["PORT", "WARN_MINUTES"], value <- ["four", "15m", ""] do
       System.put_env(name, value)

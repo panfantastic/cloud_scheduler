@@ -26,9 +26,23 @@ defmodule CloudScheduler.Notifier do
     end
   end
 
+  alias CloudScheduler.Metrics
+
   @type target :: {:user, email :: String.t()} | {:channel, String.t()}
 
   @callback notify(target(), message :: String.t() | Message.t()) :: :ok | {:error, String.t()}
+
+  @doc "Like the callback `notify/2`, on the one in use: `SlackNotifier`, or a fake in development and tests."
+  @spec send_message(target(), String.t() | Message.t()) :: :ok | {:error, String.t()}
+  def send_message({to, _name} = target, message) do
+    result = Application.fetch_env!(:cloud_scheduler, :notifier).notify(target, message)
+    Metrics.count(:slack_messages_total, [to, if(result == :ok, do: :sent, else: :failed)])
+    result
+  catch
+    kind, reason ->
+      Metrics.count(:slack_messages_total, [to, :failed])
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
 
   @doc "Finds a person by their email or their ID there."
   @callback find(email_or_id :: String.t()) ::

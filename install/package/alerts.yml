@@ -1,0 +1,51 @@
+# Alerts to start from, for Prometheus or Mimir. The first four matter most: each means that
+# an instance may stay on for longer than anyone wants.
+#
+# To check it: promtool check rules alerts.yml
+
+groups:
+  - name: cloud_scheduler
+    rules:
+      # The job is what metrics.alloy calls it. If Prometheus itself reads the port, put your own.
+      - alert: SchedulerDown
+        expr: up{job="prometheus.scrape.cloud_scheduler"} == 0
+        for: 5m
+        annotations:
+          summary: The instance scheduler doesn't answer, so nothing may be stopped on time.
+
+      # This one is still there if Alloy or its whole server is off.
+      - alert: SchedulerMissing
+        expr: absent(cloud_scheduler_build_info)
+        for: 10m
+        annotations:
+          summary: There is nothing from the instance scheduler at all.
+
+      - alert: SchedulerStopFailed
+        expr: cloud_scheduler_instances_stop_failed > 0
+        annotations:
+          summary: "{{ $value }} instances in {{ $labels.account }} ({{ $labels.region }}) are still on, because the scheduler gave up on stopping them."
+
+      - alert: SchedulerStopOverdue
+        expr: cloud_scheduler_instances_stop_overdue > 0
+        for: 5m
+        annotations:
+          summary: "{{ $value }} instances in {{ $labels.account }} ({{ $labels.region }}) should have been stopped by now."
+
+      # Longer than twice "Ask AWS after hearing nothing for" on the Settings page, which is 7
+      # minutes unless someone changed it.
+      - alert: SchedulerCannotReadAWS
+        expr: time() - cloud_scheduler_region_last_heard_timestamp_seconds > 15 * 60
+        for: 2m
+        annotations:
+          summary: "The scheduler hasn't heard from {{ $labels.account }} ({{ $labels.region }}) for over 15 minutes. Its Provider accounts page says why."
+
+      - alert: SchedulerCannotReadQueue
+        expr: cloud_scheduler_queue_error == 1
+        for: 15m
+        annotations:
+          summary: "The scheduler can't read the event queue of {{ $labels.account }} ({{ $labels.region }}). It still asks AWS every few minutes."
+
+      - alert: SchedulerSlackFails
+        expr: sum by (to) (increase(cloud_scheduler_slack_messages_total{outcome="failed"}[1h])) > 0
+        annotations:
+          summary: Some of the scheduler's Slack messages didn't arrive.

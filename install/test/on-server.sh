@@ -140,6 +140,17 @@ it "and leaves it running too" healthy "$V"
 set_to LISTEN_IP 127.0.0.1
 it "restarts" here restart
 
+echo " Metrics"
+METRICS=http://127.0.0.1:9568/metrics
+it "there are none at first" bash -c "! curl -s $METRICS"
+set_to METRICS_PORT 4000
+refuses "METRICS_PORT must be" "they need a port of their own" here restart
+it "and leaves it running" healthy "$V"
+set_to METRICS_PORT 9568
+it "restarts with them" here restart
+it "they are there" bash -c "curl -sSf $METRICS | grep -qF 'cloud_scheduler_build_info{version=\"$V\"} 1'"
+it "check doesn't mind that the port is in use, by the app itself" here check
+
 echo " Backup"
 it "makes a backup while it runs" here backup
 MANUAL=$(ls $BACKUPS)

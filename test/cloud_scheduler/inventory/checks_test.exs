@@ -21,6 +21,10 @@ defmodule CloudScheduler.Inventory.ChecksTest do
   defp renewed, do: for(call <- FakeProvider.calls(:renew_credentials), do: call.account_ref)
 
   setup do
+    # It lives as long as the app, so an earlier test can have left something in it.
+    :ok = Supervisor.terminate_child(CloudScheduler.Supervisor, Checks)
+    {:ok, _pid} = Supervisor.restart_child(CloudScheduler.Supervisor, Checks)
+
     main = account(regions: ["eu-west-1", "eu-west-2"])
     other = account(name: "Other", account_ref: "222222222222")
     Tick.start()

@@ -1,0 +1,20 @@
+// For Grafana Alloy on the same server: reads the scheduler's totals once a minute. Set
+// METRICS_PORT=9568 in /etc/cloud_scheduler.env first.
+//
+// If your configuration already has a prometheus.remote_write, leave out the one here and
+// put the name of yours in forward_to.
+//
+// To check it: alloy validate /etc/alloy/config.alloy
+
+prometheus.scrape "cloud_scheduler" {
+	targets         = [{"__address__" = "127.0.0.1:9568"}]
+	scrape_interval = "1m"
+	forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+	endpoint {
+		// Where your Prometheus or Mimir takes metrics.
+		url = "https://prometheus.example.com/api/v1/write"
+	}
+}

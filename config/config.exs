@@ -36,6 +36,7 @@ config :cloud_scheduler,
   event_queue_arns: [],
   event_log_days: 30,
   run_history_days: 30,
+  metrics: nil,
   # Only changed on the Settings page. Nil means as CloudScheduler.Inventory.ListLayout has it.
   list_layout: nil,
   quiet_poll_minutes: 7,

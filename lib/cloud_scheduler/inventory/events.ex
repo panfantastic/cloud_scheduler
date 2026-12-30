@@ -6,7 +6,7 @@ defmodule CloudScheduler.Inventory.Events do
 
   require Logger
 
-  alias CloudScheduler.{Clock, EventSource, Inventory, Provider}
+  alias CloudScheduler.{Clock, EventSource, Inventory, Metrics, Provider}
   alias CloudScheduler.Inventory.{EventLog, Observer}
   alias CloudScheduler.Operations.Delivery
 
@@ -36,6 +36,7 @@ defmodule CloudScheduler.Inventory.Events do
           "It can't be about a real instance, so it is not tried again."
       )
 
+      Metrics.count(:events_total, [queue.account && queue.account.account_ref, :dropped])
       EventSource.delete_event(queue, event)
   end
 
@@ -50,8 +51,13 @@ defmodule CloudScheduler.Inventory.Events do
     if outcome == :read and deleted == :ok,
       do: Inventory.record_event!(account.id, event.region, Clock.now())
 
+    {outcome, note} = with_delete({outcome, note}, deleted)
+    Metrics.count(:events_total, [account && account.account_ref, outcome])
+
+    if outcome == :read and event.at,
+      do: Metrics.took(:event_delay_seconds, nil, DateTime.diff(Clock.now(), event.at))
+
     if account do
-      {outcome, note} = with_delete({outcome, note}, deleted)
       EventLog.record(account, event, outcome, note)
       Inventory.broadcast_change()
     end

@@ -9,7 +9,7 @@ defmodule CloudScheduler.Inventory.Poller do
 
   require Logger
 
-  alias CloudScheduler.{Clock, Inventory, Provider, Repo, Settings}
+  alias CloudScheduler.{Clock, Inventory, Metrics, Provider, Repo, Settings}
   alias CloudScheduler.Inventory.Observer
 
   @concurrency 8
@@ -94,8 +94,13 @@ defmodule CloudScheduler.Inventory.Poller do
   defp save(account, region, failure, read_at) do
     error =
       case failure do
-        {:ok, {:error, error}} -> to_string(error)
-        {:exit, _timeout} -> "AWS took too long to answer. The app keeps trying."
+        {:ok, {:error, error}} ->
+          to_string(error)
+
+        {:exit, _timeout} ->
+          # It was cut off before it could be counted.
+          Metrics.count(:aws_requests_total, [account.account_ref, :list_instances, :error])
+          "AWS took too long to answer. The app keeps trying."
       end
 
     Logger.warning("Can't read #{account.name} #{region}: #{error}")

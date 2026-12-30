@@ -4,7 +4,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   is called inside a transaction, and none of them calls the cloud.
   """
 
-  alias CloudScheduler.{Accounts, Clock, Inventory, Operations, Scheduling, Settings}
+  alias CloudScheduler.{Accounts, Clock, Inventory, Metrics, Operations, Scheduling, Settings}
   alias CloudScheduler.Accounts.User
   alias CloudScheduler.Scheduling.Lock
 
@@ -210,7 +210,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
   @doc "Gives up on a start or stop, and shows why on the instance."
   def give_up(action, run, instance, error, now) do
-    close([action], :failed, error)
+    close([action], :failed, error, :failed)
     Inventory.set_power_error!(instance, error, now)
 
     case action.action do
@@ -255,10 +255,20 @@ defmodule CloudScheduler.Scheduling.Transitions do
   # Always read afresh: they change during a transaction.
   defp actions(run), do: Ash.load!(run, :power_actions).power_actions
 
-  defp close(actions, status, error) do
+  # One that has failed because of something else is counted as cancelled.
+  defp close(actions, status, error, outcome \\ nil) do
     for action <- actions do
+      # Once is enough: a stop that failed is closed again when the instance is off after all.
+      if Metrics.on?() and action.status in [:pending, :sent],
+        do: count(action, outcome || if(status == :failed, do: :cancelled, else: status))
+
       Operations.update_action!(action, %{status: status, error: error, next_attempt_at: nil})
     end
+  end
+
+  defp count(action, outcome) do
+    %{run: %{instance: %{account: account}}} = Ash.load!(action, run: [instance: :account])
+    Metrics.count(:actions_total, [account.account_ref, action.action, outcome])
   end
 
   defp request(run, action, now, user) do

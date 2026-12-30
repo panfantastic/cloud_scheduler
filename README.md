@@ -103,6 +103,8 @@ cd assets && npx playwright install-deps chromium-headless-shell
 | `API_LOCAL_ADDR_RANGES` | Networks that can connect straight to the app as admins, with commas between. None by default |
 | `TEST_USERS` | Only for [a test copy](docs/test-account.md#try-it-as-several-people). Email addresses, with commas between, that people in `API_LOCAL_ADDR_RANGES` can act as. While it is set, nobody can sign in through oauth2-proxy |
 | `PORT` | Default 4000 |
+| `METRICS_PORT` | None by default. Set one, such as 9568, for [totals that Prometheus or Grafana Alloy can read](docs/install.md#metrics) at `/metrics` there |
+| `METRICS_LISTEN_IP` | Default `127.0.0.1`. Nobody signs in to read the metrics, so think before you change it |
 | `MANAGED_TAG_KEY` | Default `InstanceScheduler`. Must match the tag exactly |
 | `MANAGED_TAG_VALUES` | Default `true,t,yes,y,on,1`. Case doesn't matter. With any other value, or none, the app leaves the instance alone |
 | `EVENT_QUEUE_ARNS` | Only for [one central queue](docs/live-check.md#one-queue-for-every-account). The ARNs of SQS queues, with commas between. An account's own queue is set on the Provider accounts page |

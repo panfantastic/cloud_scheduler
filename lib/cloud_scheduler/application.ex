@@ -8,25 +8,31 @@ defmodule CloudScheduler.Application do
     CloudScheduler.Settings.validate!()
     CloudScheduler.Settings.warn()
 
-    children =
-      [
-        CloudSchedulerWeb.Telemetry,
-        CloudScheduler.Repo,
-        {Ecto.Migrator,
-         repos: Application.fetch_env!(:cloud_scheduler, :ecto_repos), skip: skip_migrations?()},
-        CloudScheduler.Configuration,
-        {Phoenix.PubSub, name: CloudScheduler.PubSub},
-        {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
-        # Each queue holds a connection to its region open, and by default there are 50.
-        {Finch, name: CloudScheduler.Finch, pools: %{default: [size: 200]}},
-        CloudScheduler.AWS.Session,
-        CloudScheduler.Inventory.Checks
-      ] ++
-        demo() ++
-        background() ++
-        [CloudSchedulerWeb.Endpoint]
-
+    children = children(CloudScheduler.Settings.metrics())
     Supervisor.start_link(children, strategy: :one_for_one, name: CloudScheduler.Supervisor)
+  end
+
+  # The metrics' port is last, so that a mistake in it can't take the one that the pages need.
+  @doc false
+  def children(metrics) do
+    [
+      CloudSchedulerWeb.Telemetry,
+      CloudScheduler.Repo,
+      {Ecto.Migrator,
+       repos: Application.fetch_env!(:cloud_scheduler, :ecto_repos), skip: skip_migrations?()},
+      CloudScheduler.Configuration,
+      {Phoenix.PubSub, name: CloudScheduler.PubSub},
+      {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
+      # Each queue holds a connection to its region open, and by default there are 50.
+      {Finch, name: CloudScheduler.Finch, pools: %{default: [size: 200]}},
+      CloudScheduler.AWS.Session,
+      CloudScheduler.Inventory.Checks
+    ] ++
+      demo() ++
+      if(metrics, do: [CloudScheduler.Metrics], else: []) ++
+      background() ++
+      [CloudSchedulerWeb.Endpoint] ++
+      if(metrics, do: [{CloudSchedulerWeb.MetricsServer, metrics}], else: [])
   end
 
   @impl true

@@ -28,7 +28,7 @@ and leaves two files in `tmp/release`: the release, and its checksum. Copy both 
 server:
 
 ```
-scp tmp/release/cloud_scheduler-0.19.0-debian-amd64.tar.gz* you@server:
+scp tmp/release/cloud_scheduler-0.21.0-debian-amd64.tar.gz* you@server:
 ```
 
 ## 2. Install it
@@ -37,9 +37,9 @@ On the server:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.19.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.19.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.19.0-debian-amd64
+sha256sum --check cloud_scheduler-0.21.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.21.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.21.0-debian-amd64
 sudo make install
 ```
 
@@ -126,6 +126,54 @@ remove them:
 
 A program on the server can also ask `http://127.0.0.1:4000/health`. It answers `ok` and the
 version, and only to the server itself.
+
+## Metrics
+
+The scheduler can give totals to Prometheus, or to anything that reads its format, such as
+[Grafana Alloy](https://grafana.com/docs/alloy/latest/). They are off until you choose a port
+in `/etc/cloud_scheduler.env`:
+
+```
+METRICS_PORT=9568
+```
+
+If your settings file is from before version 0.21.0, add that line yourself. Then
+`sudo make restart`, and look at them on the server:
+
+```
+curl http://127.0.0.1:9568/metrics
+```
+
+Two examples are in `/opt/cloud_scheduler/current`:
+
+- **`metrics.alloy`** has what to add to `/etc/alloy/config.alloy`. Change the address that it
+  sends to, or use the `prometheus.remote_write` that you have already.
+- **`alerts.yml`** has alerts for Prometheus or Mimir.
+
+**Nobody signs in to read the metrics.** They have no instances and no people in them, but they
+do have the names and IDs of your AWS accounts. Only this server can read them unless you
+change it. If Alloy runs on another machine, set `METRICS_LISTEN_IP` to this server's address
+and let only that machine reach the port. It isn't encrypted.
+
+These are the ones to watch. Every name starts with `cloud_scheduler_`:
+
+| Metric | |
+|---|---|
+| `instances_stop_failed` | Instances that are still on because the scheduler gave up on stopping them. It should be 0 |
+| `instances_stop_overdue` | Instances that are still on over a minute after their stop was due or asked for, while the scheduler is still trying. It should be 0 |
+| `region_last_heard_timestamp_seconds` | When AWS last told it about a region. `time()` minus this is normally below the time in Settings for asking AWS after hearing nothing, which is 7 minutes |
+| `region_error`, `queue_error` | 1 while a region, or its event queue, can't be read |
+| `instances` | How many instances there are, by `state`. Also `instances_locked` and `instances_kept_on` |
+| `actions_total` | Starts and stops that are over, by `action` and `outcome` |
+| `action_delay_seconds` | How long after it was due AWS accepted a start or stop |
+| `aws_requests_total`, `queue_reads_total` | Requests to AWS, by `outcome` |
+| `events_total`, `event_delay_seconds` | Events from AWS, and how long they took to arrive |
+| `slack_messages_total` | Messages to a channel or a person, by `outcome` |
+| `http_request_duration_seconds`, `live_event_duration_seconds`, `database_query_duration_seconds` | How long pages, clicks and the database take |
+| `build_info`, `power_actions_live`, `start_time_seconds`, `memory_bytes`, `database_bytes` | The scheduler itself. `power_actions_live` is 0 in a dry run |
+
+Those that end in `_total` count from when the scheduler started, so use `increase()` or
+`rate()`. An account that is switched off has no instances or regions there.
 
 ## Upgrade
 

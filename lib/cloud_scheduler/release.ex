@@ -45,15 +45,26 @@ defmodule CloudScheduler.Release do
 
   defp address_problem do
     http = @app |> Application.fetch_env!(CloudSchedulerWeb.Endpoint) |> Keyword.fetch!(:http)
-    address_problem(http[:ip], http[:port])
+
+    address_problem(http[:ip], http[:port]) ||
+      metrics_problem(Application.fetch_env!(@app, :metrics), http[:port])
   end
 
   @doc false
-  def address_problem(ip, port) do
+  def metrics_problem(nil, _app_port), do: nil
+
+  def metrics_problem(address, app_port) do
+    if address[:port] == app_port,
+      do: "METRICS_PORT must be another one than PORT. Got: #{app_port} for both",
+      else: address_problem(address[:ip], address[:port], "METRICS_")
+  end
+
+  @doc false
+  def address_problem(ip, port, prefix \\ "") do
     # Any port, because the app itself can have its own at the moment.
     case :gen_tcp.listen(0, ip: ip) do
       _ when port not in 1024..65_535 ->
-        "PORT must be from 1024 to 65535, because the app has no special rights. Got: #{port}"
+        "#{prefix}PORT must be from 1024 to 65535, because the app has no special rights. Got: #{port}"
 
       {:ok, socket} ->
         :gen_tcp.close(socket)
@@ -61,7 +72,7 @@ defmodule CloudScheduler.Release do
         nil
 
       {:error, _reason} ->
-        "LISTEN_IP must be an address of this machine, or 0.0.0.0 for all of them. " <>
+        "#{prefix}LISTEN_IP must be an address of this machine, or 0.0.0.0 for all of them. " <>
           "Got: #{:inet.ntoa(ip)}"
     end
   end

@@ -42,6 +42,9 @@ defmodule CloudScheduler.Settings do
   @doc "For how many days a run stays in its instance's history after it ended."
   def run_history_days, do: fetch!(:run_history_days)
 
+  @doc "The address and port of the metrics, or nil if nobody wants them."
+  def metrics, do: fetch!(:metrics)
+
   @doc "How the instances list is arranged. Only the Settings page changes it."
   def list_layout, do: fetch!(:list_layout) || %ListLayout{}
 

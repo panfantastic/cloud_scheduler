@@ -10,7 +10,7 @@ defmodule CloudScheduler.Operations.Delivery do
 
   require Logger
 
-  alias CloudScheduler.{Batch, Clock, Inventory, Operations, Provider, Repo, Settings}
+  alias CloudScheduler.{Batch, Clock, Inventory, Metrics, Operations, Provider, Repo, Settings}
   alias CloudScheduler.Inventory.Observer
   alias CloudScheduler.Scheduling.Transitions
 
@@ -138,15 +138,33 @@ defmodule CloudScheduler.Operations.Delivery do
 
     Repo.transact(fn ->
       action = load(id)
-
       # An event can have confirmed it already.
-      if open?(action) do
-        {:ok, Operations.update_action!(action, outcome(result))}
-      else
-        {:ok, action}
-      end
+      if open?(action), do: Operations.update_action!(action, outcome(result))
+      {:ok, action}
     end)
+    |> note_delay(result)
   end
+
+  # Only the first time that AWS accepts it. It is sent again if nothing happens.
+  defp note_delay({:ok, %{status: status, attempts: attempts, run: run} = action}, :ok)
+       when status == :pending or attempts == 1 do
+    due =
+      case action do
+        %{source: :cron, action: :start} ->
+          run.started_at
+
+        # Someone can have taken the stop time away just now.
+        %{source: :cron, action: :stop} when run.stop_at != nil ->
+          Enum.max([run.stop_at, run.came_on_at || run.stop_at], DateTime)
+
+        _asked_for ->
+          action.requested_at
+      end
+
+    Metrics.took(:action_delay_seconds, action.action, DateTime.diff(Clock.now(), due))
+  end
+
+  defp note_delay(_action, _result), do: :ok
 
   defp outcome(:ok), do: %{status: :sent, error: nil}
   defp outcome(error), do: %{error: message(error)}

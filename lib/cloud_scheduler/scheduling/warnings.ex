@@ -12,6 +12,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   alias CloudScheduler.Accounts.{DirectAdmin, User}
   alias CloudScheduler.{Inventory, Repo, Scheduling, Settings}
+  alias CloudScheduler.{Metrics, Notifier}
   alias CloudScheduler.Notifier.Message
   alias CloudScheduler.Scheduling.StopAlert
 
@@ -113,7 +114,9 @@ defmodule CloudScheduler.Scheduling.Warnings do
   defp failed({run, :channel}, error), do: record(run, %{warn_error: error})
   defp failed({run, :holder}, error), do: record_holder(run, %{dm_error: error})
 
-  defp too_slow(run, alert) do
+  defp too_slow(run, {_run, whom} = alert) do
+    # It was cut off before it could be counted.
+    Metrics.count(:slack_messages_total, [if(whom == :holder, do: :user, else: whom), :failed])
     error = "Slack didn't answer in time"
     Logger.warning("Can't warn about #{run.instance.external_id}: #{error}")
     failed(alert, error)
@@ -163,10 +166,8 @@ defmodule CloudScheduler.Scheduling.Warnings do
     do: {:error, "There is no Slack channel for this instance"}
 
   defp first_that_works(targets, message) do
-    notifier = Application.fetch_env!(:cloud_scheduler, :notifier)
-
     Enum.reduce_while(targets, nil, fn {_kind, name} = target, _error ->
-      case notifier.notify(target, message) do
+      case Notifier.send_message(target, message) do
         :ok ->
           {:halt, :ok}
 

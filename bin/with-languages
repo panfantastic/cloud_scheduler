@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs a command with the Erlang, Elixir and Node.js of .tool-versions: the ones that are
+# found anyway if they match, or else the ones that "make setup" got with mise.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+
+if ! "$here/check-languages" >/dev/null 2>&1; then
+  mise=$(command -v mise || echo "$HOME/.local/bin/mise")
+  # It would quietly install what is missing, and maybe compile it. "make setup" does that.
+  export MISE_EXEC_AUTO_INSTALL=false
+  [ ! -x "$mise" ] || exec "$mise" exec -- "$@"
+fi
+exec "$@"

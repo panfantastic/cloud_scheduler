@@ -1,14 +1,16 @@
 #!/bin/sh
 # Installs the system packages listed in requirements.yml, on Ubuntu or Debian.
 #
-#   bin/install-requirements run|develop|release [--dry-run]
+#   bin/install-requirements run|develop|release [--dry-run | --missing | --only-missing]
 #
-# apt shows what it will add and asks first. With --dry-run nothing is installed.
+# apt shows what it will add and asks first. With --dry-run nothing is installed, and
+# --missing only prints the names of those that aren't here. "make setup" has asked already,
+# so it uses --only-missing: that installs only those, and doesn't ask.
 set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "Usage: bin/install-requirements run|develop|release [--dry-run]" >&2
+  echo "Usage: bin/install-requirements run|develop|release [--dry-run | --missing | --only-missing]" >&2
   exit 2
 }
 
@@ -20,8 +22,7 @@ case "${1:-}" in
 esac
 
 case "${2:-}" in
-  "") dry_run="" ;;
-  --dry-run) dry_run=1 ;;
+  "" | --dry-run | --missing | --only-missing) mode=${2:-} ;;
   *) usage ;;
 esac
 
@@ -39,17 +40,34 @@ for group in $groups; do
   packages="$packages $names"
 done
 
+yes=""
+case "$mode" in
+--missing | --only-missing)
+  yes=--yes
+  missing=""
+  for package in $packages; do
+    dpkg-query --show --showformat='${db:Status-Status}\n' "$package" 2>/dev/null |
+      grep -qx installed || missing="$missing$package "
+  done
+  packages=$missing
+  ;;
+esac
+if [ "$mode" = --missing ]; then
+  echo "$packages"
+  exit 0
+fi
+
 # $packages is a list, so it has no quotes.
 # shellcheck disable=SC2086
-if [ -n "$dry_run" ]; then
+if [ "$mode" = --dry-run ]; then
   apt-get install --simulate --no-install-recommends $packages
 else
   sudo=""
   [ "$(id -u)" = 0 ] || sudo="sudo"
   $sudo apt-get update
-  $sudo apt-get install --no-install-recommends $packages
+  $sudo apt-get install $yes --no-install-recommends $packages
 fi
 
-[ "$1" != run ] || exit 0
+{ [ "$1" != run ] && [ -z "$yes" ]; } || exit 0
 
 exec bin/check-languages

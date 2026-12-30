@@ -2,6 +2,13 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.23.0 (build 23, 30 December 2026)
+
+- **`make setup` installs everything that a release or work on the app needs**: system packages,
+  Podman, the right Erlang, Elixir and Node.js, the libraries, and the browser for the tests. It
+  says what is missing, and asks once first. Nobody has to install mise by hand any more.
+- `make release` finds those languages by itself, without a change to your shell.
+
 ## 0.22.0 (build 22, 30 December 2026)
 
 - **GitHub can make the releases.** Push a tag such as `v0.22.0`, and it runs every check and

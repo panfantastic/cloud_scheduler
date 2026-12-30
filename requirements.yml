@@ -1,10 +1,11 @@
 # The system packages that the app needs, and why. To install them on Ubuntu or Debian:
 #
+#   make setup                         # everything here and the rest, to change the app
 #   bin/install-requirements run       # on a machine that only runs a built release
 #   bin/install-requirements develop   # to change or test the app
 #   bin/install-requirements release   # to do that, and make releases
 #
-# Erlang, Elixir and Node.js are in .tool-versions, and `mix setup` gets the libraries.
+# Erlang, Elixir and Node.js are in .tool-versions.
 # The script reads this file line by line, so keep to this layout.
 
 run:

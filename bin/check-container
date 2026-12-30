@@ -1,0 +1,26 @@
+#!/bin/sh
+# Says why neither Podman nor Docker can build the release here, if that is so. It ends with 1
+# if "make setup" can help, and with 2 if somebody has to look at it.
+set -u
+
+tool=${CONTAINER:-$(command -v podman || command -v docker)}
+if ! command -v "${tool:-none}" >/dev/null; then
+  echo "  ${CONTAINER:-Podman or Docker} isn't here"
+  exit 1
+fi
+
+if [ "$(basename "$tool")" = podman ] && [ "$(id -u)" != 0 ]; then
+  # As an ordinary user, Podman needs more. Before version 5, slirp4netns did pasta's work.
+  network=pasta
+  podman --version 2>/dev/null | grep -q " [34]\." && network=slirp4netns
+  { command -v newuidmap && command -v $network; } >/dev/null || {
+    echo "  Podman can't work without root yet"
+    exit 1
+  }
+fi
+
+error=$("$tool" info 2>&1 >/dev/null) || {
+  echo "  $(basename "$tool") is here, but it doesn't work. It said:"
+  echo "$error" | tail -n 3 | sed 's/^/    /'
+  exit 2
+}

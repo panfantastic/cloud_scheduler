@@ -1,0 +1,27 @@
+#!/bin/sh
+# Says what the browser tests miss, if anything: Playwright, its browser, or system packages.
+set -u
+cd "$(dirname "$0")/../assets" || exit
+
+wanted=$(sed -n 's/.*"playwright": "\([0-9.]*\)".*/\1/p' package.json)
+found=$(sed -n 's/.*"version": "\([0-9.]*\)".*/\1/p' node_modules/playwright/package.json 2>/dev/null)
+if [ "$found" != "$wanted" ]; then
+  echo "  Playwright $wanted, which runs the browser tests, isn't here"
+  exit 1
+fi
+
+error=$(node -e '
+  require("playwright").chromium.launch().then((browser) => browser.close(), (error) => {
+    console.log(error.message)
+    process.exit(1)
+  })' 2>&1) && exit 0
+
+case "$error" in
+*"Executable doesn't exist"*) echo "  The browser for the tests isn't here" ;;
+*)
+  echo "  The browser for the tests doesn't start, probably because system packages are missing."
+  echo "  It said:"
+  echo "$error" | grep -v '^ *$' | head -n 12 | sed 's/^/    /'
+  ;;
+esac
+exit 1

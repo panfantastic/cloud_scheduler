@@ -40,25 +40,20 @@ trust it with anything that matters.
 
 You don't need AWS or Slack for this. It runs on made-up instances.
 
-1. On Ubuntu or Debian, install the system packages. [`requirements.yml`](requirements.yml)
-   lists them, and says why each is there. The script also says which languages are missing,
-   which step 2 adds:
+On Debian 12 or later, or Ubuntu 24.04 or later, with `git` and `make`:
 
-   ```
-   bin/install-requirements develop
-   ```
+```
+make setup
+bin/with-languages mix phx.server
+```
 
-2. Install Erlang, Elixir and Node.js in the versions that `.tool-versions` lists.
-   [mise](https://mise.jdx.dev) does it with `mise install`. On Ubuntu 26.04, set
-   `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` first. Otherwise it compiles Erlang, which
-   takes long and needs a C compiler. [Activate mise](https://mise.jdx.dev/getting-started.html)
-   in your shell too, or it installs them and nothing finds them.
-3. Get the libraries, create the database and start the app:
+`make setup` says what is missing, and asks before it installs that: the system packages in
+[`requirements.yml`](requirements.yml), the Erlang, Elixir and Node.js in `.tool-versions`, the
+libraries, a database, and the browser for the tests. `bin/with-languages` finds those
+languages. You don't need it if `mix` is already the right one, or if you
+[activate mise](https://mise.jdx.dev/getting-started.html) in your shell.
 
-   ```
-   mix setup
-   mix phx.server
-   ```
+On another system, install those languages and packages yourself, and run `mix setup`.
 
 Open <http://localhost:4000>. You are signed in as `dev@localhost`. To be someone
 else, set `DEV_USER_EMAIL`. Set it to an empty value to see what a request without an
@@ -79,12 +74,7 @@ log say which address the app saw. Other variables from the table below work the
 Development runs on a made-up cloud (`dev/demo.ex`) and never touches AWS
 or Slack. Warnings show in the log.
 
-`mix check` runs every check and test. Its browser tests need some more system packages.
-Playwright, which runs them, can install those after `mix setup`:
-
-```
-cd assets && npx playwright install-deps chromium-headless-shell
-```
+`mix check` runs every check and test.
 
 ## Production settings
 

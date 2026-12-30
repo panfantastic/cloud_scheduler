@@ -1,0 +1,149 @@
+#!/bin/sh
+# Gets this machine ready to work on the app and to make releases. "make setup" runs it.
+#
+# It says what it will install and asks once. With YES=1 it doesn't ask. What is here already
+# is left alone, so it can be run again at any time.
+set -eu
+cd "$(dirname "$0")/.."
+
+# Newer ones are at https://github.com/jdx/mise/releases, with their checksums.
+mise_version=2026.12.22
+mise_x64=6fccfeffe5fc872215209080c227cd2fd7705eb6d586fec0b4508f8fe06ce0ed
+mise_arm64=bd96a50b5d339bd5e95792fb179036ac97fcd42ae2dbe751ca84bfd8a614aa41
+
+die() {
+  printf '%s\n' "$@" >&2
+  exit 1
+}
+
+[ "$(id -u)" != 0 ] || [ -z "${SUDO_USER:-}" ] || [ "$(stat -c %u .)" = 0 ] ||
+  die "Run this without sudo, or everything ends up with root. It uses sudo itself where it has to."
+
+## What is missing
+
+# With a Docker that works, nobody needs Podman to make a release.
+group=release
+if [ "${CONTAINER:-docker}" = docker ] && ! command -v podman >/dev/null &&
+  docker info >/dev/null 2>&1; then group=develop; fi
+
+apt=""
+packages=""
+if command -v apt-get >/dev/null; then
+  apt=1
+  packages=$(bin/install-requirements "$group" --missing)
+fi
+
+languages=""
+bin/with-languages bin/check-languages >/dev/null 2>&1 || languages=1
+mise=$(command -v mise || echo "$HOME/.local/bin/mise")
+get_mise=""
+build=""
+if [ -n "$languages" ]; then
+  if [ ! -x "$mise" ]; then
+    case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) get_mise=linux-x64 sum=$mise_x64 ;;
+    Linux-aarch64) get_mise=linux-arm64 sum=$mise_arm64 ;;
+    *) die "On this kind of machine, first install mise yourself: https://mise.jdx.dev" ;;
+    esac
+  fi
+
+  # There are builds of Erlang for Ubuntu, which work on the Debian of the same time or later.
+  # shellcheck source=/dev/null
+  codename=$(. /etc/os-release 2>/dev/null &&
+    echo "${UBUNTU_CODENAME:-${DEBIAN_CODENAME:-${VERSION_CODENAME:-}}}") || codename=""
+  case "$codename" in
+  jammy | bookworm) build=ubuntu-22.04 ;;
+  noble | trixie) build=ubuntu-24.04 ;;
+  resolute) build=ubuntu-26.04 ;;
+  esac
+fi
+
+browser=""
+bin/with-languages bin/check-browser >/dev/null 2>&1 || browser=1
+
+## Asking
+
+[ -n "$apt" ] || echo "Without apt, this can't install what requirements.yml lists. Do that yourself if it isn't here."
+
+if [ -n "$packages$languages$browser" ]; then
+  echo "This is missing, and will be installed:"
+  if [ -n "$packages" ]; then
+    echo "- System packages, with sudo:"
+    echo "$packages" | fold -s -w 80 | sed 's/^/    /'
+  fi
+  if [ -n "$languages" ]; then
+    echo "- $(awk '{ sub(/-otp-.*/, "", $2); printf "%s%s %s", sep, $1, $2; sep = ", " }' .tool-versions),"
+    echo "  in your home folder, with mise"
+    [ -z "$get_mise" ] || echo "- mise $mise_version itself, as $mise"
+    [ -n "$build" ] || {
+      echo "  Erlang isn't ready-made for this system, so mise may compile it. That takes long,"
+      echo "  and needs a C compiler and the header files of ncurses and OpenSSL"
+    }
+  fi
+  if [ -n "$browser" ]; then
+    echo "- Playwright in this folder, and its browser for the tests in your home folder"
+    [ -z "$apt" ] || echo "  The system packages that it needs come with sudo, if it doesn't start without them"
+  fi
+  echo "Mix and npm also get the app's libraries, and keep copies in your home folder."
+  echo
+
+  [ -z "$packages" ] || [ "$(id -u)" = 0 ] || command -v sudo >/dev/null ||
+    die "There is no sudo here. As root, run this first, and then make setup again:" \
+      "  apt-get update && apt-get install --no-install-recommends $packages"
+
+  case "${YES:-}" in
+  1 | y | yes | true) ;;
+  *)
+    printf 'Go ahead? [y/N] '
+    read -r answer || [ -n "$answer" ] ||
+      die "" "Nobody can answer here. To go ahead without asking: make setup YES=1"
+    case "$answer" in
+    y | Y | yes | Yes) ;;
+    *) die "Nothing was changed." ;;
+    esac
+    ;;
+  esac
+fi
+
+## Installing
+
+[ -z "$packages" ] || bin/install-requirements "$group" --only-missing
+
+if [ -n "$get_mise" ]; then
+  mkdir -p "$(dirname "$mise")"
+  trap 'rm -f "$mise.new"' EXIT
+  curl -fsSL -o "$mise.new" \
+    "https://github.com/jdx/mise/releases/download/v$mise_version/mise-v$mise_version-$get_mise"
+  echo "$sum  $mise.new" | sha256sum --check --quiet ||
+    die "The download of mise isn't what it should be, so it wasn't used. Try again."
+  chmod +x "$mise.new"
+  mv "$mise.new" "$mise"
+fi
+
+if [ -n "$languages" ]; then
+  [ -z "$build" ] || export MISE_ERLANG_PRECOMPILED_OS="$build"
+  "$mise" install --yes erlang elixir node
+  bin/with-languages bin/check-languages
+fi
+
+echo "The app's libraries and its database:"
+bin/with-languages mix local.hex --force --if-missing
+bin/with-languages mix local.rebar --force --if-missing
+bin/with-languages mix setup
+
+if ! bin/with-languages bin/check-browser >/dev/null; then
+  [ -z "$apt" ] ||
+    (cd assets && ../bin/with-languages npx playwright install-deps chromium-headless-shell)
+  bin/with-languages bin/check-browser
+fi
+
+echo
+if ! bin/check-container; then
+  echo "The rest is here, so you can work on the app, but not make a release yet."
+  exit 1
+fi
+echo "Everything is here. To make a release: make release"
+if ! bin/check-languages >/dev/null 2>&1; then
+  echo "To use mix yourself, put bin/with-languages before it, such as: bin/with-languages mix phx.server"
+  echo "Or activate mise in your shell: https://mise.jdx.dev/getting-started.html"
+fi

@@ -25,8 +25,8 @@ Put the new version in `mix.exs` and at the top of `CHANGELOG.md`, and commit an
 Then push a tag with the same version:
 
 ```
-git tag v0.22.0
-git push origin v0.22.0
+git tag v0.23.0
+git push origin v0.23.0
 ```
 
 The [Release workflow](../.github/workflows/release.yml) runs every check and test, builds the
@@ -43,26 +43,22 @@ public repository there is also proof of where the file was made, which you can 
 [GitHub's command line](https://cli.github.com):
 
 ```
-gh attestation verify cloud_scheduler-0.22.0-debian-amd64.tar.gz --repo <owner>/<repository>
+gh attestation verify cloud_scheduler-0.23.0-debian-amd64.tar.gz --repo <owner>/<repository>
 ```
 
 ### On your own machine
 
-In a clone of this project, on Debian or Ubuntu, once:
+On Debian 12 or later, or Ubuntu 24.04 or later, with `git` and `make`. In a clone of this project, once:
 
 ```
-bin/install-requirements release
-mise install
-mix setup
-(cd assets && npx playwright install-deps chromium-headless-shell)
+make setup
 ```
 
-The first installs system packages, and says which languages are missing.
-[mise](https://mise.jdx.dev) installs those, in the versions that `.tool-versions` lists. On
-Ubuntu 26.04, set `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` before it, or it compiles Erlang,
-which takes long and needs a C compiler. If the languages aren't found afterwards,
-[activate mise](https://mise.jdx.dev/getting-started.html) in your shell. The last two get
-the libraries, and the browser that the tests use.
+It lists what is missing, and asks once before it installs that: system packages, Podman if
+there is no Docker that works, the Erlang, Elixir and Node.js that `.tool-versions` lists, the app's
+libraries, and the browser that the tests use. Only the system packages need `sudo`. The
+languages come with [mise](https://mise.jdx.dev), which it gets too if you don't have it. It
+changes nothing in your shell. Run it again after an update of the project.
 
 Then, with everything committed:
 
@@ -71,15 +67,15 @@ make release
 ```
 
 That first says what is missing, if anything is. Then it runs every check and test, builds the
-release with Podman or Docker, and leaves two files in `tmp/release`: the release, and its
-checksum. `make package` only builds it, and needs nothing but Podman or Docker.
+release, and leaves two files in `tmp/release`: the release, and its checksum. `make package`
+only builds it, and needs nothing but Podman or Docker.
 
 ### Copy it
 
 Copy both files to the server:
 
 ```
-scp cloud_scheduler-0.22.0-debian-amd64.tar.gz* you@server:
+scp cloud_scheduler-0.23.0-debian-amd64.tar.gz* you@server:
 ```
 
 ## 2. Install it
@@ -88,9 +84,9 @@ On the server:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.22.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.22.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.22.0-debian-amd64
+sha256sum --check cloud_scheduler-0.23.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.23.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.23.0-debian-amd64
 sudo make install
 ```
 

@@ -569,8 +569,10 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 
 ### Installing [P]
 
-A release is one file for a Debian server, made by `make release` after every check and test has passed. It is built on Debian 12 so that it runs there and on 13, has its own Erlang, and has only what is committed. The guide is `docs/install.md`.
+A release is one file for a Debian server, made by `make release` or by GitHub after every check and test has passed. It is built on Debian 12 so that it runs there and on 13, has its own Erlang, and has only what is committed. The guide is `docs/install.md`.
 
+- **GitHub** checks each change on `master` and each pull request. A tag with the version, such as `v1.2.3`, also packs the release and installs it on throwaway machines, and then leaves a draft that a person publishes. The tag has to match the version in `mix.exs`. Only the last job may write to the repository, and it runs none of the project's code.
+- **`make release` first says what is missing** on the machine, with the command for each, before the tests take their time.
 - **On the server, `make` does everything**: `install`, `upgrade`, `rollback`, `start`, `stop`, `restart`, `check`, `status`, `logs`, `backup`, `backups` and `restore`. What goes wrong is said in words, with what to do.
 - The app runs as a systemd service with a user of its own. It starts with the machine and after a crash, however often. It can write only to `/var/lib/cloud_scheduler`, and can't change its own code or read its settings file.
 - Settings are in `/etc/cloud_scheduler.env`, which only root can read. Nothing overwrites them. They are checked before anything is stopped, so a mistake that can be seen beforehand doesn't turn the app off.

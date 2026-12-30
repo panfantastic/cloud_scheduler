@@ -16,19 +16,70 @@ the few system packages that it uses. Only `make` has to be there.
 
 ## 1. Make the release
 
-On your own machine, in a clone of this project with everything committed:
+Let GitHub make it, or make it on your own machine. The file is the same kind either way, and
+it is always built inside Debian 12.
+
+### On GitHub
+
+Put the new version in `mix.exs` and at the top of `CHANGELOG.md`, and commit and push that.
+Then push a tag with the same version:
+
+```
+git tag v0.22.0
+git push origin v0.22.0
+```
+
+The [Release workflow](../.github/workflows/release.yml) runs every check and test, builds the
+release, and installs it on throwaway Debian 12 and 13 machines. If all of that works, there is a
+draft on the repository's Releases page, with the release, its checksum and what
+`CHANGELOG.md` says about it. Look at it, and press **Publish release**. Until then only people
+who can write to the repository see it.
+
+To rehearse, open **Actions**, **Release** and **Run workflow**. That does the same without a
+draft, and keeps the files with the run for 7 days.
+
+Minutes are free for a public repository, and come out of your plan's for a private one. For a
+public repository there is also proof of where the file was made, which you can check with
+[GitHub's command line](https://cli.github.com):
+
+```
+gh attestation verify cloud_scheduler-0.22.0-debian-amd64.tar.gz --repo <owner>/<repository>
+```
+
+### On your own machine
+
+In a clone of this project, on Debian or Ubuntu, once:
 
 ```
 bin/install-requirements release
+mise install
+mix setup
+(cd assets && npx playwright install-deps chromium-headless-shell)
+```
+
+The first installs system packages, and says which languages are missing.
+[mise](https://mise.jdx.dev) installs those, in the versions that `.tool-versions` lists. On
+Ubuntu 26.04, set `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` before it, or it compiles Erlang,
+which takes long and needs a C compiler. If the languages aren't found afterwards,
+[activate mise](https://mise.jdx.dev/getting-started.html) in your shell. The last two get
+the libraries, and the browser that the tests use.
+
+Then, with everything committed:
+
+```
 make release
 ```
 
-That runs every check and test, builds the release inside Debian 12 with Podman or Docker,
-and leaves two files in `tmp/release`: the release, and its checksum. Copy both to the
-server:
+That first says what is missing, if anything is. Then it runs every check and test, builds the
+release with Podman or Docker, and leaves two files in `tmp/release`: the release, and its
+checksum. `make package` only builds it, and needs nothing but Podman or Docker.
+
+### Copy it
+
+Copy both files to the server:
 
 ```
-scp tmp/release/cloud_scheduler-0.21.0-debian-amd64.tar.gz* you@server:
+scp cloud_scheduler-0.22.0-debian-amd64.tar.gz* you@server:
 ```
 
 ## 2. Install it
@@ -37,9 +88,9 @@ On the server:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.21.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.21.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.21.0-debian-amd64
+sha256sum --check cloud_scheduler-0.22.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.22.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.22.0-debian-amd64
 sudo make install
 ```
 

@@ -2,6 +2,18 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.22.0 (build 22, 30 December 2026)
+
+- **GitHub can make the releases.** Push a tag such as `v0.22.0`, and it runs every check and
+  test, packs the file, installs it on throwaway Debian 12 and 13 machines, and leaves a draft
+  release for you to publish. Every change on `master` and each pull request is checked too.
+  See [the guide](docs/install.md#1-make-the-release).
+- **Newer Elixir and Erlang**, 1.20.5 and 29.2.1. Elixir 1.18.3, which was in the releases
+  until now, has known security problems. To work on the app you need the new ones too.
+- **`make release` says at the start what is missing**, such as the browser for the tests, with
+  the command for each. The guide has those steps now.
+- `bin/install-requirements` adds what Podman needs to work without root.
+
 ## 0.21.0 (build 21, 30 December 2026)
 
 - **Metrics for Prometheus and Grafana Alloy.** Set `METRICS_PORT`, such as 9568, and they are

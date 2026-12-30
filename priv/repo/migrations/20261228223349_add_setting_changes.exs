@@ -10,7 +10,11 @@ defmodule CloudScheduler.Repo.Migrations.AddSettingChanges do
   def up do
     create table(:setting_changes, primary_key: false) do
       add :changed_by_id,
-          references(:users, column: :id, name: "setting_changes_changed_by_id_fkey", type: :uuid),
+          references(:users,
+            column: :id,
+            name: "setting_changes_changed_by_id_fkey",
+            type: :uuid
+          ),
           null: false
 
       add :changed_at, :utc_datetime_usec, null: false

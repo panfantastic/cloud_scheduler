@@ -40,17 +40,19 @@ trust it with anything that matters.
 
 You don't need AWS or Slack for this. It runs on made-up instances.
 
-1. Install Erlang, Elixir and Node.js in the versions that `.tool-versions` lists.
-   [mise](https://mise.jdx.dev) does it with `mise install`. On Ubuntu 26.04, set
-   `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` first. Otherwise it compiles Erlang, which
-   takes long and needs a C compiler. If you use Ubuntu's own Erlang packages instead, `erlang-dev` and `erlang-xmerl` are needed too.
-2. On Ubuntu or Debian, install the system packages. [`requirements.yml`](requirements.yml)
-   lists them, and says why each is there. The script also checks step 1:
+1. On Ubuntu or Debian, install the system packages. [`requirements.yml`](requirements.yml)
+   lists them, and says why each is there. The script also says which languages are missing,
+   which step 2 adds:
 
    ```
    bin/install-requirements develop
    ```
 
+2. Install Erlang, Elixir and Node.js in the versions that `.tool-versions` lists.
+   [mise](https://mise.jdx.dev) does it with `mise install`. On Ubuntu 26.04, set
+   `MISE_ERLANG_PRECOMPILED_OS=ubuntu-26.04` first. Otherwise it compiles Erlang, which
+   takes long and needs a C compiler. [Activate mise](https://mise.jdx.dev/getting-started.html)
+   in your shell too, or it installs them and nothing finds them.
 3. Get the libraries, create the database and start the app:
 
    ```

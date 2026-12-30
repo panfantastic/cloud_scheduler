@@ -27,8 +27,14 @@ fi
 
 version=$(sed -n 's/^ *version: "\(.*\)",$/\1/p' mix.exs)
 elixir=$(sed -n 's/^elixir \([0-9.]*\).*/\1/p' .tool-versions)
+otp=$(sed -n 's/^elixir .*-otp-//p' .tool-versions)
+erlang=$(sed -n 's/^erlang //p' .tool-versions)
 grep -qx "ARG ELIXIR=$elixir" install/Containerfile ||
   die "install/Containerfile has another Elixir than .tool-versions, which says $elixir."
+grep -q "^FROM docker.io/hexpm/erlang:$erlang-" install/Containerfile ||
+  die "install/Containerfile has another Erlang than .tool-versions, which says $erlang."
+grep -q "/elixir-otp-$otp.zip " install/Containerfile ||
+  die "install/Containerfile has an Elixir for another Erlang than .tool-versions, which says $otp."
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT

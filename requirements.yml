@@ -27,6 +27,8 @@ run:
 develop:
   - name: git
     why: Two libraries come straight from GitHub
+  - name: libatomic1
+    why: Node.js needs it
 
 # On top of both. Docker works too, and then these aren't needed.
 release:
@@ -34,3 +36,9 @@ release:
     why: Builds the release on Debian 12, whatever this machine runs
   - name: crun
     why: Podman needs it
+  - name: uidmap
+    why: Podman needs it when it doesn't run as root
+  - name: passt
+    why: The same, for its network
+  - name: slirp4netns
+    why: The same, for Podman before version 5, as in Debian 12

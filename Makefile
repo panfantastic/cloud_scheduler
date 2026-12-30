@@ -7,7 +7,11 @@ help:
 	@echo
 	@echo "The guide is docs/install.md. To work on the app, see README.md."
 
-release: check package
+release: ready check package
+
+# Before the tests, which take minutes
+ready:
+	@bin/check-release-tools
 
 check:
 	mix check
@@ -18,4 +22,4 @@ package:
 test-install:
 	@bash install/test/run.sh
 
-.PHONY: help release check package test-install
+.PHONY: help release ready check package test-install

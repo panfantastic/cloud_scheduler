@@ -1,0 +1,59 @@
+#!/bin/sh
+# Says what "make release" would miss later on, with the command for each. It changes nothing.
+set -u
+cd "$(dirname "$0")/.." || exit
+
+problems=""
+missing() {
+  echo "  $1"
+  echo "    $2"
+  problems=1
+}
+
+bin/check-languages || problems=1
+
+echo
+echo "For the release:"
+changes=$(git status --porcelain 2>&1) || changes="git doesn't work here"
+[ -z "$changes" ] ||
+  missing "There are changes that aren't committed, and a release has only what is" \
+    "git status, and then git commit or git stash"
+
+tool=${CONTAINER:-$(command -v podman || command -v docker)}
+command -v "${tool:-none}" >/dev/null ||
+  missing "${CONTAINER:-Podman or Docker} isn't here" "bin/install-requirements release"
+
+# As an ordinary user, Podman needs more. Before version 5, slirp4netns did pasta's work.
+if [ "$(basename "$tool")" = podman ] && [ "$(id -u)" != 0 ]; then
+  network=pasta
+  podman --version 2>/dev/null | grep -q " [34]\." && network=slirp4netns
+  { command -v newuidmap && command -v $network; } >/dev/null ||
+    missing "Podman can't work without root yet" "bin/install-requirements release"
+fi
+
+wanted=$(sed -n 's/.*"playwright": "\([0-9.]*\)".*/\1/p' assets/package.json)
+found=$(sed -n 's/.*"version": "\([0-9.]*\)".*/\1/p' assets/node_modules/playwright/package.json 2>/dev/null)
+if [ "$found" != "$wanted" ]; then
+  missing "Playwright $wanted, which runs the browser tests, isn't here" "mix setup"
+elif ! error=$(cd assets && node -e '
+  require("playwright").chromium.launch().then((browser) => browser.close(), (error) => {
+    console.log(error.message)
+    process.exit(1)
+  })' 2>&1); then
+  case "$error" in
+  *"Executable doesn't exist"*)
+    missing "The browser for the tests isn't here" "mix browser.setup"
+    ;;
+  *)
+    missing "The browser for the tests doesn't start, probably because system packages are missing" \
+      "(cd assets && npx playwright install-deps chromium-headless-shell)"
+    ;;
+  esac
+fi
+
+[ -z "$problems" ] || {
+  echo
+  echo "Nothing is made yet. Put these right first, or see docs/install.md, part 1."
+  exit 1
+}
+echo "  All there"

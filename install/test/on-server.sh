@@ -73,12 +73,14 @@ cd /home/someone || exit 1
 TARBALL=$(ls cloud_scheduler-*.tar.gz)
 FOLDER=/home/someone/${TARBALL%.tar.gz}
 V=$(echo "$TARBALL" | sed 's/cloud_scheduler-\(.*\)-debian.*/\1/')
-V1=${V%.*}.1
-V2=${V%.*}.2
-V3=${V%.*}.3
-V4=${V%.*}.4
-V5=${V%.*}.5
-V6=${V%.*}.6
+# From 1.2.3 they are 2.2.3, 3.2.3 and so on. The last number could become longer.
+newer() { echo "$((${V%%.*} + $1)).${V#*.}"; }
+V1=$(newer 1)
+V2=$(newer 2)
+V3=$(newer 3)
+V4=$(newer 4)
+V5=$(newer 5)
+V6=$(newer 6)
 
 if [ "$1" = after-reboot ]; then
   it "starts by itself after a reboot" wait_for healthy "$(cat $CURRENT/VERSION)"

@@ -2,16 +2,21 @@ import Config
 
 # Configure your database
 #
-# The MIX_TEST_PARTITION environment variable can be used
-# to provide built-in test partitioning in CI environment.
-# Run `mix help test` for more information.
+# To run the tests in parts side by side, each with a database and a port of its own, use
+# `mix test --partitions` with MIX_TEST_PARTITION. Run `mix help test` for more information.
+partition = System.get_env("MIX_TEST_PARTITION", "")
+
 config :cloud_scheduler, CloudScheduler.Repo,
-  database: Path.expand("../cloud_scheduler_test.db", __DIR__),
+  database: Path.expand("../cloud_scheduler_test#{partition}.db", __DIR__),
   pool: Ecto.Adapters.SQL.Sandbox
 
 # The browser tests need a running server.
 config :cloud_scheduler, CloudSchedulerWeb.Endpoint,
-  http: [ip: {127, 0, 0, 1}, port: String.to_integer(System.get_env("TEST_PORT", "4002"))],
+  http: [
+    ip: {127, 0, 0, 1},
+    port:
+      String.to_integer(System.get_env("TEST_PORT", "4002")) + String.to_integer("0#{partition}")
+  ],
   secret_key_base: "wF6UISLLYg7ScGt+OqNSDnoERb/sPC8glSHLx0Rv4BXGb9RJd3WESQko+cGRVVp0",
   server: true
 

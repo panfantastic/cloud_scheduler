@@ -1,0 +1,30 @@
+#!/bin/sh
+# Compares Erlang, Elixir and Node.js here with .tool-versions.
+set -eu
+cd "$(dirname "$0")/.."
+
+# Erlang and Node.js have to match in the first part of their version, and Elixir in two.
+short() { echo "$1" | sed 's/^v//' | cut -d. -f"$2"; }
+missing=""
+
+check() {
+  wanted=$(awk -v tool="$1" '$1 == tool { print $2 }' .tool-versions)
+  if [ -n "$2" ] && [ "$(short "$2" "$3")" = "$(short "$wanted" "$3")" ]; then
+    echo "  $1 $2: fine"
+  else
+    echo "  $1: ${2:-not found}, and the app needs $wanted"
+    missing=1
+  fi
+}
+
+echo
+echo "Languages:"
+check erlang "$(erl -noshell -eval 'io:put_chars(erlang:system_info(otp_release)), halt().' 2>/dev/null || true)" 1
+check elixir "$(elixir --short-version 2>/dev/null || true)" 1-2
+check nodejs "$(node --version 2>/dev/null || true)" 1
+
+if [ -n "$missing" ]; then
+  echo
+  echo "To get them, install mise (https://mise.jdx.dev) and run: mise install"
+  exit 1
+fi

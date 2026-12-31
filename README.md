@@ -78,7 +78,7 @@ or Slack. Warnings show in the log.
 
 ## Production settings
 
-`make release` packs a release for a Debian server, and the
+`make release` packs a release for a Debian server, as a `.deb` and a `.tar.gz`, and the
 [install guide](docs/install.md) says how to use it. Its settings are in
 `/etc/cloud_scheduler.env`. The installer takes care of `DATABASE_PATH`, `PHX_SERVER` and
 `SECRET_KEY_BASE`.

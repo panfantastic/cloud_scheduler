@@ -93,6 +93,12 @@ wait_for systemctl is-system-running --quiet || true
 it "the checksum is right" sha256sum --check "$TARBALL.sha256"
 it "unpacks for an ordinary user" sudo -u someone tar -xzf "$TARBALL"
 cd "$FOLDER" || exit 1
+if [ "$1" = deb ]; then
+  # shellcheck source=install/test/deb.sh
+  source /root/deb.sh
+  exit 0
+fi
+
 it "make alone says what there is" sudo -u someone make -s
 said "make upgrade"
 refuses "needs root" "install asks for root" sudo -u someone make -s install

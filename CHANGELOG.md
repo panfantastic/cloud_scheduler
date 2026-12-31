@@ -2,6 +2,18 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.24.0 (build 24, 31 December 2026)
+
+- **A Debian package.** `make release` and GitHub now make a `.deb` next to the `.tar.gz`. On the
+  server, `sudo apt install ./cloud-scheduler_0.24.0_amd64.deb` installs it or upgrades to it.
+  An upgrade backs up the database and goes back by itself if the new version doesn't work, as
+  `make upgrade` does. The package also takes over from a `.tar.gz` that was installed before.
+- `make deb FROM=<file>` makes a `.deb` out of a `.tar.gz` that you have already.
+- `apt remove` keeps the settings, the database and the backups. `apt purge` deletes the
+  settings too, and never the database or the backups.
+- After a power failure in the middle of an upgrade, the next command that changes something
+  looks at what is there. It keeps the new version if that works, and goes back if it doesn't.
+
 ## 0.23.0 (build 23, 30 December 2026)
 
 - **`make setup` installs everything that a release or work on the app needs**: system packages,

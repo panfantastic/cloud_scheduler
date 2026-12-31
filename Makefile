@@ -2,8 +2,9 @@
 
 help:
 	@echo "make setup         installs what is missing for a release, and asks first"
-	@echo "make release       runs every check and test, then packs a release for a Debian server"
+	@echo "make release       runs every check and test, then packs a release and its .deb"
 	@echo "make package       only packs it"
+	@echo "make deb           makes the .deb out of the packed release again"
 	@echo "make test-install  tries the last one in throwaway Debian 12 and 13 machines, with Podman"
 	@echo
 	@echo "The guide is docs/install.md. To work on the app, see README.md."
@@ -23,7 +24,11 @@ check:
 package:
 	@bash install/build.sh
 
+# FROM=<a release's .tar.gz> makes it out of another one
+deb:
+	@FROM="$(FROM)" bash install/deb.sh
+
 test-install:
 	@bash install/test/run.sh
 
-.PHONY: help setup release ready check package test-install
+.PHONY: help setup release ready check package deb test-install

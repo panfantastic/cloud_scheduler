@@ -1,5 +1,6 @@
 #!/bin/bash
 # Makes the tarball that a server installs: tmp/release/cloud_scheduler-<version>-debian-<cpu>.tar.gz
+# and the same as a Debian package, with deb.sh.
 # It has only what is committed. Run it with "make package", or "make release" to test first.
 #
 # CONTAINER picks podman or docker, and CONTAINER_FLAGS adds to the build command, such as
@@ -62,6 +63,13 @@ tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner \
 (cd tmp/release && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
 
 echo
-echo "Made these two, $(du -h --apparent-size "tmp/release/$name.tar.gz" | cut -f1) in all. Copy both to the server:"
+echo "Made these two, $(du -h --apparent-size "tmp/release/$name.tar.gz" | cut -f1) in all. For make install on a server:"
 echo "  $PWD/tmp/release/$name.tar.gz"
 echo "  $PWD/tmp/release/$name.tar.gz.sha256"
+
+if command -v dpkg-deb >/dev/null; then
+  FROM="tmp/release/$name.tar.gz" bash install/deb.sh
+else
+  echo
+  echo "There is no .deb, because this machine has no dpkg-deb. Debian and Ubuntu have it."
+fi

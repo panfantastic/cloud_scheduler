@@ -17,6 +17,11 @@ DATA=/var/lib/$NAME
 BACKUPS=/var/backups/$NAME
 UNIT=/etc/systemd/system/$NAME.service
 HERE=$PWD
+# How to run this again: from the folder of a release that someone unpacked, or from anywhere.
+case "$HERE" in
+  "$ROOT"/* | /usr/lib/cloud-scheduler) AGAIN="sudo make -C $ROOT/current" ;;
+  *) AGAIN="sudo make" ;;
+esac
 KEEP_VERSIONS=3
 KEEP_BACKUPS=5
 # Seconds. A new version can have a large database to change first.
@@ -65,7 +70,7 @@ health_url() {
 health() { curl --silent --noproxy '*' --max-time 5 "$(health_url)" 2>/dev/null || true; }
 
 need_root() {
-  [ "$(id -u)" = 0 ] || die "This needs root. Run it again with sudo in front: sudo make $1"
+  [ "$(id -u)" = 0 ] || die "This needs root. Run it again with sudo in front: $AGAIN $1"
 }
 
 # Two at once could mix up two versions.
@@ -122,8 +127,9 @@ check_machine() {
   [ -d /run/systemd/system ] || die "This needs a machine that runs systemd."
 
   while read -r package; do
+    # The last two are there too, while apt is still busy with others.
     dpkg-query --show --showformat='${db:Status-Status}' "$package" 2>/dev/null |
-      grep -qx installed || missing+=("$package")
+      grep -qxE 'installed|triggers-(pending|awaited)' || missing+=("$package")
   done <"$HERE/PACKAGES"
 
   if [ ${#missing[@]} -gt 0 ]; then
@@ -319,6 +325,37 @@ power() {
   fi
 }
 
+# What a change of version needs to go on after a power failure: "before" or "after" the first
+# thing that can't be left halfway, the version there was, whether it was on, and the backup.
+CHANGING=$ROOT/changing
+note() {
+  printf '%s %s %s %s\n' "$1" "$OLD" "${WAS_ON:-0}" "${SAVED:--}" >"$CHANGING.new"
+  mv "$CHANGING.new" "$CHANGING"
+  sync "$ROOT"
+}
+
+# After a change that was cut off so suddenly that it couldn't go back itself.
+recover() {
+  local when
+  [ -e "$CHANGING" ] || return 0
+  read -r when OLD WAS_ON SAVED <"$CHANGING"
+  [ "$WAS_ON" != 0 ] || WAS_ON=""
+  [ "$SAVED" != - ] || SAVED=""
+  SINCE=$(now)
+  say "The last change of version or database was cut off. Looking at how it is now."
+  if [ "$when" = before ]; then
+    if [ -n "$WAS_ON" ] && ! is_on; then systemctl start "$NAME"; fi
+  elif { [ -z "$WAS_ON" ] && ! is_on; } || ! start_and_wait; then
+    # It may have worked for a while since then, so nothing of that is thrown away.
+    systemctl stop "$NAME"
+    backup_stopped "$(backup_name "$(current)" before-recovery)" ||
+      die "The database couldn't be backed up, so nothing was changed. The scheduler is off."
+    go_back "Version $(current) wasn't in place yet, or doesn't work."
+  fi
+  rm -f "$CHANGING"
+  say "Version $(current) is all there."
+}
+
 # Changes to a version, and back again if that doesn't work or this is interrupted. If the
 # scheduler was off, it stays off.
 #   change_to <version> <a name for the backup it makes first> [<the backup to put back>]
@@ -331,6 +368,7 @@ change_to() {
   trap 'go_back "This was interrupted."' INT TERM HUP
   trap 'go_back "Something went wrong."' EXIT
 
+  note before
   if [ -n "$WAS_ON" ]; then
     say "Stopping the scheduler."
     systemctl stop "$NAME"
@@ -341,6 +379,7 @@ change_to() {
     backup_stopped "$2" || go_back "The database couldn't be backed up."
     SAVED=$2
   fi
+  note after
   if [ -n "${3:-}" ]; then
     say "Putting back the database from $BACKUPS/$3"
     put_back "$3" || go_back "The database couldn't be put back."
@@ -355,6 +394,7 @@ change_to() {
     fi
   fi
   trap - EXIT INT TERM HUP
+  rm -f "$CHANGING"
   prune
 }
 
@@ -368,11 +408,13 @@ go_back() {
   use_version "$OLD"
   # If there is no backup yet, the database hasn't been touched.
   if [ -n "$SAVED" ] && ! put_back "$SAVED"; then
+    rm -f "$CHANGING"
     die "THE SCHEDULER IS OFF, so nothing is stopped on time. Its database couldn't be put back." \
       "Look at whether the disk is full. The database is safe in $BACKUPS/$SAVED" \
       "Then run: sudo make -C $ROOT/current restore FROM=$SAVED" \
       "and: sudo make -C $ROOT/current start"
   fi
+  rm -f "$CHANGING"
   if [ -z "$WAS_ON" ]; then
     die "Everything is as it was. The scheduler is off, as it was before."
   elif start_and_wait; then
@@ -389,7 +431,7 @@ result() {
   if [ -n "$WAS_ON" ]; then
     say "" "$1 is running. It is $(power)."
   else
-    say "" "$1 is in place. The scheduler is still off, as it was. To start it: sudo make start"
+    say "" "$1 is in place. The scheduler is still off, as it was. To start it: $AGAIN start"
   fi
 }
 
@@ -428,7 +470,7 @@ cmd_install() {
   local version
   version=$(version_here)
   if installed; then
-    die "Version $(current) is installed already. To change to $version, run: sudo make upgrade"
+    die "Version $(current) is installed already. To change to $version, run: $AGAIN upgrade"
   fi
   if [ -e "$ROOT" ] && [ ! -d "$ROOT/versions" ]; then
     die "There is something else in $ROOT, which this didn't install. If it is an older copy of" \
@@ -469,7 +511,7 @@ Version $version is installed, and not started yet.
 1. Fill in the settings. At least PUBLIC_URL is needed:
      sudo nano $SETTINGS
 2. Start it:
-     sudo make start
+     $AGAIN start
 
 Examples for nginx and oauth2-proxy are in $ROOT/current
 END
@@ -485,7 +527,7 @@ cmd_start() {
   need_installed
   if is_on; then
     systemctl enable --quiet "$NAME"
-    die "It is on already. To use changed settings, run: sudo make restart"
+    die "It is on already. To use changed settings, run: $AGAIN restart"
   fi
   check_settings "$(current)"
   since=$(now)
@@ -514,7 +556,7 @@ cmd_restart() {
     show_log "$since"
     die "It doesn't work with these settings, so nothing is stopped on time. It keeps trying." \
       "The lines above say why. Change them with: sudo nano $SETTINGS" \
-      "Then run: sudo make restart"
+      "Then run: $AGAIN restart"
   fi
   running
 }
@@ -524,7 +566,7 @@ cmd_stop() {
   systemctl disable --quiet "$NAME"
   systemctl stop "$NAME"
   say "It is off, also after the machine starts again. Nothing is started or stopped, and" \
-    "nobody is warned, until you run: sudo make start"
+    "nobody is warned, until you run: $AGAIN start"
 }
 
 cmd_check() {
@@ -541,7 +583,7 @@ cmd_upgrade() {
   [ "$new" != "$old" ] ||
     die "Version $old is in use already. Run this in the folder of the new release."
   dpkg --compare-versions "$new" gt "$old" ||
-    die "Version $new is older than $old. To go back, run: sudo make rollback"
+    die "Version $new is older than $old. To go back, run: $AGAIN rollback"
 
   check_machine
   check_space "$(du -sk "$HERE" | cut -f1)"
@@ -553,7 +595,7 @@ cmd_upgrade() {
 
   change_to "$new" "$(backup_name "$old" "before-$new")"
   result "Version $new"
-  if [ -n "$SAVED" ]; then say "To go back to $old, run: sudo make rollback"; fi
+  if [ -n "$SAVED" ]; then say "To go back to $old, run: $AGAIN rollback"; fi
 }
 
 cmd_rollback() {
@@ -623,8 +665,8 @@ cmd_restore() {
   need_installed
   name=$(basename "${FROM:-}")
   if [ -z "$name" ] || [ ! -f "$BACKUPS/$name/app.db" ]; then
-    die "Say which backup, such as: sudo make restore FROM=20270131T180500Z-0.19.0-manual" \
-      "To see them all, run: sudo make backups"
+    die "Say which backup, such as: $AGAIN restore FROM=20270131T180500Z-0.19.0-manual" \
+      "To see them all, run: $AGAIN backups"
   fi
   version=$(backup_version "$name")
   dpkg --compare-versions "$version" le "$(current)" ||
@@ -666,6 +708,12 @@ cmd_logs() {
 
 case "${1:-help}" in
   help) cmd_help ;;
+  # Only the Debian package needs this one by itself.
+  recover)
+    need_root "$1"
+    only_one
+    recover
+    ;;
   # These only look, so they don't wait for anything.
   status | logs | backups)
     need_root "$1"
@@ -674,6 +722,7 @@ case "${1:-help}" in
   install | start | stop | restart | check | upgrade | rollback | backup | restore)
     need_root "$1"
     only_one
+    case "$1" in start | restart | upgrade | rollback | restore) recover ;; esac
     "cmd_$1"
     ;;
   *) die "There is no \"$1\". Run make to see what there is." ;;

@@ -59,13 +59,15 @@ jobs:
         with:
           name: release
       - run: sha256sum --check ./*.sha256
-      # Proof that this workflow made the file. GitHub has it for public repositories only,
+      # Proof that this workflow made the files. GitHub has that for public repositories only,
       # unless they are on an Enterprise plan.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         if: ${{ !github.event.repository.private }}
         with:
-          subject-path: "*.tar.gz"
-      - run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md ./*.tar.gz ./*.sha256
+          subject-path: |
+            *.tar.gz
+            *.deb
+      - run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md ./*.tar.gz ./*.deb ./*.sha256
         env:
           TAG: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}

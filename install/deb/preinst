@@ -1,0 +1,22 @@
+#!/bin/sh
+# Before anything is unpacked: an older version can't use the database of a newer one.
+set -e
+
+current=/opt/cloud_scheduler/current
+case "$1" in
+  install | upgrade)
+    if [ -e "$current/VERSION" ]; then
+      if dpkg --compare-versions "@VERSION@" lt "$(cat "$current/VERSION")"; then
+        echo "Version $(cat "$current/VERSION") is in use, and @VERSION@ is older. To go back, run:" >&2
+        echo "  sudo make -C $current rollback" >&2
+        exit 1
+      fi
+    # It was removed. dpkg remembers which version it was.
+    elif [ -n "$2" ] && [ -e /var/lib/cloud_scheduler/app.db ] &&
+      dpkg --compare-versions "@VERSION@" lt "$2"; then
+      echo "The database in /var/lib/cloud_scheduler is from version $2, and @VERSION@ is" >&2
+      echo "older. Install version $2 or a newer one." >&2
+      exit 1
+    fi
+    ;;
+esac

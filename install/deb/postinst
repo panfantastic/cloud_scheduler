@@ -1,0 +1,53 @@
+#!/bin/sh
+# Installs the release that this package has just unpacked, or upgrades to it, with the same
+# scheduler.sh as the tarball. It copies the release to /opt/cloud_scheduler, where the
+# versions before it stay to go back to.
+set -e
+
+here=/usr/lib/cloud-scheduler
+root=/opt/cloud_scheduler
+# There while the last upgrade to this version hasn't worked
+failed=$root/failed-upgrade
+
+not_in_use() {
+  cat >&2 <<END
+
+Version @VERSION@ of cloud-scheduler is NOT IN USE. apt tries it again each time that it
+installs something, and that can turn the scheduler off for a few minutes. So do one of
+these soon:
+
+- Put right what is wrong, and try again: sudo dpkg --configure cloud-scheduler
+END
+  current=$(cat "$root/current/VERSION")
+  if [ "$current" != "@VERSION@" ]; then
+    echo "- Stay with version $current: install its .deb again" >&2
+  fi
+  echo >&2
+  exit 1
+}
+
+case "$1" in
+  configure) ;;
+  abort-upgrade)
+    # An older package was refused. Without this, dpkg would say that this one is installed.
+    if [ "$(cat "$failed" 2>/dev/null)" = "@VERSION@" ] &&
+      [ "$(cat "$root/current/VERSION")" != "@VERSION@" ]; then not_in_use; fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+
+# After Ctrl and C, wait until scheduler.sh has put everything back.
+trap : INT TERM HUP
+
+if [ ! -d "$root/current/app" ]; then
+  bash "$here/scheduler.sh" install
+else
+  echo "@VERSION@" >"$failed"
+  # An upgrade that was cut off, by a power failure for example
+  if [ -e "$root/changing" ]; then bash "$here/scheduler.sh" recover || not_in_use; fi
+  if dpkg --compare-versions "@VERSION@" gt "$(cat "$root/current/VERSION")"; then
+    bash "$here/scheduler.sh" upgrade || not_in_use
+  fi
+  rm -f "$failed"
+fi

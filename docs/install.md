@@ -1,11 +1,11 @@
 # Install it on a server
 
 This puts the scheduler on a Debian server as a service: one file to copy, and `make` for
-everything after that. It is for Debian 12 or 13, on the kind of processor that the release
+everything after that. The file is a `.deb` or a `.tar.gz`, with the same things in it. It is for Debian 12 or 13, on the kind of processor that the release
 was built on. Its name says which, such as `amd64`.
 
 The server needs nothing else first. The release has its own Erlang, and the installer adds
-the few system packages that it uses. Only `make` has to be there.
+the few system packages that it uses. Only the `.tar.gz` needs `make` to be there already.
 
 | Where | What |
 |---|---|
@@ -25,13 +25,13 @@ Put the new version in `mix.exs` and at the top of `CHANGELOG.md`, and commit an
 Then push a tag with the same version:
 
 ```
-git tag v0.23.0
-git push origin v0.23.0
+git tag v0.24.0
+git push origin v0.24.0
 ```
 
 The [Release workflow](../.github/workflows/release.yml) runs every check and test, builds the
 release, and installs it on throwaway Debian 12 and 13 machines. If all of that works, there is a
-draft on the repository's Releases page, with the release, its checksum and what
+draft on the repository's Releases page, with the `.deb`, the `.tar.gz`, their checksums and what
 `CHANGELOG.md` says about it. Look at it, and press **Publish release**. Until then only people
 who can write to the repository see it.
 
@@ -43,7 +43,7 @@ public repository there is also proof of where the file was made, which you can 
 [GitHub's command line](https://cli.github.com):
 
 ```
-gh attestation verify cloud_scheduler-0.23.0-debian-amd64.tar.gz --repo <owner>/<repository>
+gh attestation verify cloud-scheduler_0.24.0_amd64.deb --repo <owner>/<repository>
 ```
 
 ### On your own machine
@@ -67,26 +67,46 @@ make release
 ```
 
 That first says what is missing, if anything is. Then it runs every check and test, builds the
-release, and leaves two files in `tmp/release`: the release, and its checksum. `make package`
-only builds it, and needs nothing but Podman or Docker.
+release, and leaves it in `tmp/release` as a `.deb` and a `.tar.gz`, each with a checksum.
+`make package` only builds it, and needs nothing but Podman or Docker, and `dpkg-deb` for the
+`.deb`. Debian and Ubuntu have that.
+
+To make the `.deb` out of a `.tar.gz` that you have already, on Debian or Ubuntu:
+
+```
+make deb FROM=path/to/cloud_scheduler-0.24.0-debian-amd64.tar.gz
+```
+
+That takes a few seconds, builds nothing again, and also works for older releases.
 
 ### Copy it
 
-Copy both files to the server:
+Copy the one that you want to the server, with its checksum:
 
 ```
-scp cloud_scheduler-0.23.0-debian-amd64.tar.gz* you@server:
+scp cloud-scheduler_0.24.0_amd64.deb* you@server:
 ```
+
+**Use the `.deb`** if other software on the server comes from packages too: `apt` then knows
+about it. With the `.tar.gz`, `apt` has nothing to do with it. You can change from the
+`.tar.gz` to the `.deb` later, by installing the `.deb` of the same version or a newer one.
 
 ## 2. Install it
 
-On the server:
+On the server, with the `.deb`:
+
+```
+sha256sum --check cloud-scheduler_0.24.0_amd64.deb.sha256
+sudo apt install ./cloud-scheduler_0.24.0_amd64.deb
+```
+
+Or with the `.tar.gz`:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.23.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.23.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.23.0-debian-amd64
+sha256sum --check cloud_scheduler-0.24.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.24.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.24.0-debian-amd64
 sudo make install
 ```
 
@@ -110,11 +130,11 @@ The file explains each setting. Look at these now:
 Then start it:
 
 ```
-sudo make start
+sudo make -C /opt/cloud_scheduler/current start
 ```
 
 It checks the settings first, and says what is wrong if something is. From then on it also
-starts when the server does. After any change to the settings: `sudo make restart`.
+starts when the server does. After any change to the settings, run the same with `restart`.
 
 ## 4. Sign-in and HTTPS
 
@@ -224,27 +244,49 @@ Those that end in `_total` count from when the scheduler started, so use `increa
 
 ## Upgrade
 
-Copy the new release to the server and unpack it, as in part 2. Then, in its folder:
+Copy the new release to the server. With the `.deb`:
+
+```
+sudo apt install ./cloud-scheduler_0.24.0_amd64.deb
+```
+
+With the `.tar.gz`, unpack it as in part 2. Then, in its folder:
 
 ```
 sudo make upgrade
 ```
 
-It checks that the new version works on this server with your settings, while the old one
-still runs. Then it stops the scheduler, backs up the database, changes to the new version
-and waits until it is healthy. That usually takes less than a minute. A stop that was due
-meanwhile happens straight after.
+Either of them checks that the new version works on this server with your settings, while the
+old one still runs. Then it stops the scheduler, backs up the database, changes to the new
+version and waits until it is healthy. That usually takes less than a minute. A stop that was
+due meanwhile happens straight after.
 
 **If the new version doesn't work, it goes back by itself**, with the database as it was, and
 shows the end of the log. The same happens if you press Ctrl and C or lose the connection.
+
+After a power failure in the middle of it, the next `make` command that changes something sees
+to it: it keeps the new version if that works, and goes back if it doesn't. With the `.deb`,
+`sudo dpkg --configure cloud-scheduler` does.
+
+If an upgrade fails with the `.deb`, `apt` says that the package isn't configured, and **tries
+again each time that it installs something**. If the new version fails again, the scheduler is
+off for up to a few minutes each time. So don't leave it like that. Either put right what is
+wrong and run `sudo dpkg --configure cloud-scheduler`, or install the `.deb` of the version that
+is running again, with `sudo apt install --allow-downgrades ./<file>`.
 
 ## Go back
 
 If you find out later that you'd rather have the old version:
 
 ```
-sudo make rollback
+sudo make -C /opt/cloud_scheduler/current rollback
 ```
+
+This is also the way with the `.deb`. `apt` can't go back to an older version by itself, because
+it knows nothing about the database, so the package refuses that. After the rollback `apt` still
+lists the newer version. That does no harm. To make it right, install the older `.deb` after
+the rollback, with `--allow-downgrades`.
+
 
 - If both versions use the same database, nothing is lost.
 - If the new one changed the database, the old one can't use it. Then the backup from just
@@ -255,6 +297,21 @@ The last 3 versions stay on the server, and the last 5 backups that these comman
 themselves. A scheduler that was off stays off, whichever of them you run.
 
 ## Remove it
+
+With the `.deb`:
+
+```
+sudo apt remove cloud-scheduler
+```
+
+That turns it off and takes away every version of the app. The settings, the database and the
+backups stay, for when you install the same version or a newer one again. An older one is
+refused, because it can't use that database.
+`sudo apt purge cloud-scheduler` also deletes the settings. **Neither deletes the database or
+its backups.** They are the second and third place in the table at the top, and only you can
+delete them.
+
+With the `.tar.gz`:
 
 ```
 sudo make -C /opt/cloud_scheduler/current stop

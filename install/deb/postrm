@@ -1,0 +1,36 @@
+#!/bin/sh
+# "remove" takes away the app, and "purge" its settings too. The database and its backups are
+# people's work, so only a person deletes them.
+set -e
+
+root=/opt/cloud_scheduler
+unit=/etc/systemd/system/cloud_scheduler.service
+
+case "$1" in
+  remove)
+    # Here and not in prerm, which dpkg leaves out if an upgrade was cut off
+    if [ -e "$unit" ]; then
+      systemctl disable --quiet cloud_scheduler
+      if [ -d /run/systemd/system ]; then systemctl stop cloud_scheduler; fi
+      rm "$unit"
+    fi
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+    # Only what scheduler.sh and postinst put there. If there is more, an empty "versions" says
+    # that the folder is still the scheduler's.
+    rm -rf "$root/versions" "$root/current" "$root/current.new" "$root/changing" "$root/failed-upgrade"
+    if [ -d "$root" ]; then rmdir "$root" 2>/dev/null || mkdir "$root/versions"; fi
+    echo "The scheduler is gone, so NOTHING IS STOPPED ON TIME any more."
+    echo "Its database is still in /var/lib/cloud_scheduler, and its backups are in"
+    echo "/var/backups/cloud_scheduler."
+    ;;
+  purge)
+    if [ -e "$root/current" ]; then
+      echo "The settings stay, because the scheduler was installed again from a .tar.gz."
+    else
+      rm -f /etc/cloud_scheduler.env /etc/cloud_scheduler.env.new
+      echo "The settings are gone too. To also delete the database and every backup of it:"
+      echo "  sudo rm -r /var/lib/cloud_scheduler /var/backups/cloud_scheduler"
+      echo "  sudo userdel cloud_scheduler"
+    fi
+    ;;
+esac

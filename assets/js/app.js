@@ -24,12 +24,14 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/cloud_scheduler"
 import topbar from "../vendor/topbar"
+import {checkSignIn, page} from "./sign_in_check"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {
     _csrf_token: csrfToken,
+    page,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   },
   hooks: {...colocatedHooks},
@@ -42,6 +44,7 @@ window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+checkSignIn(liveSocket.getSocket())
 
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()

@@ -67,6 +67,9 @@ defmodule CloudScheduler.Settings do
 
   def auth_email_header, do: fetch!(:auth_email_header)
 
+  @doc "How long a page's connection through the sign-in proxy lasts, unless it asks in time."
+  def sign_in_check_minutes, do: fetch!(:sign_in_check_minutes)
+
   @doc "Networks whose email header counts."
   def trusted_proxies, do: fetch!(:trusted_proxies)
 
@@ -191,6 +194,11 @@ defmodule CloudScheduler.Settings do
 
     for {key, days} <- settings, key in @days, days not in 1..366 do
       raise "#{key |> to_string() |> String.upcase()} must be from 1 to 366. Got: #{days}"
+    end
+
+    # The browser's timer can't wait much longer than that, and then asks all the time.
+    for {:sign_in_check_minutes, value} <- settings, value not in 1..1440 do
+      raise "SIGN_IN_CHECK_MINUTES must be from 1 to 1440, which is a day. Got: #{value}"
     end
 
     for {key, value} <- settings, key in @at_least_1, value < 1 do

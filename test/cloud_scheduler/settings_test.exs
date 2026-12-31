@@ -65,6 +65,8 @@ defmodule CloudScheduler.SettingsTest do
           power_actions: "on",
           default_run_minutes: 0,
           action_give_up_minutes: -1,
+          sign_in_check_minutes: 0,
+          sign_in_check_minutes: 1441,
           default_timezone: "London"
         ] do
       settings = Keyword.put(@valid, key, value)

@@ -50,13 +50,19 @@ codes() { printf '%s' "$1" | od -An -tu1 | xargs | tr ' ' ,; }
 # A later version, made from this one. Its number is as long, so the compiled files can change
 # in place. Each line of its last argument is a change to the database.
 later() {
-  local to=$1 dir=/home/someone/later-$1 n=0 app
+  local to=$1 dir=/home/someone/later-$1 n=0 app lib
   cp -a "$FOLDER" "$dir"
   echo "$to" >"$dir/VERSION"
   mv "$dir/app/lib/cloud_scheduler-$V" "$dir/app/lib/cloud_scheduler-$to"
   mv "$dir/app/releases/$V" "$dir/app/releases/$to"
   app=$dir/app/lib/cloud_scheduler-$to
   find "$dir/app/releases" "$app/ebin/cloud_scheduler.app" -type f -exec sed -i "s/$V/$to/g; s/$(codes "$V")/$(codes "$to")/g" {} +
+  # A library can have the same version as this one, and keeps it.
+  for lib in "$dir"/app/lib/*-"$V"; do
+    [ -d "$lib" ] || continue
+    lib=$(basename "$lib" "-$V")
+    find "$dir/app/releases" -type f -exec sed -i "s/$lib-$to/$lib-$V/g" {} +
+  done
   shift
   for sql in "$@"; do
     n=$((n + 1))

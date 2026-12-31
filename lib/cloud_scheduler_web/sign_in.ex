@@ -26,10 +26,17 @@ defmodule CloudSchedulerWeb.SignIn do
   @impl Plug
   def call(conn, _opts) do
     conn = fetch_session(conn)
+    peer = get_peer_data(conn)
 
-    case sign_in(get_peer_data(conn), conn.req_headers, get_session(conn)) do
-      {:ok, user} -> conn |> assign(:current_user, user) |> Ash.PlugHelpers.set_actor(user)
-      :error -> unauthorized(conn)
+    case sign_in(peer, conn.req_headers, get_session(conn)) do
+      {:ok, user} ->
+        conn
+        |> assign(:current_user, user)
+        |> assign(:sign_in_check, Gate.connection(peer, conn.req_headers) == :proxy)
+        |> Ash.PlugHelpers.set_actor(user)
+
+      :error ->
+        unauthorized(conn)
     end
   end
 
@@ -62,6 +69,11 @@ defmodule CloudSchedulerWeb.SignIn do
       {:error, %Ash.Error.Invalid{}} -> :error
       {:error, error} -> raise error
     end
+  end
+
+  @doc "The person whom the sign-in proxy named, in lower case. Only for what came through it."
+  def proxy_email(headers) do
+    with {:ok, email} <- who(:proxy, headers, nil), do: {:ok, String.downcase(email)}
   end
 
   defp who({:direct, address}, _headers, session),

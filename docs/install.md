@@ -25,8 +25,8 @@ Put the new version in `mix.exs` and at the top of `CHANGELOG.md`, and commit an
 Then push a tag with the same version:
 
 ```
-git tag v0.24.0
-git push origin v0.24.0
+git tag v0.25.0
+git push origin v0.25.0
 ```
 
 The [Release workflow](../.github/workflows/release.yml) runs every check and test, builds the
@@ -43,7 +43,7 @@ public repository there is also proof of where the file was made, which you can 
 [GitHub's command line](https://cli.github.com):
 
 ```
-gh attestation verify cloud-scheduler_0.24.0_amd64.deb --repo <owner>/<repository>
+gh attestation verify cloud-scheduler_0.25.0_amd64.deb --repo <owner>/<repository>
 ```
 
 ### On your own machine
@@ -74,7 +74,7 @@ release, and leaves it in `tmp/release` as a `.deb` and a `.tar.gz`, each with a
 To make the `.deb` out of a `.tar.gz` that you have already, on Debian or Ubuntu:
 
 ```
-make deb FROM=path/to/cloud_scheduler-0.24.0-debian-amd64.tar.gz
+make deb FROM=path/to/cloud_scheduler-0.25.0-debian-amd64.tar.gz
 ```
 
 That takes a few seconds, builds nothing again, and also works for older releases.
@@ -84,7 +84,7 @@ That takes a few seconds, builds nothing again, and also works for older release
 Copy the one that you want to the server, with its checksum:
 
 ```
-scp cloud-scheduler_0.24.0_amd64.deb* you@server:
+scp cloud-scheduler_0.25.0_amd64.deb* you@server:
 ```
 
 **Use the `.deb`** if other software on the server comes from packages too: `apt` then knows
@@ -96,17 +96,17 @@ about it. With the `.tar.gz`, `apt` has nothing to do with it. You can change fr
 On the server, with the `.deb`:
 
 ```
-sha256sum --check cloud-scheduler_0.24.0_amd64.deb.sha256
-sudo apt install ./cloud-scheduler_0.24.0_amd64.deb
+sha256sum --check cloud-scheduler_0.25.0_amd64.deb.sha256
+sudo apt install ./cloud-scheduler_0.25.0_amd64.deb
 ```
 
 Or with the `.tar.gz`:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.24.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.24.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.24.0-debian-amd64
+sha256sum --check cloud_scheduler-0.25.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.25.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.25.0-debian-amd64
 sudo make install
 ```
 
@@ -159,6 +159,44 @@ Two examples to start from are in `/opt/cloud_scheduler/current`:
 `127.0.0.1`, and don't let people you don't trust sign in to this server. If nginx and
 oauth2-proxy run on another machine, set `LISTEN_IP` to this server's address and
 `TRUSTED_PROXIES` to theirs, and let only them reach port 4000.
+
+### When someone's sign-in ends
+
+oauth2-proxy only looks at a request when it arrives, and an open page keeps one connection for
+hours. So the scheduler ends each connection after `SIGN_IN_CHECK_MINUTES`, which is 15 unless
+you set it in `/etc/cloud_scheduler.env`. The page asks for more time when half of that has
+passed, with a request that goes through oauth2-proxy. If the sign-in is still good, nobody
+notices. If not, the page goes to the sign-in, and what was typed but not saved is gone.
+
+It works together with these two in `oauth2-proxy.cfg`:
+
+| Setting | In the example | What it does |
+|---|---|---|
+| `cookie_refresh` | `1h` | After this long, the next request makes oauth2-proxy ask your sign-in service again, if it has a refresh token. **Without this setting it never asks** |
+| `cookie_expire` | `12h` | The sign-in ends this long after the last time that the service said yes, or after signing in if `cookie_refresh` isn't set |
+
+- **Someone whose account is switched off** loses access within `cookie_refresh` and
+  `SIGN_IN_CHECK_MINUTES` together: 1 hour and 15 minutes in the example. For that, the
+  service has to give refresh tokens and answer `invalid_grant` for a switched-off account.
+  Otherwise they keep access until their ID token ends, which the service decides.
+- **Someone who signs out of the proxy in another tab**, or whose sign-in has expired, loses
+  access within `SIGN_IN_CHECK_MINUTES`.
+- An open page counts as use. With `cookie_refresh`, it stays signed in after `cookie_expire`
+  too, for as long as the service says yes. To end that after a fixed time, limit how long a
+  session or a refresh token lasts in the sign-in service.
+- Keep `SIGN_IN_CHECK_MINUTES` shorter than `cookie_refresh`. A quarter of it is a good start.
+
+**If people have to sign in again about every hour**, oauth2-proxy has no refresh token, and the
+sign-in ends when the service's ID token does. Many services give one if you add this to
+`oauth2-proxy.cfg`, and allow it for this app in the service:
+
+```
+scope = "openid email profile offline_access"
+```
+
+If you set oauth2-proxy up before version 0.25.0 of the scheduler, also add the two lines about
+`cookie_csrf_per_request` from the example. Without them, signing in can fail when several tabs
+are open.
 
 ## 5. Access to AWS
 
@@ -247,7 +285,7 @@ Those that end in `_total` count from when the scheduler started, so use `increa
 Copy the new release to the server. With the `.deb`:
 
 ```
-sudo apt install ./cloud-scheduler_0.24.0_amd64.deb
+sudo apt install ./cloud-scheduler_0.25.0_amd64.deb
 ```
 
 With the `.tar.gz`, unpack it as in part 2. Then, in its folder:

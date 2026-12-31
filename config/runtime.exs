@@ -75,6 +75,7 @@ if config_env() != :test do
   for {name, key} <- [
         {"QUIET_POLL_MINUTES", :quiet_poll_minutes},
         {"FULL_POLL_MINUTES", :full_poll_minutes},
+        {"SIGN_IN_CHECK_MINUTES", :sign_in_check_minutes},
         {"DEFAULT_RUN_MINUTES", :default_run_minutes},
         {"WARN_MINUTES", :warn_minutes},
         {"ACTION_FIRST_WAIT_MINUTES", :action_first_wait_minutes},

@@ -22,6 +22,7 @@ defmodule CloudScheduler.Application do
        repos: Application.fetch_env!(:cloud_scheduler, :ecto_repos), skip: skip_migrations?()},
       CloudScheduler.Configuration,
       {Phoenix.PubSub, name: CloudScheduler.PubSub},
+      CloudSchedulerWeb.LiveSocket.registry(),
       {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
       # Each queue holds a connection to its region open, and by default there are 50.
       {Finch, name: CloudScheduler.Finch, pools: %{default: [size: 200]}},

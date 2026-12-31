@@ -338,6 +338,11 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 - **[P]** Read the email from `X-Forwarded-Email`, which oauth2-proxy sends by default (`--pass-user-headers`). Make the name configurable, because an nginx `auth_request` setup uses `X-Auth-Request-Email` with `--set-xauthrequest`. [oauth2-proxy options](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview).
 - A request from the proxy with no email gets a 401.
 - **Anyone who can reach the app directly can forge the header.** So it counts only on connections from the addresses in `TRUSTED_PROXIES`, which is this machine by default. The app listens on `LISTEN_IP`, `127.0.0.1` by default.
+- **An open page loses access when the sign-in ends.** The proxy sees a live connection only when it opens, and no header says when the proxy will look at the session again. So the server ends each live connection that came through the proxy after `SIGN_IN_CHECK_MINUTES`. **[P]** The rules:
+  - Only a request that came through the proxy with the same person's email gives a connection more time. Nothing that is sent over the connection itself does.
+  - The page asks with such a request, `GET /signed-in`, each time half of the limit has passed, when it comes back into view after longer than that, and when its connection fails. While the sign-in is good, nothing on the page changes and nothing typed is lost.
+  - When the proxy refuses it, the page is loaded again, so that the proxy shows its sign-in.
+  - A direct admin has no sign-in that can end, so their connection has no limit.
 - **Admin networks.** Someone who connects straight from a network in `API_LOCAL_ADDR_RANGES` needs no email and is an admin, accounts included. The list is empty by default. **[P]** The rules:
   - Only the address of the connection counts, never one in a header such as `X-Forwarded-For`.
   - A connection from `TRUSTED_PROXIES` is never an admin because of its network, even if a listed network includes it.
@@ -559,6 +564,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
 | `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
+| `SIGN_IN_CHECK_MINUTES` | 15. How long a live connection through the proxy lasts, unless its page asks in time |
 | `METRICS_PORT` | None, so there are no metrics |
 | `METRICS_LISTEN_IP` | `127.0.0.1`. The address for the metrics, written as for `LISTEN_IP` |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |
@@ -712,6 +718,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S88 the history | An instance with many runs, one of them with many changes, and many changes of the settings | Someone asks for older ones, new ones come in, and then the days to keep them pass | Older ones come 50 at a time, and none that is shown goes away. A long run is short until someone asks. Runs that ended too long ago are gone with their actions, an open one never, and changes of the settings stay. Fewer days are never saved without asking | D, U |
 | S89 metrics | The app with and without `METRICS_PORT`, or with a port that is taken | Starts, stops, requests to AWS, events and Slack messages work or fail, and something reads `/metrics` | The totals are right and in Prometheus's format. No single instance or person is in them. Without the port there is nothing, and the app always runs | D, A |
 | S90 the package | Throwaway machines with Debian 12 and 13 | Someone installs the `.deb`, upgrades, goes back, removes, installs again and purges it, an upgrade breaks, is interrupted or is cut off, the settings have a mistake, and a tarball was there before | It is as in section 10, `dpkg` agrees with what runs unless it says that an upgrade failed, and no data is lost | `make test-install` |
+| S91 the sign-in ends | Someone with a page open through the proxy, who has typed something, and an admin who is connected directly | The limit passes while the sign-in is good, after it has ended, or without the page asking. Someone else asks, or the browser sends something over the connection | While it is good, the page and what was typed stay. After it has ended, the page is gone. Without asking, the server ends the connection. Nothing else gives it more time. The admin's has no limit | A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -733,6 +740,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 | Installing | One file for a server, and `make` there, or a Debian package | S84 to S87, S90 |
+| Sign-in check | An open page loses access when the sign-in ends | S91 |
 | Metrics | Totals for Prometheus, on a port of their own | S89 |
 
 ### Replacing an older scheduler

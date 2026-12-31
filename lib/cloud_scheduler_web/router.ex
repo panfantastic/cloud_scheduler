@@ -29,6 +29,9 @@ defmodule CloudSchedulerWeb.Router do
     post "/test-user", TestUsers, :switch
   end
 
+  # Without the session's checks, because the browser asks for this and shows nothing.
+  get "/signed-in", CloudSchedulerWeb.SignedIn, :show
+
   scope "/api" do
     pipe_through :api
     forward "/", CloudSchedulerWeb.ApiRouter

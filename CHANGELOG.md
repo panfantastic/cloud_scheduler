@@ -2,6 +2,18 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.25.0 (build 25, 31 December 2026)
+
+- **An open page loses access when the sign-in has ended.** Until now it kept working for as
+  long as it was open, also after oauth2-proxy or the sign-in service would have refused the
+  person. The server now ends each connection after `SIGN_IN_CHECK_MINUTES`, 15 by default,
+  unless oauth2-proxy has let the page ask again. While the sign-in is good, nothing on the page
+  changes. Otherwise the page goes to the sign-in.
+- The guide says [how that lines up](docs/install.md#when-someones-sign-in-ends) with
+  `cookie_refresh` and `cookie_expire`, and what to do if people have to sign in every hour.
+- What the example for oauth2-proxy said about `cookie_expire` was wrong. It counts from the
+  last time that the sign-in service said yes.
+
 ## 0.24.0 (build 24, 31 December 2026)
 
 - **A Debian package.** `make release` and GitHub now make a `.deb` next to the `.tar.gz`. On the

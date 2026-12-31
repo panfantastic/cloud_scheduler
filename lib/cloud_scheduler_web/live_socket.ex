@@ -3,8 +3,8 @@ defmodule CloudSchedulerWeb.LiveSocket do
   The live connection of a page. SPEC.md, section 7.
 
   The sign-in proxy only sees a connection when it opens. So one that came through it ends
-  after `SIGN_IN_CHECK_MINUTES`, whatever the browser does. A page asks for `/signed-in`
-  before that (`assets/js/sign_in_check.js`). That request does go through the proxy, and if
+  2 minutes after `SIGN_IN_CHECK_MINUTES`, whatever the browser does. A page asks for
+  `/signed-in` when those minutes have passed (`assets/js/sign_in_check.js`). That request does go through the proxy, and if
   it arrives here with the same person's email, their connection gets a new limit.
   """
 
@@ -52,8 +52,11 @@ defmodule CloudSchedulerWeb.LiveSocket do
     assign(socket, :timer, :erlang.start_timer(limit_ms(), self(), :sign_in))
   end
 
-  @doc "How long a connection through the sign-in proxy lasts, unless its page asks in time."
-  def limit_ms, do: round(Settings.sign_in_check_minutes() * 60_000)
+  @doc "How long after its last request a page asks again."
+  def check_ms, do: round(Settings.sign_in_check_minutes() * 60_000)
+
+  @doc "How long a connection through the sign-in proxy lasts, unless its page has asked."
+  def limit_ms, do: check_ms() + Settings.sign_in_check_grace_ms()
 
   @doc "Gives a page's connections a new limit, if they are this person's."
   def still_signed_in(email, page) do

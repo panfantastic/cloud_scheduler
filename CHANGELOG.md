@@ -2,6 +2,12 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.26.0 (build 26, 31 December 2026)
+
+- **An open page asks whether the sign-in is still good after exactly `SIGN_IN_CHECK_MINUTES`.**
+  In 0.25.0 it already did that after half of that time. The server ends the connection if no
+  answer has come 2 minutes later.
+
 ## 0.25.0 (build 25, 31 December 2026)
 
 - **An open page loses access when the sign-in has ended.** Until now it kept working for as

@@ -92,7 +92,7 @@ or Slack. Warnings show in the log.
 | `AUTH_EMAIL_HEADER` | Default `x-forwarded-email`. Must start with `x-` |
 | `LISTEN_IP` | Default `127.0.0.1`, so only this machine can connect. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | Default `127.0.0.1,::1`. The address of oauth2-proxy. The email header only counts from there |
-| `SIGN_IN_CHECK_MINUTES` | Default 15. How long an open page can go on without asking oauth2-proxy whether the person is still signed in. [How it lines up with `cookie_refresh`](docs/install.md#when-someones-sign-in-ends) |
+| `SIGN_IN_CHECK_MINUTES` | Default 15. How often an open page asks oauth2-proxy whether the person is still signed in. [How it lines up with `cookie_refresh`](docs/install.md#when-someones-sign-in-ends) |
 | `API_LOCAL_ADDR_RANGES` | Networks that can connect straight to the app as admins, with commas between. None by default |
 | `TEST_USERS` | Only for [a test copy](docs/test-account.md#try-it-as-several-people). Email addresses, with commas between, that people in `API_LOCAL_ADDR_RANGES` can act as. While it is set, nobody can sign in through oauth2-proxy |
 | `PORT` | Default 4000 |

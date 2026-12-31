@@ -7,7 +7,7 @@
     <meta
       :if={assigns[:sign_in_check]}
       name="sign-in-check"
-      content={div(CloudSchedulerWeb.LiveSocket.limit_ms(), 2)}
+      content={CloudSchedulerWeb.LiveSocket.check_ms()}
     />
     <.live_title default="Instance scheduler" suffix=" · Instance scheduler" phx-no-format>{assigns[:page_title]}</.live_title>
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />

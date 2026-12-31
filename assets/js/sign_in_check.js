@@ -1,6 +1,6 @@
-// Asks whether this person is still signed in, before the server ends the page's connection
-// (lib/cloud_scheduler_web/live_socket.ex). The request goes through the sign-in proxy, which
-// may ask the sign-in service again. If they aren't, the page is loaded again, and the proxy
+// Asks every SIGN_IN_CHECK_MINUTES whether this person is still signed in. If it didn't, the
+// server would end the page's connection 2 minutes later (lib/cloud_scheduler_web/live_socket.ex).
+// The request goes through the sign-in proxy, which may ask the sign-in service again. If they aren't, the page is loaded again, and the proxy
 // shows its sign-in. Without the meta tag, nobody came through a proxy.
 
 // The server knows the connection by this.
@@ -14,7 +14,7 @@ export const checkSignIn = socket => {
 
   let asking = false
   let asked = Date.now()
-  let retry
+  let next
 
   const ask = async () => {
     const answer = await fetch(`/signed-in?page=${page}`, {
@@ -34,19 +34,21 @@ export const checkSignIn = socket => {
     if (asking) return
     asking = true
     asked = Date.now()
-    clearTimeout(retry)
+    clearTimeout(next)
+    let wait = every
     try {
       // One tab at a time, so that two don't renew the same sign-in at once.
       await (navigator.locks ? navigator.locks.request("sign-in-check", ask) : ask())
     } catch {
       // No network, or the proxy or the app is being restarted. The page says so itself.
-      retry = setTimeout(check, Math.min(every / 4, 10000))
+      wait = Math.min(every / 4, 10000)
     } finally {
       asking = false
+      next = setTimeout(check, wait)
     }
   }
 
-  setInterval(check, every)
+  next = setTimeout(check, every)
   // The connection ended or was refused, and the browser doesn't say why.
   socket.onClose(check)
   document.addEventListener("visibilitychange", () => {

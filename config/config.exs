@@ -42,6 +42,8 @@ config :cloud_scheduler,
   quiet_poll_minutes: 7,
   full_poll_minutes: 60,
   sign_in_check_minutes: 15,
+  # A browser can run the timers of a hidden tab a minute late.
+  sign_in_check_grace_ms: 120_000,
   provider: CloudScheduler.AWS.EC2Provider,
   event_source: CloudScheduler.AWS.SQSEventSource,
   notifier: CloudScheduler.SlackNotifier,

@@ -67,8 +67,11 @@ defmodule CloudScheduler.Settings do
 
   def auth_email_header, do: fetch!(:auth_email_header)
 
-  @doc "How long a page's connection through the sign-in proxy lasts, unless it asks in time."
+  @doc "How often an open page asks whether the person is still signed in."
   def sign_in_check_minutes, do: fetch!(:sign_in_check_minutes)
+
+  @doc "How long after that its connection ends, if no answer came through the sign-in proxy."
+  def sign_in_check_grace_ms, do: fetch!(:sign_in_check_grace_ms)
 
   @doc "Networks whose email header counts."
   def trusted_proxies, do: fetch!(:trusted_proxies)

@@ -338,9 +338,9 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 - **[P]** Read the email from `X-Forwarded-Email`, which oauth2-proxy sends by default (`--pass-user-headers`). Make the name configurable, because an nginx `auth_request` setup uses `X-Auth-Request-Email` with `--set-xauthrequest`. [oauth2-proxy options](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview).
 - A request from the proxy with no email gets a 401.
 - **Anyone who can reach the app directly can forge the header.** So it counts only on connections from the addresses in `TRUSTED_PROXIES`, which is this machine by default. The app listens on `LISTEN_IP`, `127.0.0.1` by default.
-- **An open page loses access when the sign-in ends.** The proxy sees a live connection only when it opens, and no header says when the proxy will look at the session again. So the server ends each live connection that came through the proxy after `SIGN_IN_CHECK_MINUTES`. **[P]** The rules:
+- **An open page loses access when the sign-in ends.** The proxy sees a live connection only when it opens, and no header says when the proxy will look at the session again. So the page asks again every `SIGN_IN_CHECK_MINUTES`, and the server ends each live connection that came through the proxy if that hasn't happened 2 minutes after that time. **[P]** The rules:
   - Only a request that came through the proxy with the same person's email gives a connection more time. Nothing that is sent over the connection itself does.
-  - The page asks with such a request, `GET /signed-in`, each time half of the limit has passed, when it comes back into view after longer than that, and when its connection fails. While the sign-in is good, nothing on the page changes and nothing typed is lost.
+  - The page asks with such a request, `GET /signed-in`, when exactly those minutes have passed, not sooner, when it comes back into view after longer than that, and when its connection fails. While the sign-in is good, nothing on the page changes and nothing typed is lost.
   - When the proxy refuses it, the page is loaded again, so that the proxy shows its sign-in.
   - A direct admin has no sign-in that can end, so their connection has no limit.
 - **Admin networks.** Someone who connects straight from a network in `API_LOCAL_ADDR_RANGES` needs no email and is an admin, accounts included. The list is empty by default. **[P]** The rules:
@@ -564,7 +564,7 @@ Those marked * are only where a setting starts from. Once it is saved on the Set
 | `AUTH_EMAIL_HEADER` | `x-forwarded-email` |
 | `LISTEN_IP` | `127.0.0.1`. `0.0.0.0` means every IPv4 address, and `::` every address |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1`. Addresses or CIDRs whose email header counts |
-| `SIGN_IN_CHECK_MINUTES` | 15. How long a live connection through the proxy lasts, unless its page asks in time |
+| `SIGN_IN_CHECK_MINUTES` | 15, from 1 to 1440. How often an open page asks whether the sign-in is still good |
 | `METRICS_PORT` | None, so there are no metrics |
 | `METRICS_LISTEN_IP` | `127.0.0.1`. The address for the metrics, written as for `LISTEN_IP` |
 | `API_LOCAL_ADDR_RANGES` | None. Networks whose direct connections are admins |

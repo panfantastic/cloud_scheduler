@@ -45,10 +45,26 @@ defmodule CloudSchedulerWeb.LiveSocketTest do
     end
   end
 
-  defp limit(ms), do: put_setting(:sign_in_check_minutes, ms / 60_000)
+  # How long a connection lasts in all
+  defp limit(ms) do
+    put_setting(:sign_in_check_minutes, ms / 60_000)
+    put_setting(:sign_in_check_grace_ms, 0)
+  end
 
   defp ask(conn, email, page \\ @page),
     do: conn |> signed_in(email) |> get("/signed-in", page: page)
+
+  test "S91 the sign-in ends: the page asks after the minutes that are set, not sooner", ctx do
+    for minutes <- [1, 15, 1440] do
+      put_setting(:sign_in_check_minutes, minutes)
+      html = ctx.conn |> signed_in() |> get("/") |> html_response(200) |> LazyHTML.from_document()
+      check = html |> LazyHTML.query("meta[name=sign-in-check]") |> LazyHTML.attribute("content")
+
+      assert check == ["#{minutes * 60_000}"]
+      # The connection waits for the answer.
+      assert LiveSocket.limit_ms() == (minutes + 2) * 60_000
+    end
+  end
 
   test "S91 the sign-in ends: a connection through the proxy ends at the limit" do
     limit(100)

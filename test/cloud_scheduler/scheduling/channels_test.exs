@@ -4,6 +4,7 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
 
   alias CloudScheduler.{AlertChannels, Configuration, Inventory, Scheduling, Settings, Tick}
   alias CloudScheduler.Inventory.Poller
+  alias CloudScheduler.Scheduling.Warnings
 
   @moduletag :capture_log
 
@@ -104,6 +105,38 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
     def notify({:channel, name}, _message), do: {:error, "Slack: no to #{name}"}
   end
 
+  test "S92 the channels: one fails once while Slack makes the other wait", %{user: user} do
+    put_setting(:alert_ms, %{turn: 1, save_again: 1, gather: 0, look_again: 50})
+    default(user, "ops")
+    account(specific_slack_channel: "prod")
+    stops_soon(user)
+    tick_until("09:44")
+    {:ok, _} = start_supervised({Agent, fn -> MapSet.new() end} |> named(:tried))
+    put_setting(:notifier, __MODULE__.OneWaits)
+    at("09:45")
+    [pid] = Warnings.start(FakeClock.now())
+    Process.sleep(400)
+    # It was tried again meanwhile, and saved.
+    assert told() == [{"09:45", "prod"}]
+    assert %{told_channels: ["prod"], warned_at: nil, warn_error: error} = open_run("i-1")
+    assert error == "ratelimited (ops)"
+    assert Process.alive?(pid)
+    Task.Supervisor.terminate_child(CloudScheduler.TaskSupervisor, pid)
+  end
+
+  defp named({Agent, fun}, name),
+    do: %{id: name, start: {Agent, :start_link, [fun, [name: name]]}}
+
+  defmodule OneWaits do
+    def notify({:channel, "ops"}, _message), do: {:busy, 60_000, "ratelimited"}
+
+    def notify(target, message) do
+      if Agent.get_and_update(:tried, &{target in &1, MapSet.put(&1, target)}),
+        do: CloudScheduler.FakeNotifier.notify(target, message),
+        else: {:error, "HTTP status 503"}
+    end
+  end
+
   test "S92 the channels: taking away the one that fails ends it", %{user: user} do
     default(user, "ops")
     account = account(specific_slack_channel: "prod")
@@ -140,6 +173,29 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
     Tick.run()
     tick_until("10:33")
     assert [{"09:45", _}, {"09:45", _}, {"10:30", "ops"}, {"10:30", "prod"}] = told()
+  end
+
+  test "S92 the channels: the holder's own time is shorter, and they move a near stop twice",
+       %{user: user} do
+    default(user, "ops")
+    account(specific_slack_channel: "prod")
+    CloudScheduler.Accounts.set_warn_minutes!(user, 5)
+    stops_soon(user)
+    id = seen("i-1").id
+    Inventory.lock_instance!(id, actor: user)
+    tick_until("09:10")
+    Scheduling.set_stop_time!(id, %{stop_at: utc("09:22")}, actor: user)
+    tick_until("09:12")
+    Scheduling.set_stop_time!(id, %{stop_at: utc("09:20")}, actor: user)
+    tick_until("09:19")
+
+    assert told() == [
+             {"09:11", "ops"},
+             {"09:11", "prod"},
+             {"09:13", "ops"},
+             {"09:13", "prod"},
+             {"09:15", "sam@example.com"}
+           ]
   end
 
   test "S92 the channels: the tag's and the account's both fail, and the default has it",

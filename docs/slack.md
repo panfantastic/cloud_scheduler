@@ -166,9 +166,15 @@ stop, so it only writes "Dry run: would warn" to its log. The
 [live-check guide](live-check.md) goes through a real warning on a throwaway instance.
 
 The channels are told at once about a stop that is set for less than 15 minutes ahead. Whoever
-has locked the instance and sets a stop also gets their message, at their own time or, if
-that has passed, with the channels'. If the stop is nearer than both, they get none, because
-they know.
+has locked the instance is told at the time that they chose, or at once if that has passed. So
+they also get a message about a stop that they set themselves. If a stop is moved, everyone is
+told about the new one.
+
+Alerts go out within a minute of when they are due, if Slack works. If more than about 50 go to
+one channel at the same time, the last ones take longer, because Slack takes about one a second.
+
+If whoever has locked an instance couldn't be told before it stopped, they are told after it, for
+up to an hour.
 
 If the scheduler was off when an instance should have stopped, it stops the instance as soon
 as it is back. Then it tells the channels, and whoever has locked the instance, that it is late.
@@ -176,7 +182,8 @@ as it is back. Then it tells the channels, and whoever has locked the instance, 
 ## If something goes wrong
 
 When a message couldn't be sent, the scheduler shows which one and why with the
-instance until it stops. It tries again every minute until then.
+instance until it stops. It tries again every minute until then, and for an hour after it
+if the stop was late or whoever had locked the instance wasn't told yet.
 The log has it too.
 
 | Slack's error | What to do |
@@ -186,7 +193,7 @@ The log has it too.
 | `channel_not_found` | Check the spelling. For a private channel, see part 5 |
 | `not_in_channel` | Invite the app to the channel, as in part 5 |
 | `is_archived` | The channel is archived. Choose another |
-| `HTTP status 429` | Slack got too many messages at once. There is nothing to do, because the scheduler tries again |
+| `HTTP status 429` or `ratelimited` | Slack got too many messages at once. It takes about one a second for each channel. There is nothing to do, because the scheduler waits and tries again. If it happens often, give busy accounts a specific channel and turn on **Override the default channel** there |
 | `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", and looks again after a day. They can type another on the **Account** page |
 
 ## Slack's own pages

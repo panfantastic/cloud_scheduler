@@ -30,13 +30,32 @@ defmodule CloudScheduler.Notifier do
 
   @type target :: {:user, email :: String.t()} | {:channel, String.t()}
 
-  @callback notify(target(), message :: String.t() | Message.t()) :: :ok | {:error, String.t()}
+  @typedoc "It may be sent in so many milliseconds, and the error says why not now."
+  @type busy :: {:busy, non_neg_integer(), String.t()}
+
+  @callback notify(target(), message :: String.t() | Message.t()) ::
+              :ok | {:error, String.t()} | busy()
 
   @doc "Like the callback `notify/2`, on the one in use: `SlackNotifier`, or a fake in development and tests."
   @spec send_message(target(), String.t() | Message.t()) :: :ok | {:error, String.t()}
   def send_message({to, _name} = target, message) do
+    with {:busy, _ms, error} <- try_message(target, message) do
+      Metrics.count(:slack_messages_total, [to, :failed])
+      {:error, error}
+    end
+  end
+
+  @doc "Like `send_message/2`, for those who can wait for their turn and try again."
+  @spec try_message(target(), String.t() | Message.t()) :: :ok | {:error, String.t()} | busy()
+  def try_message({to, _name} = target, message) do
     result = Application.fetch_env!(:cloud_scheduler, :notifier).notify(target, message)
-    Metrics.count(:slack_messages_total, [to, if(result == :ok, do: :sent, else: :failed)])
+
+    case result do
+      :ok -> Metrics.count(:slack_messages_total, [to, :sent])
+      {:error, _why} -> Metrics.count(:slack_messages_total, [to, :failed])
+      {:busy, _ms, _why} -> :not_over_yet
+    end
+
     result
   catch
     kind, reason ->

@@ -12,7 +12,8 @@ defmodule CloudScheduler.FakeSlackHttp do
   def reset, do: Agent.update(__MODULE__, fn _ -> {nil, []} end)
 
   @doc """
-  Sets the function that answers. It gets a request and returns `{status, reply}`, or
+  Sets the function that answers. It gets a request and returns `{status, reply}`, with the
+  headers as a third if there are any, or
   `{:error, reason}` when Slack can't be reached.
   """
   def answer(fun), do: Agent.update(__MODULE__, fn {_, requests} -> {fun, requests} end)
@@ -44,6 +45,9 @@ defmodule CloudScheduler.FakeSlackHttp do
     case answer.(request) do
       {:error, reason} ->
         {:error, reason}
+
+      {status, reply, headers} ->
+        {:ok, %{status_code: status, headers: headers, body: reply}}
 
       {status, reply} when is_binary(reply) ->
         {:ok, %{status_code: status, headers: [], body: reply}}

@@ -4,9 +4,6 @@ defmodule CloudScheduler.Scheduling.DueStops do
   alias CloudScheduler.{Inventory, Repo, Scheduling}
   alias CloudScheduler.Scheduling.Transitions
 
-  # Seconds. A stop that begins later than this is one that people are told about.
-  @late 60
-
   def run(now, scope \\ :all) do
     case Scheduling.list_due_runs!(now, Inventory.only(scope)) do
       [] ->
@@ -25,15 +22,17 @@ defmodule CloudScheduler.Scheduling.DueStops do
         instance = Inventory.get_instance!(run.instance_id)
 
         run =
-          if late?(run, now),
-            do: Transitions.late(run, instance, now),
-            else: run
+          cond do
+            Transitions.late?(run, now) -> Transitions.late(run, instance, now)
+            untold_holder?(run, instance) -> Transitions.still_to_tell(run, instance, now)
+            true -> run
+          end
 
         {:ok, Transitions.request_stop(run, instance, now, nil)}
       end
     end)
   end
 
-  defp late?(%{stop_at: stop_at, came_on_at: on}, now),
-    do: DateTime.diff(now, Enum.max([stop_at, on || stop_at], DateTime)) > @late
+  # Slack was down, or there was no time to tell them.
+  defp untold_holder?(run, %{locked_by_id: id}), do: id != nil and run.told_holder_id != id
 end

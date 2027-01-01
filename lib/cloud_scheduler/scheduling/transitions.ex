@@ -4,8 +4,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   is called inside a transaction, and none of them calls the cloud.
   """
 
-  alias CloudScheduler.{Accounts, Clock, Inventory, Metrics, Operations, Scheduling, Settings}
-  alias CloudScheduler.Accounts.User
+  alias CloudScheduler.{Clock, Inventory, Metrics, Operations, Scheduling, Settings}
   alias CloudScheduler.Scheduling.Lock
 
   @typedoc "When a run stops."
@@ -56,8 +55,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   end
 
   defp request_start(instance, attrs, now, stop, user) do
-    attrs = attrs |> Map.put(:status, :starting) |> Map.merge(knows(instance, stop, now, user))
-    run = open(instance, attrs, stop)
+    run = open(instance, Map.put(attrs, :status, :starting), stop)
     request(run, :start, now, user)
     run
   end
@@ -92,10 +90,8 @@ defmodule CloudScheduler.Scheduling.Transitions do
 
     if run.status == :stop_failed, do: clear_error(instance)
 
-    telling =
-      if stop == stop_of(run),
-        do: %{},
-        else: Map.merge(untold(), knows(instance, stop, now, user))
+    # Another stop is news, also for whoever set it.
+    telling = if stop == stop_of(run), do: %{}, else: untold()
 
     attrs = %{
       status: if(run.status == :stop_failed, do: :running, else: run.status),
@@ -105,12 +101,20 @@ defmodule CloudScheduler.Scheduling.Transitions do
     Scheduling.update_run!(run, attrs |> Map.merge(stop_attrs(stop)) |> Map.merge(telling))
   end
 
-  @doc "The holder of a lock is about to be `user`, who sees the stop as it is now."
-  def locked(%{told_holder_id: id} = run, _now, %{id: id}), do: run
+  @doc "The lock has another holder, so why the last one couldn't be told no longer counts."
+  def locked(run), do: Scheduling.update_run!(run, %{dm_error: nil})
 
-  def locked(run, now, user) do
-    attrs = knows(%{locked_by_id: user.id}, stop_of(run), now, user)
-    Scheduling.update_run!(run, Map.put(attrs, :dm_error, nil))
+  # Seconds.
+  @late 60
+
+  @doc "Whether the stop begins long after its time, which people are told about."
+  def late?(%{stop_at: stop_at, came_on_at: on}, began),
+    do: DateTime.diff(began, Enum.max([stop_at, on || stop_at], DateTime)) > @late
+
+  @doc "The stop is beginning on time, but whoever holds the lock hasn't been told of it yet."
+  def still_to_tell(run, instance, now) do
+    attrs = %{late_stop_at: now, late_holder_id: instance.locked_by_id, dm_error: nil}
+    Scheduling.update_run!(run, attrs)
   end
 
   @doc """
@@ -128,27 +132,11 @@ defmodule CloudScheduler.Scheduling.Transitions do
       told_channels: [],
       warn_error: nil,
       told_holder_id: nil,
-      knew_holder_id: nil,
       dm_error: nil,
       late_stop_at: nil,
       late_holder_id: nil
     }
   end
-
-  # Whoever holds the lock and sets a near stop knows about it already. If it is nearer than
-  # their own time but not than the channel's, they get their message with the channel's.
-  defp knows(%{locked_by_id: id}, {:at, at}, now, %{id: id} = user) do
-    # Read afresh, because a page can have been open since before they chose another time.
-    own = user.email |> Accounts.get_user!() |> User.warn_minutes()
-    near? = &(DateTime.diff(at, now) < &1 * 60)
-
-    %{
-      knew_holder_id: if(near?.(own), do: id),
-      told_holder_id: if(near?.(min(own, Settings.warn_minutes())), do: id)
-    }
-  end
-
-  defp knows(_instance, _stop, _now, _user), do: %{knew_holder_id: nil, told_holder_id: nil}
 
   @doc "Asks for a stop. The caller has made the run `stopping`, or this does."
   def request_stop(run, instance, now, user) do

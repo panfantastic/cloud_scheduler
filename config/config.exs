@@ -29,6 +29,10 @@ config :cloud_scheduler,
   default_timezone: "Europe/London",
   warn_minutes: 15,
   warn_limit_ms: 30_000,
+  # Between two messages to a channel that is busy, before something is saved again, for what
+  # ends together, and until one that failed is tried again while another waits.
+  alert_ms: %{turn: 1_100, save_again: 5_000, gather: 200, look_again: 60_000},
+  first_poll_limit_ms: 30_000,
   action_first_wait_minutes: 2,
   action_give_up_minutes: 15,
   managed_tag_key: "InstanceScheduler",

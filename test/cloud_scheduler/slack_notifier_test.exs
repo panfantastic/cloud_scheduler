@@ -2,7 +2,7 @@ defmodule CloudScheduler.SlackNotifierTest do
   use CloudScheduler.DataCase
 
   alias CloudScheduler.Accounts.SlackContact
-  alias CloudScheduler.{FakeSlackHttp, SlackNotifier}
+  alias CloudScheduler.{FakeSlackHttp, Notifier, SlackNotifier}
   alias CloudScheduler.Notifier.Message
 
   @moduletag :capture_log
@@ -26,6 +26,36 @@ defmodule CloudScheduler.SlackNotifierTest do
 
     assert %{"channel" => "ops", "text" => "&lt;!channel&gt; R&amp;D stops"} = request.input
     assert request.input["unfurl_links"] == false
+  end
+
+  describe "S93 alerts on time: when Slack says that there are too many messages" do
+    @busy {429, "", [{"Retry-After", "7"}]}
+
+    test "it says how long to wait, and someone who tests their messages is told why" do
+      slack(%{"chat.postMessage" => @busy})
+
+      assert SlackNotifier.notify({:channel, "ops"}, "x") ==
+               {:busy, 7_000, "Slack: HTTP status 429"}
+
+      slack(%{"chat.postMessage" => {200, %{ok: false, error: "ratelimited"}}})
+      assert {:busy, 1_000, "Slack: ratelimited"} = SlackNotifier.notify({:channel, "ops"}, "x")
+
+      put_setting(:notifier, SlackNotifier)
+      assert {:error, "Slack: ratelimited"} = Notifier.send_message({:channel, "ops"}, "x")
+    end
+
+    test "also when it looks for a person, who then isn't forgotten" do
+      user = user()
+      slack(%{"users.lookupByEmail" => @busy})
+      assert {:busy, 7_000, _} = SlackNotifier.notify({:user, user.email}, "x")
+      assert {:error, "Slack: HTTP status 429"} = SlackNotifier.find(user.email)
+
+      for answer <- [@busy, {503, "x"}] do
+        slack(%{"users.lookupByEmail" => {200, @found}, "chat.postMessage" => answer})
+        SlackNotifier.notify({:user, user.email}, "x")
+        assert CloudScheduler.Accounts.get_user!(user.email).slack_user_id == "U123"
+      end
+    end
   end
 
   test "S78 the alert: bold, text, a link and small text, with nothing read as markup" do
@@ -195,7 +225,6 @@ defmodule CloudScheduler.SlackNotifierTest do
   test "every way that Slack fails is an error that says why" do
     for {answer, text} <- [
           {{200, %{ok: false, error: "not_in_channel"}}, "not_in_channel"},
-          {{429, "slow down"}, "429"},
           {{503, "<html>"}, "503"},
           {{200, "<html>"}, "200"},
           {{:error, %RuntimeError{message: "closed"}}, "closed"},

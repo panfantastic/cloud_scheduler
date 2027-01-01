@@ -140,7 +140,7 @@ defmodule CloudScheduler.Scheduling.Commands do
             refuse("It can only be locked while it is on.")
 
           :open ->
-            Transitions.locked(run, now, user)
+            Transitions.locked(run)
             Inventory.set_lock(instance, user.id, true)
         end
       end

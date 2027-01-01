@@ -17,6 +17,7 @@ defmodule CloudScheduler.FakeNotifier do
   def reset, do: Agent.update(__MODULE__, fn _ -> @empty end)
 
   @doc "Makes every message fail until `recover/0`, or those whose target `fails?` picks."
+  # `{:busy, ms, error}` is what Slack says when there are too many.
   def fail(error, fails? \\ fn _target -> true end),
     do: Agent.update(__MODULE__, &%{&1 | error: error, fails?: fails?})
 
@@ -41,13 +42,16 @@ defmodule CloudScheduler.FakeNotifier do
         {:ok, %{id: "U-" <> who, name: who |> String.split("@") |> hd() |> String.capitalize()}}
   end
 
+  defp failure({:busy, _ms, _error} = busy), do: busy
+  defp failure(error), do: {:error, error}
+
   @impl true
   def notify(target, message) do
     at = CloudScheduler.Clock.now()
 
     result =
       Agent.get_and_update(__MODULE__, fn state ->
-        result = if state.error && state.fails?.(target), do: {:error, state.error}, else: :ok
+        result = if state.error && state.fails?.(target), do: failure(state.error), else: :ok
         attempt = %{target: target, message: message, at: at, result: result}
         {result, %{state | attempts: [attempt | state.attempts]}}
       end)

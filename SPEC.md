@@ -128,10 +128,9 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
 | `warned_at`, `warn_error` | When the last of its channels was told about the stop, or why one couldn't be. Cleared whenever the stop time changes |
 | `told_channels` | **[P]** The channels that have been told so far, so that none is told twice while another is tried again. Cleared in the same way |
-| `told_holder_id`, `dm_error` | The holder of a lock who needs no more messages about this stop, because they got theirs or knew. Or why it didn't arrive. Cleared in the same way |
-| `knew_holder_id` | The holder of a lock who set this stop, or locked the instance, when it was nearer than their own time. Their message comes with the channel's. Cleared in the same way |
+| `told_holder_id`, `dm_error` | The holder of a lock who has had their message about this stop, or why it didn't arrive. Cleared in the same way |
 | `came_on_at` | When its start was confirmed. A stop can't begin before that |
-| `late_stop_at`, `late_holder_id` | When a stop began that was late, and who held the lock then |
+| `late_stop_at`, `late_holder_id` | When a stop began that was late, or that the lock's holder was still to be told of, and who held the lock then |
 | `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
 
 An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Runs that are over are kept as history, and deleted with their power actions `RUN_HISTORY_DAYS` after they ended. A run that is still open is never deleted.
@@ -223,20 +222,20 @@ If reading a region fails, nothing in it is marked `gone` or `external_stop`.
 
 ### The one-minute tick
 
-These steps run every minute, never two of the same step at once. Steps 2 to 4 also run in between, as soon as a stop or a scheduled start is due, and every 10 seconds while AWS is still starting or stopping something. They run for each account by itself (see "One branch for each account" below), and polling doesn't wait for starts and stops, nor the other way round. They work from the database, and call AWS only when there is something to do:
+These steps run every minute, never two of the same step at once. Steps 2 to 4 and 6 also run in between, as soon as a stop, a scheduled start or an alert is due, and every 10 seconds while AWS is still starting or stopping something. They run for each account by itself (see "One branch for each account" below), and polling, starts and stops, and alerts don't wait for each other. They work from the database, and call AWS only when there is something to do:
 
 1. **Poll** regions whose quiet period has passed.
 2. **Fire** schedules that are due.
 3. **Stop** runs whose time has come.
 4. **Send** pending power actions, and check on unconfirmed ones.
 5. **Tidy** the event log and the history. This is one step for all accounts together, so that it also reaches those that are off.
-6. **Warn** about stops that are near. **[P]** This gets at most 30 seconds.
+6. **Warn** about stops that are near. **[P]** Each alert goes by itself and doesn't hold up the others, and Slack gets at most 30 seconds to answer.
 
 All state lives in the database, so a restart loses nothing.
 
 ### One branch for each account
 
-Each account that is on has a supervisor of its own in the app's supervision tree, and all of them run at the same time. Below it are three processes: one polls and warns, one starts and stops, and one keeps a listener for each of the account's queues.
+Each account that is on has a supervisor of its own in the app's supervision tree, and all of them run at the same time. Below it are four processes: one polls, one starts and stops, one warns, and one keeps a listener for each of the account's queues.
 
 - An account that is slow, times out or crashes doesn't delay or restart any other. One that keeps crashing is tried again every 5 seconds.
 - Adding an account or switching it on starts its branch, and switching it off or removing it ends the branch. Neither needs a restart of the app.
@@ -322,7 +321,9 @@ Failures are part of keeping an instance's state up to date. A start or stop has
   1. **The default channel**, one for the whole app, in the settings. It gets the alerts from every account, unless the account has **Override the default channel** on.
   2. **The account's specific channel**, if it has one. **[P]** If the instance's Slack tag names a channel, that one is told in its place. If the tag's doesn't work, the specific channel is told after all.
 - **[P]** If both are the same, it is told once. A name and an ID count as different, also when they are of one channel. A channel's name is kept and shown without a "#", and one that is typed in front, or is in a tag, is left out. A channel's ID works too, and is kept as it was typed.
-- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. If the stop was already nearer than their own time when they locked the instance, or when they set the stop themselves, it comes with the channel's. If it was nearer than both times, they get none, because they have just seen it, and the lock's words say so. If someone else or a schedule set it, they are told at once.
+- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. **If that time has passed and they haven't been told of this stop, they are told at once.** It makes no difference who set the stop, or that they locked the instance only then. If there was no time before the stop, or Slack didn't work until then, they are still told after it, for an hour: "Your instance db-1 was due to stop at 18:00 today (London time) and has now stopped".
+- **Alerts are on time, so that people can still add time.** Each goes out within a minute of when it is due, and one about a stop that is set for soon within seconds. **[P]** A slow AWS doesn't hold them up. Nor does another alert that has to wait. Slack takes about one message a second for each channel. If it says that there are too many, each alert waits as long as Slack asks and gets a turn, so with more than about 50 to one channel at once the last ones take over a minute. After 25 seconds of that the instance says why. An alert that has waited is looked at afresh, so none goes out about a stop that was moved meanwhile. When the app starts, alerts wait up to 30 seconds for the first poll, which can find that an instance is already off.
+- Someone who locks an instance again, after someone else held it, is told again if that person was told.
 - Each stop has one message to each channel and one to the holder. A stop that is moved is another one.
 - **[P]** One that doesn't arrive is tried again each minute until the stop, and doesn't hold up the others. None of those that arrived is sent again. If there is no channel to send to, the app says so.
 - **A stop that is late**, because the app was off at its time, is still sent at once. Then the channels are told so, and whoever held the lock when the stop began, whatever they were told before. **[P]** That is for one that begins more than a minute late. It is tried for an hour, and nothing is said while AWS refuses the stop, or about an instance that someone else had stopped meanwhile or that is on again. A stop that had to wait for a slow start isn't late. The first line is "db-1 was due to stop at 18:00 today (London time) and is stopping now", or "and has now stopped". The second is "It is late because the scheduler was offline or busy." The link says "Open db-1".
@@ -712,13 +713,13 @@ Database tests run one at a time, because SQLite allows one writer.
 | S74 take time off | An open run | A user takes hours off the stop, to nothing, below it and into the past, in the app and over the API, or someone else keeps it on meanwhile | The words change to "Subtract hours". The new stop counts from the current one. One in the past is refused, and so is one with no stop to take it from | D, A, U |
 | S75 more groups | The list settings, with many tags | An admin adds groups up to ten, removes them down to none, double clicks a trash icon, and saves | Only what was chosen counts, and only one group goes at a time. Saving is possible only for a change, and goes back to Settings | D, U |
 | S76 lit for a change | The settings, an account, a schedule, one's own warning time | Someone opens the page, changes something and puts it back | Save is lit only while something differs and can be saved, and a line says why not | U |
-| S77 who is alerted | Instances that are locked, and that nobody has locked | Their stops come near, or are set or moved when they already are | Each channel is told of each stop once. Only the holder of a lock gets a message too, at their own time, unless they knew. One that fails doesn't hold up the other | D |
+| S77 who is alerted | Instances that are locked, and that nobody has locked | Their stops come near, or are set or moved when they already are | Each channel is told of each stop once. Only the holder of a lock gets a message too, at their own time. One that fails doesn't hold up the other | D |
 | S78 the alert | A locked instance and one that isn't, in several regions | The channel and the holder are told | The lines are as in section 6, in the region's own time, and no name is read as markup | D |
 | S79 one's own warning time | Someone who has chosen none | They choose one and save it, also without Slack | Until then the setting counts, and then theirs. Nothing on the page moves | D, U |
 | S80 help | Every "i" | Someone opens it, plays its picture, presses Escape or somewhere else, asked for less movement, or is kept out by a lock | One box at a time, over the page, and nothing moves or changes. The picture plays once by itself, or step by step with reduced motion | U |
 | S81 no Slack channel | Accounts whose alerts have a channel to go to, and ones without | An admin opens Provider accounts | Only those without one have the notice, and none has it when there is no Slack | U |
-| S82 nearer than one's own time | Someone whose own time is 2 hours | They lock an instance that stops in 90 minutes, or set such a stop, or one nearer than the channel's time | Their message comes with the channel's. For the last there is none, and the panel says so without moving | D, U |
-| S83 off at the stop | A run whose stop passes while the app is off | It comes back a minute, half an hour or days later, also with Slack down, or after someone else stopped the instance | The stop is sent at once. If it is over a minute late, the channel and the lock's holder are told, and otherwise nobody is | D |
+| S82 nearer than one's own time | Someone whose own time is 2 hours | They lock an instance that stops in 90 minutes, or set such a stop, or one nearer than the channel's time or less than a minute away, or Slack is down until the stop | They are told at once, once for each stop, or else as soon as Slack works | D, U |
+| S83 off at the stop | A run whose stop passes while the app is off | It comes back a minute, half an hour or days later, also with Slack down, or after someone else stopped the instance | The stop is sent at once. If it is over a minute late, the channel and the lock's holder are told, and otherwise only a holder who was still to be told | D |
 | S84 health | The app, running or without its database | A program on the same machine, one elsewhere, and someone through the proxy ask for `/health` | Only the first gets an answer, with the version or a 503 | A |
 | S85 a backup | A database with changes that are only in its write-ahead log | A backup is made while the app has it open | The copy is one file with those changes. It never replaces another file | D |
 | S86 the settings | Settings with a mistake that the app would only notice later | They are checked | It says which one is wrong | D |
@@ -728,6 +729,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S90 the package | Throwaway machines with Debian 12 and 13 | Someone installs the `.deb`, upgrades, goes back, removes, installs again and purges it, an upgrade breaks, is interrupted or is cut off, the settings have a mistake, and a tarball was there before | It is as in section 10, `dpkg` agrees with what runs unless it says that an upgrade failed, and no data is lost | `make test-install` |
 | S91 the sign-in ends | Someone with a page open through the proxy, who has typed something, and an admin who is connected directly | The limit passes while the sign-in is good, after it has ended, or without the page asking. Someone else asks, or the browser sends something over the connection | While it is good, the page and what was typed stay. After it has ended, the page is gone. Without asking, the server ends the connection. Nothing else gives it more time. The admin's has no limit | A, U |
 | S92 the channels | Accounts with and without a specific channel, with Override on and off, and instances with and without a channel tag | An admin sets the default channel or changes an account's, with or without a "#", and stops come near. One of the channels doesn't work, or both are the same | The box on the page says who gets the alerts, and that is who gets them, once each. One that fails is tried again alone. Nothing on the pages moves. After the upgrade each account has the channel that it had | D, U |
+| S93 alerts on time | Instances in several accounts, and a stop that is set for soon | AWS doesn't answer a poll, 40 locked instances stop at the same time, or Slack says that there are too many messages | Each alert goes out when it is due, without waiting for AWS, for another alert or for the next minute. One that Slack refuses waits as long as it asks, and isn't sent if the stop is moved meanwhile. One that arrived isn't sent again if it can't be saved | D |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -746,7 +748,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
 | 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76, S80, S88 |
-| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83, S92 |
+| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83, S92, S93 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 | Installing | One file for a server, and `make` there, or a Debian package | S84 to S87, S90 |
 | Sign-in check | An open page loses access when the sign-in ends | S91 |

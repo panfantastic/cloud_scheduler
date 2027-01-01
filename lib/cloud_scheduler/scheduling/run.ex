@@ -140,7 +140,6 @@ defmodule CloudScheduler.Scheduling.Run do
         :told_channels,
         :warn_error,
         :told_holder_id,
-        :knew_holder_id,
         :dm_error
       ]
 
@@ -166,8 +165,7 @@ defmodule CloudScheduler.Scheduling.Run do
         :last_touched_by_id,
         :schedule_id,
         :timezone,
-        :told_holder_id,
-        :knew_holder_id
+        :told_holder_id
       ]
     end
 
@@ -181,7 +179,6 @@ defmodule CloudScheduler.Scheduling.Run do
         :told_channels,
         :warn_error,
         :told_holder_id,
-        :knew_holder_id,
         :dm_error,
         :came_on_at,
         :late_stop_at,
@@ -306,18 +303,7 @@ defmodule CloudScheduler.Scheduling.Run do
     end
 
     attribute :told_holder_id, :uuid do
-      description """
-      The user who needs no message about this stop any more if they hold the lock. They got
-      theirs, or it was already near when they set it or locked the instance.
-      """
-    end
-
-    attribute :knew_holder_id, :uuid do
-      description """
-      The user who set this stop, or locked the instance, when it was already nearer than
-      their own time. They get their message with the channel's, or none if they are also
-      `told_holder_id`.
-      """
+      description "The holder of the lock who has had their message about this stop."
     end
 
     attribute :dm_error, :string do
@@ -329,7 +315,7 @@ defmodule CloudScheduler.Scheduling.Run do
     end
 
     attribute :late_stop_at, :utc_datetime_usec do
-      description "When the stop began, if that was late. Then people are told so."
+      description "When the stop began, if that was late or whoever held the lock was still to be told."
     end
 
     attribute :ended_at, :utc_datetime_usec, public?: true
@@ -355,7 +341,7 @@ defmodule CloudScheduler.Scheduling.Run do
     belongs_to :last_touched_by, User
     belongs_to :schedule, Schedule, attribute_type: :integer
 
-    # Whoever held the lock when a late stop began, because the lock can end with the stop.
+    # Whoever held the lock then, because the lock can end with the stop.
     belongs_to :late_holder, User
 
     has_many :power_actions, PowerAction, sort: [id: :asc]

@@ -1,7 +1,7 @@
 defmodule CloudScheduler.AccountWorkersTest do
   use CloudScheduler.DataCase
 
-  alias CloudScheduler.{AccountWorkers, Inventory, Tick}
+  alias CloudScheduler.{AccountWorkers, Inventory, Scheduling, Tick}
   alias CloudScheduler.Inventory.AccountSwitch
 
   @moduletag :capture_log
@@ -72,6 +72,71 @@ defmodule CloudScheduler.AccountWorkersTest do
     FakeProvider.release()
     at("15:30")
     comes_true(fn -> seen("i-slow-3") != nil end)
+  end
+
+  test "S93 alerts on time: also while AWS doesn't answer a poll", %{slow: slow} do
+    put_setting(:slack_bot_token, "xoxb-test")
+    Inventory.update_account!(slow, %{specific_slack_channel: "ops"})
+    FakeProvider.hold(:list_instances, @slow)
+    running()
+    at("17:50")
+    Inventory.broadcast_change()
+    comes_true(fn -> FakeNotifier.messages() != [] end)
+    assert [%{target: {:channel, "ops"}}] = FakeNotifier.messages()
+    FakeProvider.release()
+  end
+
+  test "S93 alerts on time: a stop that is set for soon is told without waiting a minute" do
+    sam = user()
+    running()
+    id = seen("i-1").id
+    Inventory.lock_instance!(id, actor: sam)
+    at("15:10")
+    soon = DateTime.add(FakeClock.now(), 40)
+    Scheduling.set_stop_time!(id, %{stop_at: soon}, actor: sam)
+    comes_true(fn -> FakeNotifier.messages() != [] end)
+    assert [%{target: {:user, "sam@example.com"}, message: message}] = FakeNotifier.messages()
+    assert message.title =~ "stops at 15:10"
+    assert sent(:stop) == []
+  end
+
+  test "S93 alerts on time: one that Slack doesn't answer holds up no other" do
+    sam = user()
+    put_setting(:default_slack_channel, "ops")
+    running()
+    FakeNotifier.hang()
+    Scheduling.set_stop_time!(seen("i-1").id, %{stop_at: utc("15:10")}, actor: sam)
+    comes_true(fn -> FakeNotifier.attempts() != [] end)
+    FakeNotifier.recover()
+    cloud_instance("i-3", state: :running)
+    Inventory.Poller.poll_all()
+    Scheduling.set_stop_time!(seen("i-3").id, %{stop_at: utc("15:05")}, actor: sam)
+    comes_true(fn -> FakeNotifier.messages() != [] end)
+    assert [%{message: %{title: title}}] = FakeNotifier.messages()
+    assert title =~ "15:05"
+    stop_alerts()
+  end
+
+  # Those that hang would outlive the test.
+  defp stop_alerts do
+    for pid <- Task.Supervisor.children(CloudScheduler.TaskSupervisor),
+        do: Process.exit(pid, :kill)
+  end
+
+  test "S93 alerts on time: not about one that was stopped while the app was off" do
+    put_setting(:first_poll_limit_ms, 5_000)
+    put_setting(:default_slack_channel, "ops")
+    Scheduling.set_stop_time!(seen("i-1").id, %{stop_at: utc("16:00")}, actor: user())
+    at("15:50")
+    FakeProvider.change_instance("i-1", state: :stopped)
+    FakeProvider.hold(:list_instances, "111111111111")
+    running()
+    Process.sleep(100)
+    assert FakeNotifier.attempts() == []
+    FakeProvider.release()
+    comes_true(fn -> state("i-1") == :stopped end)
+    Process.sleep(50)
+    assert FakeNotifier.attempts() == []
   end
 
   test "S61 a slow account: ending one that hangs doesn't hold up starting another", ctx do

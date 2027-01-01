@@ -12,6 +12,7 @@ defmodule CloudScheduler.Ticker do
   require Logger
 
   alias CloudScheduler.{Clock, Inventory, Tick}
+  alias CloudScheduler.Scheduling.Warnings
 
   def child_spec(opts),
     do: %{id: Keyword.get(opts, :id, __MODULE__), start: {__MODULE__, :start_link, [opts]}}
@@ -106,7 +107,15 @@ defmodule CloudScheduler.Ticker do
   # A millisecond more than is left, so that it is due by then.
   def until_next_look(looked_at, scope \\ :all) do
     now = Clock.now()
-    at = Tick.next_look(looked_at, now, scope)
-    if at, do: max(DateTime.diff(at, now, :millisecond), 0) + 1
+    until(Tick.next_look(looked_at, now, scope), now)
   end
+
+  @doc false
+  def until_next_warning(_looked_at, scope \\ :all) do
+    now = Clock.now()
+    until(Warnings.next(now, scope), now)
+  end
+
+  defp until(nil, _now), do: nil
+  defp until(at, now), do: max(DateTime.diff(at, now, :millisecond), 0) + 1
 end

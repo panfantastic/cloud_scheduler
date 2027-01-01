@@ -2,6 +2,24 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.28.0 (build 28, 1 January 2027)
+
+- **Whoever has locked an instance always gets their direct message.** Until now there was none
+  about a near stop that they set themselves, or if they locked the instance when its stop was
+  near. Now it comes at once if their own warning time has passed. A stop that is moved gets a new
+  message.
+- If Slack was down until the stop, or the stop was only seconds away, they are told after it.
+- **Alerts no longer wait for AWS.** An account whose AWS answered slowly could get its alerts
+  late. They now go out by themselves, within a minute of when they are due, and within seconds
+  for a stop that is set for soon.
+- **One alert that Slack doesn't answer, or makes wait, no longer holds up the others.**
+- If many instances stop at once and Slack says that there are too many messages, each alert gets
+  a turn as soon as Slack allows it, instead of failing and waiting a minute. Slack takes about one
+  a second for each channel, so with more than about 50 at once to one channel the last ones take
+  over a minute.
+- After a restart, alerts wait for the first look at AWS, for up to 30 seconds. So there is none
+  about an instance that was stopped while the scheduler was off.
+
 ## 0.27.0 (build 27, 1 January 2027)
 
 - **One default Slack channel for everything.** It is at the top of **Settings**, and gets the

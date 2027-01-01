@@ -23,9 +23,12 @@ defmodule CloudScheduler.Application do
       CloudScheduler.Configuration,
       {Phoenix.PubSub, name: CloudScheduler.PubSub},
       CloudSchedulerWeb.LiveSocket.registry(),
-      {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
+      CloudScheduler.Notifier.Turns,
+      CloudScheduler.Scheduling.AlertDelivery.registry(),
       # Each queue holds a connection to its region open, and by default there are 50.
       {Finch, name: CloudScheduler.Finch, pools: %{default: [size: 200]}},
+      # After what its tasks need, so that they can finish when the app stops.
+      {Task.Supervisor, name: CloudScheduler.TaskSupervisor},
       CloudScheduler.AWS.Session,
       CloudScheduler.Inventory.Checks
     ] ++

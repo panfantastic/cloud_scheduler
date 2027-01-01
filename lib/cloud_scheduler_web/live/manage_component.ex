@@ -667,7 +667,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
       <.lock_box
         lock={@lock}
-        run={@instance.open_run}
         unlock_on_stop?={@instance.unlock_on_stop}
         ask={ask("unlock-modal-#{@instance.id}")}
         on?={@on? and !@stopping?}
@@ -837,7 +836,6 @@ defmodule CloudSchedulerWeb.ManageComponent do
   end
 
   attr :lock, :any, required: true
-  attr :run, :any, required: true, doc: "the one that is open, or nil"
   attr :unlock_on_stop?, :boolean, required: true
   attr :on?, :boolean, required: true
   attr :ask, JS, required: true, doc: "opens the question before someone else's lock is ended"
@@ -872,7 +870,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           <p id="lock-title" class="max-sm:pr-9 font-bold wrap-anywhere">
             {if @lock == :open, do: "Not locked", else: lock_title(@lock)}
           </p>
-          <p aria-live="polite">{lock_words(@lock, @on?, @run)}</p>
+          <p aria-live="polite">{lock_words(@lock, @on?)}</p>
         </div>
         <%!-- Another ID for each, so that a double click doesn't undo itself. --%>
         <button
@@ -948,31 +946,23 @@ defmodule CloudSchedulerWeb.ManageComponent do
     """
   end
 
-  defp lock_words(:open, false, _run), do: "You can lock it once it is running."
+  defp lock_words(:open, false), do: "You can lock it once it is running."
 
-  defp lock_words(:open, true, _run),
+  defp lock_words(:open, true),
     do: "Anyone can change it. Lock it to stop other people changing it."
 
-  defp lock_words({:own, user}, on?, run),
-    do: "Only you or an admin can change it." <> slack_words(user, "you", on?, run)
+  defp lock_words({:own, user}, on?),
+    do: "Only you or an admin can change it." <> slack_words(user, "you", on?)
 
-  defp lock_words({:shut, holder}, on?, run),
-    do: "Only they or an admin can change it." <> slack_words(holder, "them", on?, run)
+  defp lock_words({:shut, holder}, on?),
+    do: "Only they or an admin can change it." <> slack_words(holder, "them", on?)
 
-  defp lock_words({:admin, _holder}, _on?, _run),
+  defp lock_words({:admin, _holder}, _on?),
     do: "You can change it because you are an admin. The app asks you first."
 
-  defp slack_words(holder, whom, on?, run) do
-    cond do
-      not on? or not warned?(holder) -> ""
-      too_soon?(run, holder.id) -> " It stops too soon for Slack to warn #{whom}."
-      true -> " Slack warns #{whom} before it stops."
-    end
+  defp slack_words(holder, whom, on?) do
+    if on? and warned?(holder), do: " Slack warns #{whom} before it stops.", else: ""
   end
-
-  # They knew of the stop, and it was nearer than the channel's time.
-  defp too_soon?(%{told_holder_id: id, knew_holder_id: id}, id), do: true
-  defp too_soon?(_run, _id), do: false
 
   defp warned?(user), do: Settings.slack_bot_token() != nil and not DirectAdmin.email?(user.email)
 

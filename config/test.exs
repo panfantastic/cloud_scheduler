@@ -31,6 +31,8 @@ config :cloud_scheduler,
   slack_bot_token: "xoxb-test",
   slack_http_client: {CloudScheduler.FakeSlackHttp, []},
   power_actions: :live,
+  alert_ms: %{turn: 1, save_again: 10, gather: 0, look_again: 60_000},
+  first_poll_limit_ms: 50,
   account_admin_emails: ["sam@example.com"],
   ticker: false
 

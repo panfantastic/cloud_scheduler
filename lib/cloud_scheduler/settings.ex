@@ -56,8 +56,14 @@ defmodule CloudScheduler.Settings do
   @doc "The channel for the alerts of every account, or nil. Only the Settings page changes it."
   def default_slack_channel, do: fetch!(:default_slack_channel)
 
-  @doc "How long all the warnings of one tick may take together."
+  @doc "How long Slack may take to answer about one alert."
   def warn_limit_ms, do: fetch!(:warn_limit_ms)
+
+  @doc "How long parts of sending an alert wait, in milliseconds."
+  def alert_ms(part), do: Map.fetch!(fetch!(:alert_ms), part)
+
+  @doc "How long alerts wait for the first poll, which can find that an instance is off."
+  def first_poll_limit_ms, do: fetch!(:first_poll_limit_ms)
 
   @doc "Unless this is true, starts and stops are only logged."
   def power_actions_live?, do: fetch!(:power_actions) == :live

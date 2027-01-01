@@ -1,8 +1,8 @@
 defmodule CloudScheduler.Tick do
   @moduledoc """
-  The work done every minute, in two parts that don't wait for each other in the app:
-  `watch/0` polls, tidies up and warns, and `look/0` starts and stops what is due. `look/0` also runs
-  in between, just when something is due.
+  The work done every minute, in parts that don't wait for each other in the app: `watch/0`
+  polls, `look/0` starts and stops what is due, and `warn/0` tells people about stops that are
+  near. The last two also run in between, just when something is due.
 
   In the app each account does both by itself: see `CloudScheduler.AccountWorker`. Tests
   call them for every account, or `run/0`, which does all of it in order.
@@ -46,10 +46,14 @@ defmodule CloudScheduler.Tick do
   def look(scope \\ :all),
     do: Clock.now() |> steps(scope) |> Keyword.take([:fire, :stop, :send]) |> run()
 
-  @doc "Polls the regions that are due, and warns about stops that are near."
+  @doc "Polls the regions that are due."
   @spec watch(Inventory.scope()) :: :ok
   def watch(scope \\ :all),
-    do: Clock.now() |> steps(scope) |> Keyword.take([:poll, :warn]) |> run()
+    do: Clock.now() |> steps(scope) |> Keyword.take([:poll]) |> run()
+
+  @doc "Tells people about stops that are near, without waiting until Slack has answered."
+  @spec warn(Inventory.scope()) :: :ok
+  def warn(scope \\ :all), do: run(warn: fn -> Warnings.start(Clock.now(), scope) end)
 
   @doc "For every account at once, those that are off included."
   @spec tidy() :: :ok

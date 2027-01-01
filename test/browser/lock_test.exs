@@ -88,7 +88,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     |> assert_has("#lock-box", text: "You can lock it once it is running.")
   end
 
-  test "S82 a stop nearer than one's own time: the lock says when no message will come",
+  test "S82 a stop nearer than one's own time: the lock still promises a message",
        %{conn: conn, id: id} do
     conn = manage(conn)
     before = places(conn)
@@ -103,8 +103,8 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     Scheduling.set_stop_time!(id, %{stop_at: near}, actor: user())
 
     conn
-    |> assert_has("#lock-box", text: "It stops too soon for Slack to warn you.")
-    |> screenshot("s82_too_soon.png")
+    |> assert_has("#notice, #manage", text: "Stops")
+    |> assert_has("#lock-box", text: "Slack warns you before it stops.")
 
     assert places(conn) == before
   end

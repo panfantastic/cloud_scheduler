@@ -9,7 +9,7 @@ defmodule CloudScheduler.Scheduling.StopAlert do
   alias CloudScheduler.Accounts.{DirectAdmin, User}
   alias CloudScheduler.Inventory.ListField
   alias CloudScheduler.Notifier.Message
-  alias CloudScheduler.Scheduling.RegionZone
+  alias CloudScheduler.Scheduling.{RegionZone, Transitions}
   alias CloudScheduler.Settings
 
   @doc "For the `:channel`, or for the `:holder` of the lock. The run has its instance loaded."
@@ -34,8 +34,9 @@ defmodule CloudScheduler.Scheduling.StopAlert do
   defp words(run, _whom, time) do
     now = if run.status == :ended, do: "has now stopped", else: "is stopping now"
 
-    {"was due to stop at #{time} and #{now}",
-     "It is late because the scheduler was offline or busy.", "Open"}
+    late = "It is late because the scheduler was offline or busy."
+    late? = Transitions.late?(run, run.late_stop_at)
+    {"was due to stop at #{time} and #{now}", if(late?, do: late), "Open"}
   end
 
   defp locked(nil, _whom), do: nil

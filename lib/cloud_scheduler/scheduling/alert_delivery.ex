@@ -46,14 +46,9 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
 
   # `held` has those that were tried and may not go yet: whether Slack makes them wait or they
   # failed, until when, and why.
-  defp deliver({run_id, _stop_at, _whom} = key, began, held) do
+  defp deliver(key, began, held) do
     now = Clock.now()
-
-    alerts =
-      for {_run, to} = alert <- Warnings.due(now, query: [filter: [id: run_id]]),
-          Warnings.key(alert) == key,
-          into: %{},
-          do: {to, alert}
+    alerts = for {_run, to} = alert <- due(key, now), into: %{}, do: {to, alert}
 
     held = Map.take(held, Map.keys(alerts))
     ready = for {to, alert} <- alerts, not held?(held[to]), do: alert
@@ -71,6 +66,23 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
       true ->
         :ok
     end
+  end
+
+  defp due({run_id, _stop_at, _whom} = key, now) do
+    for alert <- Warnings.due(now, query: [filter: [id: run_id]]),
+        Warnings.key(alert) == key,
+        do: alert
+  end
+
+  # Asked just before it goes. Meanwhile the stop time can have passed or been moved, or someone
+  # has stopped or unlocked the instance.
+  defp still?({run, _to} = alert) do
+    alert
+    |> Warnings.key()
+    |> due(Clock.now())
+    |> Enum.any?(fn {now, _to} ->
+      {now.status, now.late_stop_at} == {run.status, run.late_stop_at}
+    end)
   end
 
   defp held?(nil), do: false
@@ -233,8 +245,9 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
   # Returns whom it reached, or that it has to wait, or each error and whom that was for.
   defp send_one({_run, :all_told}, _now), do: {:ok, nil}
 
-  defp send_one({run, to}, now) do
+  defp send_one({run, to} = alert, now) do
     message = StopAlert.message(run, if(to == :holder, do: :holder, else: :channel), now)
+    message = %{message | still?: fn -> still?(alert) end}
     targets = targets(run, to)
 
     if Settings.power_actions_live?() do
@@ -259,6 +272,10 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
 
         {:busy, ms, error} ->
           {:halt, {:busy, target, ms, error}}
+
+        # It is neither told nor a failure. What has happened is told once the stop has begun.
+        :too_late ->
+          {:halt, {:error, failures}}
 
         {:error, error} ->
           Logger.warning("Can't warn #{name} on Slack: #{error}")

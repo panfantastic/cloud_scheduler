@@ -58,6 +58,23 @@ defmodule CloudScheduler.SlackNotifierTest do
     end
   end
 
+  test "S94 after the stop time: nothing is sent if looking for the person took until then" do
+    user = user()
+    at("09:57")
+    still? = fn -> DateTime.before?(FakeClock.now(), utc("09:58")) end
+    message = %Message{title: "x", link: {"a", "b"}, small: "x", still?: still?}
+
+    FakeSlackHttp.answer(fn
+      %{path: "/api/users.lookupByEmail"} -> at("09:58") && {200, @found}
+      _post -> {200, %{ok: true}}
+    end)
+
+    assert SlackNotifier.notify({:user, user.email}, message) == :too_late
+    assert paths() == ["/api/users.lookupByEmail"]
+    at("09:57")
+    assert SlackNotifier.notify({:user, user.email}, message) == :ok
+  end
+
   test "S78 the alert: bold, text, a link and small text, with nothing read as markup" do
     slack(%{"chat.postMessage" => {200, %{ok: true}}})
 

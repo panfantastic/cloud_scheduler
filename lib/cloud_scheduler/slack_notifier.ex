@@ -31,8 +31,7 @@ defmodule CloudScheduler.SlackNotifier do
       if user && code in @wrong_id, do: remember(user, nil, nil)
       explain({:error, code})
     else
-      :ok -> :ok
-      error -> explain(error)
+      other -> explain(other)
     end
   end
 
@@ -102,7 +101,10 @@ defmodule CloudScheduler.SlackNotifier do
 
     headers = [{"content-type", "application/json; charset=utf-8"}]
 
-    with {:ok, _reply} <- call(:post, "chat.postMessage", Jason.encode!(body), headers), do: :ok
+    if Message.too_late?(message),
+      do: :too_late,
+      else:
+        with({:ok, _} <- call(:post, "chat.postMessage", Jason.encode!(body), headers), do: :ok)
   end
 
   defp content(text) when is_binary(text), do: %{text: escape(text)}
@@ -163,7 +165,7 @@ defmodule CloudScheduler.SlackNotifier do
     end
   end
 
-  defp explain(:ok), do: :ok
+  defp explain(result) when result in [:ok, :too_late], do: result
   # Everyone can see this with the instance, so it never has what someone typed about
   # themselves.
   defp explain({:not_on_slack, email}), do: {:error, "#{email} isn't on Slack"}

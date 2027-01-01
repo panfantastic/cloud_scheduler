@@ -437,6 +437,127 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     end
   end
 
+  describe "S94 after the stop time: nothing says that it is about to stop," do
+    setup ctx do
+      start(ctx.user, %{minutes: 60})
+      tick_until("09:00")
+      Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+      tick_until("09:42")
+      at("09:57")
+      :ok
+    end
+
+    # The stop is at 09:58. From then on only what has happened is told, and only to Sam.
+    defp only_afterwards do
+      assert warned() == []
+      put_setting(:notifier, FakeNotifier)
+      FakeNotifier.recover()
+      tick_until("10:05")
+      assert [{{:user, "sam@example.com"}, title}] = titles()
+      assert title =~ "was due to stop at 09:58"
+      assert %{warned_at: nil} = List.first(Scheduling.list_runs!(seen("i-1").id))
+    end
+
+    test "when Slack made it wait until then" do
+      busy(2, 1, fn -> at("09:58") end)
+      Warnings.run(FakeClock.now())
+      only_afterwards()
+    end
+
+    test "when it is tried again after it failed" do
+      FakeNotifier.fail("down")
+      Warnings.run(FakeClock.now())
+      at("09:58")
+      FakeNotifier.recover()
+      Warnings.run(FakeClock.now())
+      only_afterwards()
+    end
+
+    test "when the first channel took until then to fail, and that is the error" do
+      put_setting(:notifier, __MODULE__.UntilTheStop)
+      Warnings.run(FakeClock.now())
+
+      assert %{warn_error: "down (team-web)", dm_error: nil, told_holder_id: nil} =
+               open_run("i-1")
+
+      only_afterwards()
+    end
+  end
+
+  describe "S95 no message:" do
+    setup ctx do
+      put_setting(:account_admin_emails, ["alex@example.com"])
+      start(ctx.user, %{minutes: 60})
+      tick_until("09:00")
+      Inventory.lock_instance!(seen("i-1").id, actor: ctx.user)
+      {:ok, admin: user("alex@example.com")}
+    end
+
+    test "an admin uses Stop now on someone else's instance, before or after an alert was due",
+         ctx do
+      FakeNotifier.fail("down")
+      tick_until("09:45")
+      assert open_run("i-1").dm_error == "down"
+      Scheduling.stop_run!(seen("i-1").id, %{override_lock: true}, actor: ctx.admin)
+      FakeNotifier.recover()
+      tick_until("10:30")
+      assert [_one] = sent(:stop)
+      assert warned() == []
+    end
+
+    test "an admin uses Stop now while an alert is being sent", ctx do
+      id = seen("i-1").id
+      at("09:43")
+      put_setting(:notifier, __MODULE__.Meanwhile)
+      stop = fn -> Scheduling.stop_run!(id, %{override_lock: true}, actor: ctx.admin) end
+      Application.put_env(:cloud_scheduler, :meanwhile, stop)
+      on_exit(fn -> Application.delete_env(:cloud_scheduler, :meanwhile) end)
+      Inventory.unlock_instance!(id, actor: ctx.user)
+      Warnings.run(FakeClock.now())
+      assert warned() == []
+    end
+
+    test "a stop fails", ctx do
+      FakeProvider.fail([call: :stop], "UnauthorizedOperation")
+      tick_until("10:20")
+      assert open_run("i-1").status == :stop_failed
+
+      assert Enum.sort(warned()) == [
+               {"09:43", {:channel, "team-web"}},
+               {"09:43", {:user, ctx.user.email}}
+             ]
+    end
+
+    test "a start fails", ctx do
+      tick_until("10:05")
+      before = warned()
+      FakeProvider.fail([call: :start], "UnauthorizedOperation")
+      start(ctx.user, %{minutes: 60})
+      tick_until("11:30")
+      assert seen("i-1").power_error != nil
+      assert warned() == before
+    end
+  end
+
+  # Someone does something while the tag's channel is tried.
+  defmodule Meanwhile do
+    def notify({:channel, "team-web"}, _message) do
+      Application.fetch_env!(:cloud_scheduler, :meanwhile).()
+      {:error, "down"}
+    end
+
+    def notify(target, message), do: CloudScheduler.FakeNotifier.notify(target, message)
+  end
+
+  # The time passes while the tag's channel is tried, and while a person is looked for.
+  defmodule UntilTheStop do
+    import CloudScheduler.Factory
+
+    def notify({:channel, "team-web"}, _message), do: at("09:58") && {:error, "down"}
+    def notify({:user, _email}, _message), do: :too_late
+    def notify(target, message), do: CloudScheduler.FakeNotifier.notify(target, message)
+  end
+
   defp disk_full do
     Repo.query!("""
     CREATE TRIGGER full BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk is full'); END
@@ -631,7 +752,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     assert [%{message: message}] = FakeNotifier.messages()
 
     # The region is in Ireland.
-    assert message == %Notifier.Message{
+    assert %{message | still?: nil} == %Notifier.Message{
              title: "web-1 stops at 09:58 today (Dublin time)",
              link:
                {"Add time to web-1",

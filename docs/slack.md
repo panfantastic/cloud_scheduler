@@ -173,7 +173,11 @@ told about the new one.
 Alerts go out within a minute of when they are due, if Slack works. If more than about 50 go to
 one channel at the same time, the last ones take longer, because Slack takes about one a second.
 
-If whoever has locked an instance couldn't be told before it stopped, they are told after it, for
+**Stop now** sends no message, and nor does a start or a stop that fails. The scheduler shows a
+failure with the instance.
+
+Once the stop time has passed, no message says that the instance is about to stop. If whoever has
+locked an instance couldn't be told before it stopped, they are told after it, for
 up to an hour.
 
 If the scheduler was off when an instance should have stopped, it stops the instance as soon

@@ -2,6 +2,13 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.29.0 (build 29, 1 January 2027)
+
+- **Once the stop time has passed, no message says that an instance is about to stop.** The time was
+  checked before each try, but a try could take some seconds, for example while Slack looked for the
+  person. Now it is checked just before the message goes. The same goes for a stop that was moved,
+  and for **Stop now**, in those seconds.
+
 ## 0.28.0 (build 28, 1 January 2027)
 
 - **Whoever has locked an instance always gets their direct message.** Until now there was none

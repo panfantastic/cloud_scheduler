@@ -1,7 +1,7 @@
 defmodule CloudSchedulerWeb.Browser.AccountsTest do
   use CloudSchedulerWeb.BrowserCase
 
-  alias CloudScheduler.{FakeEventSource, FakeProvider, Inventory, Tick}
+  alias CloudScheduler.{Configuration, FakeEventSource, FakeProvider, Inventory, Tick}
   alias CloudScheduler.Inventory.{AccountSwitch, EventListener, EventQueues}
 
   @moduletag :capture_log
@@ -29,7 +29,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
 
   test "S81 no Slack channel: an account without one says so, while Slack is used", %{conn: conn} do
     account(slack_tag_key: "slack_channel")
-    account(name: "Second", account_ref: "222222222222", default_slack_channel: "ops")
+    account(name: "Second", account_ref: "222222222222", specific_slack_channel: "ops")
     account(name: "Off", account_ref: "333333333333") |> Inventory.set_account_status!(:off)
 
     conn
@@ -38,6 +38,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       text: "and it has no slack_channel tag, nobody is told before it stops"
     )
     |> assert_has("[data-role=no-channel]", count: 1)
+    |> refute_has("dt", text: "Default channel")
     |> screenshot("s81_no_channel.png")
 
     put_setting(:slack_bot_token, nil)
@@ -295,7 +296,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     before =
       places(
         conn,
-        "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+        "#account-form input:not([type=hidden]), #account-form a, #account-form button:not(.help-box *)",
         9
       )
 
@@ -317,7 +318,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
 
     assert places(
              conn,
-             "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+             "#account-form input:not([type=hidden]), #account-form a, #account-form button:not(.help-box *)",
              9
            ) == before
 
@@ -467,7 +468,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> visit("/accounts/#{account.id}/edit")
       |> assert_has("[data-phx-main].phx-connected")
       |> assert_has("#save-account[disabled]")
-      |> assert_has("#account-check", text: "No changes to save.")
+      |> assert_has("#account-status", text: "No changes to save.")
       |> screenshot("s76_account.png")
       # The tooltip that waits at the edge doesn't make the page wider.
       |> evaluate(
@@ -478,7 +479,7 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     before =
       places(
         conn,
-        "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+        "#account-form input:not([type=hidden]), #account-form a, #account-form button:not(.help-box *)",
         9
       )
 
@@ -486,11 +487,11 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       conn
       |> fill_in("Name", with: "Other")
       |> assert_has("#save-account:enabled")
-      |> refute_has("#account-check", text: "No changes")
+      |> refute_has("#account-status", text: "No changes")
 
     assert places(
              conn,
-             "#account-form input, #account-form a, #account-form button:not(.help-box *)",
+             "#account-form input:not([type=hidden]), #account-form a, #account-form button:not(.help-box *)",
              9
            ) == before
 
@@ -504,9 +505,145 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
     |> visit("/accounts/new")
     |> assert_has("[data-phx-main].phx-connected")
     |> assert_has("#save-account[disabled]")
-    |> assert_has("#account-check", text: "Fill in the account's details first.")
+    |> assert_has("#account-status", text: "Fill in the account's details first.")
     |> fill_in("Name", with: "New")
     |> assert_has("#save-account:enabled")
+  end
+
+  @fields "#account-form input:not([type=hidden]), #account-form button:not(.help-box *), #account-form label, #alert-routes"
+
+  for {size, width} <- [{"wide", 1280}, {"phone", 430}, {"narrow", 400}] do
+    @tag browser_context_opts: [
+           viewport: %{width: width, height: 1000},
+           extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+         ]
+    test "S92 the channels: an account shows who gets its alerts, #{size}", %{conn: conn} do
+      put_setting(:default_slack_channel, "instance-alerts")
+      account = account(slack_tag_key: "slack_channel")
+
+      conn =
+        conn
+        |> visit("/accounts/#{account.id}/edit")
+        |> assert_has("[data-phx-main].phx-connected")
+        |> assert_has("#alert-routes", text: "instance-alerts Default channel")
+        |> assert_has("#override-word", text: "Off")
+        |> assert_has("#account-status", text: "No changes to save.")
+        |> screenshot("s92_account_default_#{unquote(size)}.png", full_page: true)
+
+      before = places(conn, @fields, 9)
+
+      conn =
+        conn
+        |> fill_in("Specific channel", with: "#prod-alerts")
+        |> assert_has("#alert-routes", text: "prod-alerts Specific channel")
+        |> refute_has("#alert-routes", text: "#prod")
+        |> assert_has("#account-status", text: "Not saved yet.")
+        |> screenshot("s92_account_both_#{unquote(size)}.png", full_page: true)
+
+      assert places(conn, @fields, 9) == before
+
+      conn =
+        conn
+        |> check("Override the default channel")
+        |> assert_has("#override-word", text: "On")
+        |> refute_has("#alert-routes", text: "instance-alerts")
+
+      assert places(conn, @fields, 9) == before
+
+      conn =
+        conn
+        |> fill_in("Specific channel", with: "")
+        |> assert_has("#alert-routes", text: "No channel")
+        |> assert_has("#alert-routes", text: "Add a specific channel, or turn Override off.")
+        |> screenshot("s92_account_none_#{unquote(size)}.png", full_page: true)
+
+      assert places(conn, @fields, 9) == before
+
+      conn =
+        conn
+        |> fill_in("Specific channel", with: "ops, prod")
+        |> assert_has("#account-form", text: "Type the name or ID of one channel, such as ops.")
+        |> screenshot("s92_account_mistake_#{unquote(size)}.png", full_page: true)
+
+      assert places(conn, @fields, 9) == before
+
+      conn =
+        conn
+        |> fill_in("Specific channel", with: "#prod-alerts")
+        |> click_button("Save")
+        |> assert_has("[data-account='111111111111']", text: "prod-alerts")
+        |> assert_has("dd", text: "Overridden, so it gets no alerts from here")
+
+      assert [%{specific_slack_channel: "prod-alerts", override_default_channel: true}] =
+               Inventory.list_accounts!()
+
+      # It is as it was saved, and putting a "#" in front changes nothing.
+      conn
+      |> visit("/accounts/#{account.id}/edit")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("#override-word", text: "On")
+      |> assert_has("#alert-routes", text: "prod-alerts Specific channel")
+      |> fill_in("Specific channel", with: "#prod-alerts ")
+      |> assert_has("#account-status", text: "No changes to save.")
+    end
+  end
+
+  test "S92 the channels: the page follows a default channel that is set meanwhile",
+       %{conn: conn} do
+    put_setting(:default_slack_channel, nil)
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    account = account()
+    edit = "/accounts/#{account.id}/edit"
+
+    conn =
+      conn
+      |> visit(edit)
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("#alert-routes",
+        text: "Add a specific channel, or a default channel in Settings."
+      )
+
+    :ok = Configuration.change(%{default_slack_channel: "ops"}, user())
+
+    conn =
+      conn
+      |> assert_has("#alert-routes", text: "ops Default channel")
+      |> visit("/accounts")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("[data-role=default-channel]",
+        text: "Slack alerts go to the default channel, ops."
+      )
+      |> refute_has("[data-role=no-channel]")
+      |> screenshot("s92_accounts.png")
+
+    before = places(conn)
+    :ok = Configuration.change(%{default_slack_channel: ""}, user())
+    conn = assert_has(conn, "[data-role=no-channel]", text: "No Slack channel.")
+    assert places(conn) == before
+  end
+
+  test "S92 the channels: a new account can have its own from the start", %{conn: conn} do
+    put_setting(:default_slack_channel, nil)
+
+    conn
+    |> visit("/accounts/new")
+    |> assert_has("[data-phx-main].phx-connected")
+    |> assert_has("#alert-routes", text: "Alerts from this account go to")
+    |> check("Override the default channel")
+    |> assert_has("#alert-routes", text: "Add a specific channel.")
+    |> assert_has("#save-account:enabled")
+    |> uncheck("Override the default channel")
+    |> assert_has("#save-account[disabled]")
+    |> fill_in("Name", with: "New")
+    |> fill_in("AWS account number", with: "222222222222")
+    |> fill_in("Role ARN", with: "arn:aws:iam::222222222222:role/scheduler")
+    |> fill_in("Regions, with commas between", with: "eu-west-1")
+    |> fill_in("Specific channel", with: "ops")
+    |> click_button("Save")
+    |> assert_has("h2", text: "New")
+
+    assert [%{specific_slack_channel: "ops", override_default_channel: false}] =
+             Inventory.list_accounts!()
   end
 
   test "S58 removed: another number after a refusal is another account", %{conn: conn} do

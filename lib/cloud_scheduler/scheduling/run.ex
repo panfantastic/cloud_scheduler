@@ -134,7 +134,16 @@ defmodule CloudScheduler.Scheduling.Run do
 
     update :record_warning do
       description "Fails as stale if the stop has been moved since the run was read."
-      accept [:warned_at, :warn_error, :told_holder_id, :knew_holder_id, :dm_error]
+
+      accept [
+        :warned_at,
+        :told_channels,
+        :warn_error,
+        :told_holder_id,
+        :knew_holder_id,
+        :dm_error
+      ]
+
       argument :seen_stop_at, :utc_datetime_usec, allow_nil?: false
       require_atomic? false
 
@@ -169,6 +178,7 @@ defmodule CloudScheduler.Scheduling.Run do
         :stop_at,
         :last_touched_by_id,
         :warned_at,
+        :told_channels,
         :warn_error,
         :told_holder_id,
         :knew_holder_id,
@@ -282,11 +292,17 @@ defmodule CloudScheduler.Scheduling.Run do
     end
 
     attribute :warned_at, :utc_datetime_usec do
-      description "When the channel was told about the stop."
+      description "When the last of its channels was told about the stop."
+    end
+
+    attribute :told_channels, {:array, :string} do
+      description "Those that have been told so far, which aren't told again."
+      allow_nil? false
+      default []
     end
 
     attribute :warn_error, :string do
-      description "Why the channel couldn't be told, so far."
+      description "Why a channel couldn't be told, so far."
     end
 
     attribute :told_holder_id, :uuid do

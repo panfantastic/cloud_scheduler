@@ -23,7 +23,7 @@ defmodule CloudSchedulerWeb.AdminNetworksTest do
   setup do
     put_setting(:account_admin_emails, [])
     put_setting(:api_local_addr_ranges, ["10.1.0.0/16", "2001:db8:1::/48"])
-    account(default_slack_channel: "ops")
+    account(specific_slack_channel: "ops")
     at("15:00")
     cloud_instance("i-1")
     Tick.start()

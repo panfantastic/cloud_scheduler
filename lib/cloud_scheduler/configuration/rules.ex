@@ -1,6 +1,8 @@
 defmodule CloudScheduler.Configuration.Rules do
   @moduledoc "Which settings can be changed in the app, and to what. SPEC.md, section 8."
 
+  alias CloudScheduler.AlertChannels
+
   # The least and the most. Each name ends with its unit.
   @numbers [
     default_run_minutes: {1, 30 * 24 * 60},
@@ -13,7 +15,7 @@ defmodule CloudScheduler.Configuration.Rules do
     run_history_days: {1, 366}
   ]
 
-  def names, do: Keyword.keys(@numbers) ++ [:default_timezone]
+  def names, do: Keyword.keys(@numbers) ++ [:default_timezone, :default_slack_channel]
 
   @doc "Turns the text of every setting into values, or says what is wrong with which."
   def read(texts) do
@@ -28,6 +30,11 @@ defmodule CloudScheduler.Configuration.Rules do
     if match?({:ok, _}, DateTime.now(text)),
       do: {:ok, text},
       else: {:error, "Choose a time zone."}
+  end
+
+  defp read(:default_slack_channel, text) do
+    name = AlertChannels.clean(text)
+    if error = AlertChannels.mistake(name), do: {:error, error}, else: {:ok, name}
   end
 
   defp read(name, text) do

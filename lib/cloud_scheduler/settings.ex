@@ -53,6 +53,9 @@ defmodule CloudScheduler.Settings do
   @doc "Nil when there is no Slack, and then there are no warnings."
   def slack_bot_token, do: fetch!(:slack_bot_token)
 
+  @doc "The channel for the alerts of every account, or nil. Only the Settings page changes it."
+  def default_slack_channel, do: fetch!(:default_slack_channel)
+
   @doc "How long all the warnings of one tick may take together."
   def warn_limit_ms, do: fetch!(:warn_limit_ms)
 

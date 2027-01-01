@@ -5,11 +5,12 @@ defmodule CloudSchedulerWeb.SettingsLive do
   """
   use CloudSchedulerWeb, :live_view
 
+  import CloudSchedulerWeb.SlackChannel
   import CloudSchedulerWeb.ZoneField
 
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings"}}
 
-  alias CloudScheduler.{Clock, Configuration, Inventory, Settings}
+  alias CloudScheduler.{AlertChannels, Clock, Configuration, Inventory, Settings}
   alias CloudScheduler.Inventory.ListLayout
   alias CloudSchedulerWeb.{Older, Times, Viewer, Zones}
 
@@ -20,7 +21,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        "When nobody chooses. Also for instances that are started outside the app."},
     warn_minutes:
       {"Warn this long before a stop",
-       "In the Slack channel. People choose the time of their own messages on Account."},
+       "In the Slack channels. People choose the time of their own messages on Account."},
     quiet_poll_minutes:
       {"Ask AWS after hearing nothing for",
        "Shorter shows changes made in AWS sooner. At most half the warning time."},
@@ -43,6 +44,9 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   @zone_label "Fallback time zone"
 
+  # It has a form and a Save of its own.
+  @slack [:default_slack_channel]
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
@@ -62,6 +66,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        form: current,
        arrangement: Settings.list_layout(),
        message: nil,
+       slack_message: nil,
        history: Older.again(&Configuration.history/1, nil)
      )}
   end
@@ -74,7 +79,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
         {name, if(to_string(name) == field, do: text(params[field]), else: text)}
       end)
 
-    {:noreply, assign(socket, form: form, message: nil)}
+    {:noreply, assign(socket, form: form, message: nil, slack_message: nil)}
   end
 
   # After a lost connection the browser sends everything that it still shows. Someone
@@ -102,11 +107,15 @@ defmodule CloudSchedulerWeb.SettingsLive do
     if Enum.any?(fewer_days(socket.assigns), &(params[@days[&1]] != form[&1])),
       do:
         {:noreply, push_event(socket, "confirm:ask", %{id: "days-modal", from: "save-settings"})},
-      else: {:noreply, save(socket)}
+      else: {:noreply, save(socket, others(socket.assigns), :message)}
   end
 
-  defp save(socket) do
-    changes = changes(socket.assigns)
+  def handle_event("save_slack", _params, socket),
+    do: {:noreply, save(socket, slack(socket.assigns), :slack_message)}
+
+  # What is typed in the other form stays there.
+  defp save(socket, changes, message) do
+    left = Map.drop(changes(socket.assigns), Map.keys(changes))
 
     case changes != %{} && Configuration.change(changes, socket.assigns.current_user) do
       :ok ->
@@ -114,10 +123,10 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
         assign(socket,
           current: current,
-          form: current,
-          history: Older.again(&Configuration.history/1, socket.assigns.history),
-          message: "Saved. This counts from now."
+          form: Map.merge(current, left),
+          history: Older.again(&Configuration.history/1, socket.assigns.history)
         )
+        |> assign(message, "Saved. This counts from now.")
 
       {:error, :forbidden} ->
         redirect(socket, to: ~p"/settings")
@@ -149,13 +158,20 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp text(_value), do: ""
 
   defp changes(%{form: form, current: current}),
-    do: Map.filter(form, fn {name, text} -> String.trim(text) != current[name] end)
+    do: Map.filter(form, fn {name, text} -> kept(name, text) != current[name] end)
+
+  defp slack(assigns), do: Map.take(changes(assigns), @slack)
+  defp others(assigns), do: Map.drop(changes(assigns), @slack)
+
+  defp kept(:default_slack_channel, text), do: AlertChannels.clean(text) || ""
+  defp kept(_name, text), do: String.trim(text)
 
   defp who(%{changed_by: nil}), do: "From the accounts' own grouping, by an update of the app"
   defp who(%{changed_by: user}), do: user.email
 
   defp label(:list_layout), do: "Instances list"
   defp label(:default_timezone), do: @zone_label
+  defp label(:default_slack_channel), do: "Default Slack channel"
   defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
 
   defp from_to(%{name: :list_layout, value: value}) do
@@ -164,14 +180,21 @@ defmodule CloudSchedulerWeb.SettingsLive do
   end
 
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
+
+  defp from_to(%{name: :default_slack_channel} = change),
+    do: "#{or_none(change.old_value)} to #{or_none(change.value)}"
+
   defp from_to(change), do: "#{change.old_value} to #{change.value} #{unit(change.name)}"
+
+  defp or_none(""), do: "none"
+  defp or_none(channel), do: channel
 
   defp unit(name) when name in [:event_log_days, :run_history_days], do: "days"
   defp unit(_name), do: "minutes"
 
   # Those that delete something, which can't be undone.
   defp fewer_days(%{form: form, current: current} = assigns) do
-    if Configuration.errors(changes(assigns)) == %{} do
+    if Configuration.errors(others(assigns)) == %{} do
       for {name, _param} <- @days,
           String.to_integer(String.trim(form[name])) < String.to_integer(current[name]),
           do: name
@@ -188,26 +211,73 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   # Why there is nothing to save, or nil.
   defp why_not(changes, _errors) when changes == %{}, do: "No changes to save."
-  defp why_not(_changes, errors) when errors == %{}, do: nil
+  defp why_not(_changes, errors) when errors in [%{}, []], do: nil
   defp why_not(_changes, _errors), do: "Put right what is marked, and then save."
 
   defp zones(form), do: Enum.uniq([form.default_timezone, "Etc/UTC" | Zones.all()])
 
   @impl true
   def render(assigns) do
-    changes = changes(assigns)
+    changes = others(assigns)
     errors = Configuration.errors(changes)
+    slack = slack(assigns)
+    slack_error = Configuration.errors(slack)[:default_slack_channel]
 
     assigns =
       assign(assigns,
         errors: errors,
         why_not: why_not(changes, errors),
-        fewer: fewer_days(assigns)
+        fewer: fewer_days(assigns),
+        slack_error: slack_error,
+        slack_why_not: why_not(slack, List.wrap(slack_error))
       )
 
     ~H"""
     <Layouts.app page={:settings} flash={@flash} current_user={@current_user}>
       <h1 class="text-2xl font-bold">Settings</h1>
+      <section
+        aria-labelledby="slack-heading"
+        class="surface max-w-3xl rounded-lg border-2 border-base-content/50 p-4"
+      >
+        <h2 id="slack-heading" class="text-lg font-bold">Slack</h2>
+        <form id="slack" phx-change="change" phx-auto-recover="recover" class="mt-3">
+          <input
+            type="hidden"
+            name="then[default_slack_channel]"
+            value={@current.default_slack_channel}
+          />
+          <%!-- Enter does nothing, as below. --%>
+          <button type="submit" disabled hidden></button>
+          <.channel_field
+            id="default_slack_channel"
+            name="default_slack_channel"
+            value={@form.default_slack_channel}
+            label="Default channel"
+            error={@slack_error}
+            phx-debounce="300"
+          >
+            Gets the alerts from every provider account, unless the account overrides it.
+          </.channel_field>
+        </form>
+        <div class="flex flex-wrap items-center gap-3 mt-5">
+          <button
+            id="save-slack"
+            type="button"
+            phx-click="save_slack"
+            disabled={@slack_why_not != nil}
+            class="btn btn-primary w-28"
+          >
+            Save<span class="sr-only"> the default channel</span>
+          </button>
+          <p
+            id="slack-saved"
+            aria-live="polite"
+            class="min-h-7 max-sm:min-h-14 max-sm:w-full font-bold"
+          >
+            {@slack_message || @slack_why_not || "Not saved yet."}
+          </p>
+        </div>
+      </section>
       <section
         id="list-summary"
         aria-labelledby="list-heading"
@@ -225,7 +295,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
       <form id="settings" phx-change="change" phx-auto-recover="recover" class="max-w-3xl">
         <input
-          :for={{name, value} <- @current}
+          :for={{name, value} <- Map.delete(@current, :default_slack_channel)}
           type="hidden"
           name={"then[#{name}]"}
           value={value}

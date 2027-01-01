@@ -16,7 +16,7 @@ defmodule CloudScheduler.Inventory.CloudAccount do
     table "cloud_accounts"
     repo CloudScheduler.Repo
     # For the accounts that are there already.
-    migration_defaults status: "\"on\""
+    migration_defaults status: "\"on\"", override_default_channel: "false"
   end
 
   actions do
@@ -30,7 +30,8 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       :regions,
       :event_queue_name,
       :slack_tag_key,
-      :default_slack_channel
+      :specific_slack_channel,
+      :override_default_channel
     ]
 
     read :list do
@@ -63,6 +64,10 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       change set_attribute(:status, :on)
       change set_attribute(:status_changed_at, &Clock.now/0)
     end
+  end
+
+  changes do
+    change CloudScheduler.AlertChannels.CleanSpecific, on: [:create, :update]
   end
 
   validations do
@@ -129,9 +134,17 @@ defmodule CloudScheduler.Inventory.CloudAccount do
       constraints max_length: 128
     end
 
-    attribute :default_slack_channel, :string do
+    attribute :specific_slack_channel, :string do
+      description "Gets this account's alerts, as well as the default channel in the settings."
       public? true
       constraints max_length: 200
+    end
+
+    attribute :override_default_channel, :boolean do
+      description "Whether the default channel gets no alerts from this account."
+      allow_nil? false
+      public? true
+      default false
     end
   end
 

@@ -1,7 +1,7 @@
 defmodule CloudScheduler.Scheduling.Warnings do
   @moduledoc """
-  Tells people that an instance is about to stop: always its Slack channel, and in a direct
-  message whoever has locked it, each at their own time. SPEC.md, section 6.
+  Tells people that an instance is about to stop: always its Slack channels, and in a
+  direct message whoever has locked it, each at their own time. SPEC.md, section 6.
 
   One that didn't arrive is tried again at the next tick, until the stop.
 
@@ -11,7 +11,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
   require Logger
 
   alias CloudScheduler.Accounts.{DirectAdmin, User}
-  alias CloudScheduler.{Inventory, Repo, Scheduling, Settings}
+  alias CloudScheduler.{AlertChannels, Inventory, Repo, Scheduling, Settings}
   alias CloudScheduler.{Metrics, Notifier}
   alias CloudScheduler.Notifier.Message
   alias CloudScheduler.Scheduling.StopAlert
@@ -44,7 +44,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
     |> Enum.flat_map(fn %{late_holder: holder} = run ->
       channel? = run.warned_at == nil
       holder? = tell?(run, holder)
-      if(channel?, do: [{run, :channel}], else: []) ++ if holder?, do: [{run, :holder}], else: []
+      if(channel?, do: channels(run), else: []) ++ if holder?, do: [{run, :holder}], else: []
     end)
   end
 
@@ -57,13 +57,26 @@ defmodule CloudScheduler.Scheduling.Warnings do
   defp stopped_by_app?(run),
     do: Enum.any?(run.power_actions, &(&1.action == :stop and &1.status == :sent))
 
-  # Who is to be told now: the channel, and whoever holds the lock.
+  # Who is to be told now: the channels, and whoever holds the lock.
   defp due(%{instance: %{locked_by: holder}} = run, now) do
     channel? = run.warned_at == nil and near?(run, now, Settings.warn_minutes())
 
     holder? = tell?(run, holder) and near?(run, now, holder_minutes(run, holder))
 
-    if(channel?, do: [{run, :channel}], else: []) ++ if holder?, do: [{run, :holder}], else: []
+    if(channel?, do: channels(run), else: []) ++ if holder?, do: [{run, :holder}], else: []
+  end
+
+  # An alert for each message that is still to be sent, with the channels to try for it.
+  defp channels(%{instance: %{account: account, tags: tags}} = run) do
+    groups = AlertChannels.groups(account, tags, Settings.default_slack_channel())
+    left = Enum.reject(groups, fn names -> Enum.any?(names, &(&1 in run.told_channels)) end)
+
+    cond do
+      groups == [] and run.told_channels == [] -> [{run, {:channel, []}}]
+      # What failed has been taken away meanwhile.
+      left == [] -> [{run, :all_told}]
+      true -> for names <- left, do: {run, {:channel, names}}
+    end
   end
 
   # Someone who connects straight from an admin network can't be found on Slack.
@@ -92,35 +105,71 @@ defmodule CloudScheduler.Scheduling.Warnings do
       )
       |> Task.yield_many(timeout: Settings.warn_limit_ms(), on_timeout: :kill_task)
 
-    for {{run, _whom} = alert, {_task, result}} <- Enum.zip(alerts, results) do
-      case result do
-        {:ok, :ok} -> arrived(alert, now)
-        {:ok, {:error, error}} -> failed(alert, error)
-        {:exit, _logged} -> failed(alert, "The app had a problem")
-        nil -> too_slow(run, alert)
-      end
-    end
+    {holders, channels} =
+      alerts
+      |> Enum.zip_with(results, fn {run, whom} = alert, {_task, result} ->
+        {run, whom, outcome(alert, result)}
+      end)
+      |> Enum.split_with(fn {_run, whom, _outcome} -> whom == :holder end)
+
+    for {run, :holder, outcome} <- holders, do: record_holder_outcome(run, outcome)
+
+    for {_id, [{run, _whom, _outcome} | _] = outcomes} <-
+          Enum.group_by(channels, fn {run, _whom, _outcome} -> run.id end),
+        do: record_channels(run, outcomes, now)
 
     Inventory.broadcast_change()
   end
 
-  defp arrived({run, :channel}, now), do: record(run, %{warned_at: now, warn_error: nil})
+  defp outcome(_alert, {:ok, outcome}), do: outcome
 
-  defp arrived({run, :holder}, _now) do
+  defp outcome({_run, whom}, {:exit, _logged}),
+    do: {:error, [{"The app had a problem", names(whom)}]}
+
+  defp outcome({run, whom}, nil) do
+    # It was cut off before it could be counted.
+    to = if whom == :holder, do: :user, else: :channel
+    Metrics.count(:slack_messages_total, [to, :failed])
+    error = "Slack didn't answer in time"
+    Logger.warning("Can't warn about #{run.instance.external_id}: #{error}")
+    {:error, [{error, names(whom)}]}
+  end
+
+  # It isn't known which of them it was.
+  defp names({:channel, names}), do: Enum.join(names, " or ")
+  defp names(_whom), do: nil
+
+  # Together, so that one that arrived is remembered when another has to be tried again.
+  defp record_channels(run, outcomes, now) do
+    told = for {_run, _whom, {:ok, name}} when name != nil <- outcomes, do: name
+    failed = Enum.flat_map(outcomes, fn {_run, _whom, outcome} -> failures(outcome) end)
+    attrs = %{told_channels: run.told_channels ++ told}
+
+    if failed == [],
+      do: record(run, Map.merge(attrs, %{warned_at: now, warn_error: nil})),
+      else: record(run, Map.put(attrs, :warn_error, reasons(failed)))
+  end
+
+  defp failures({:error, failures}), do: failures
+  defp failures({:ok, _name}), do: []
+
+  # "Slack: channel_not_found (ops)". Two with the same reason are named together.
+  defp reasons(failed) do
+    failed
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map_join(", and ", fn
+      {error, [nil]} -> error
+      {error, names} -> "#{error} (#{Enum.join(names, ", ")})"
+    end)
+  end
+
+  defp record_holder_outcome(run, {:ok, _name}) do
     attrs = %{told_holder_id: holder(run).id, knew_holder_id: nil, dm_error: nil}
     record_holder(run, attrs)
   end
 
-  defp failed({run, :channel}, error), do: record(run, %{warn_error: error})
-  defp failed({run, :holder}, error), do: record_holder(run, %{dm_error: error})
-
-  defp too_slow(run, {_run, whom} = alert) do
-    # It was cut off before it could be counted.
-    Metrics.count(:slack_messages_total, [if(whom == :holder, do: :user, else: whom), :failed])
-    error = "Slack didn't answer in time"
-    Logger.warning("Can't warn about #{run.instance.external_id}: #{error}")
-    failed(alert, error)
-  end
+  defp record_holder_outcome(run, {:error, [{error, _name}]}),
+    do: record_holder(run, %{dm_error: error})
 
   defp holder(%{late_stop_at: nil} = run), do: run.instance.locked_by
   defp holder(run), do: run.late_holder
@@ -140,40 +189,37 @@ defmodule CloudScheduler.Scheduling.Warnings do
   # that no longer counts.
   defp record(run, attrs), do: Scheduling.record_warning(run, run.stop_at, attrs)
 
+  # Returns whom it reached, or each error and whom that was for.
+  defp send_one({_run, :all_told}, _now), do: {:ok, nil}
+
   defp send_one({run, whom}, now) do
-    message = StopAlert.message(run, whom, now)
+    message = StopAlert.message(run, if(whom == :holder, do: :holder, else: :channel), now)
     targets = targets(run, whom)
 
     if Settings.power_actions_live?() do
       first_that_works(targets, message)
     else
       Logger.info("Dry run: would warn #{inspect(targets)}: #{Message.to_text(message)}")
-      :ok
+      {:ok, targets |> List.first({nil, nil}) |> elem(1)}
     end
   end
 
   defp targets(run, :holder), do: [{:user, holder(run).email}]
 
-  defp targets(%{instance: %{account: account, tags: tags}}, :channel) do
-    [tags[account.slack_tag_key], account.default_slack_channel]
-    |> Enum.map(&String.trim(&1 || ""))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.uniq()
-    |> Enum.map(&{:channel, &1})
-  end
+  defp targets(_run, {:channel, names}), do: for(name <- names, do: {:channel, name})
 
   defp first_that_works([], _message),
-    do: {:error, "There is no Slack channel for this instance"}
+    do: {:error, [{"There is no Slack channel for this instance", nil}]}
 
   defp first_that_works(targets, message) do
-    Enum.reduce_while(targets, nil, fn {_kind, name} = target, _error ->
+    Enum.reduce_while(targets, {:error, []}, fn {_kind, name} = target, {:error, failures} ->
       case Notifier.send_message(target, message) do
         :ok ->
-          {:halt, :ok}
+          {:halt, {:ok, name}}
 
         {:error, error} ->
           Logger.warning("Can't warn #{name} on Slack: #{error}")
-          {:cont, {:error, error}}
+          {:cont, {:error, failures ++ [{error, name}]}}
       end
     end)
   end

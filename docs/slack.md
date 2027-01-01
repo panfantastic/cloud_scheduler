@@ -1,6 +1,6 @@
 # Set up Slack
 
-Before an instance stops, the app tells a Slack channel, and whoever has locked the
+Before an instance stops, the app tells your Slack channels, and whoever has locked the
 instance. This guide makes the Slack app that sends those messages. It takes about ten minutes.
 
 You don't need a webhook. A webhook posts to one channel only, and this app also sends
@@ -111,18 +111,33 @@ token. It writes its warnings to its log.
 
 ## 5. Choose who gets the messages
 
-**The channel is always told**, 15 minutes before each stop. It is the first of these that
-works:
+**Your channels are always told**, 15 minutes before each stop. There are at most two for
+each instance:
 
-1. The channel named in a tag on the instance.
-2. The default channel of its AWS account.
+1. **The default channel** gets the alerts from every provider account. You set it on the
+   **Settings** page, under **Slack**.
+2. **The account's specific channel** gets the alerts from that account only. It is optional.
 
-You set both in the scheduler, on the **Provider accounts** page. Click **Edit** next to
-the account:
+You set the rest on the **Provider accounts** page. Click **Edit** next to the account:
 
-- **Tag that names a Slack channel** is the *key* of an EC2 tag, such as `slack_channel`.
-  Then add that tag to an instance in AWS, with a channel as its value, such as `ops`.
-- **Default Slack channel** is a channel, such as `ops`.
+- **Specific channel** is a channel, such as `ops`.
+- **Override the default channel** is off at first. While it is on, the default channel gets no
+  alerts from this account.
+- **Tag that names a Slack channel** is the *key* of an EC2 tag, such as `slack_channel`. Then
+  add that tag to an instance in AWS, with a channel as its value, such as `web-team`. That
+  channel is told in place of the account's specific channel. If it can't be reached, the
+  specific channel is told after all.
+
+| Specific channel | Override | Who gets the alert |
+|---|---|---|
+| Empty | Off | The default channel |
+| Set | Off | The default channel and the specific channel |
+| Set | On | The specific channel |
+| Empty | On | No channel, unless the instance has one in its tag |
+
+The page shows this for what you have chosen, before you save. If both are the same channel,
+it gets one message. Write it in the same way in both, because a name and an ID of one channel
+count as two. You don't need to type the `#` of a channel's name.
 
 **Whoever has locked the instance also gets a direct message.** Nobody else does. On the
 **Account** page they can:
@@ -133,8 +148,8 @@ the account:
 
 Someone who connects straight from an admin network has no email, so they get none.
 
-Set a default channel, so that there is always somewhere to send a message. The page says
-which accounts have none.
+Set a default channel, so that there is always somewhere to send a message. The **Provider
+accounts** page says which accounts have nowhere to send theirs.
 
 **Private channels** need two more things:
 
@@ -150,17 +165,18 @@ The scheduler only sends warnings when `POWER_ACTIONS=live`. In a dry run nothin
 stop, so it only writes "Dry run: would warn" to its log. The
 [live-check guide](live-check.md) goes through a real warning on a throwaway instance.
 
-The channel is told at once about a stop that is set for less than 15 minutes ahead. Whoever
+The channels are told at once about a stop that is set for less than 15 minutes ahead. Whoever
 has locked the instance and sets a stop also gets their message, at their own time or, if
-that has passed, with the channel's. If the stop is nearer than both, they get none, because
+that has passed, with the channels'. If the stop is nearer than both, they get none, because
 they know.
 
 If the scheduler was off when an instance should have stopped, it stops the instance as soon
-as it is back. Then it tells the channel, and whoever has locked the instance, that it is late.
+as it is back. Then it tells the channels, and whoever has locked the instance, that it is late.
 
 ## If something goes wrong
 
-When a message couldn't be sent, the scheduler shows why with the instance until it stops.
+When a message couldn't be sent, the scheduler shows which one and why with the
+instance until it stops. It tries again every minute until then.
 The log has it too.
 
 | Slack's error | What to do |
@@ -170,6 +186,7 @@ The log has it too.
 | `channel_not_found` | Check the spelling. For a private channel, see part 5 |
 | `not_in_channel` | Invite the app to the channel, as in part 5 |
 | `is_archived` | The channel is archived. Choose another |
+| `HTTP status 429` | Slack got too many messages at once. There is nothing to do, because the scheduler tries again |
 | `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", and looks again after a day. They can type another on the **Account** page |
 
 ## Slack's own pages

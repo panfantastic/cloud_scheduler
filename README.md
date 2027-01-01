@@ -9,7 +9,7 @@ Amazon EC2, across several AWS accounts.
 - **Every start gets a stop time**, 3 hours later unless you choose something else. You can
   also keep an instance on with no stop time.
 - **Schedules** turn an instance on once, or again and again at set times.
-- **Slack tells a channel 15 minutes before a stop**, with a link to add time. Whoever has
+- **Slack tells your channels 15 minutes before a stop**, with a link to add time. Whoever has
   locked the instance also gets a direct message, at a time they choose.
 - **Anyone can lock an instance while it is on**, so that only they or an admin can
   stop it. The lock ends when the instance stops, unless they untick that.
@@ -109,7 +109,7 @@ or Slack. Warnings show in the log.
 | `ACCOUNT_ADMIN_EMAILS` | Who can see and edit accounts and settings, with commas between. None means nobody |
 | `DEFAULT_RUN_MINUTES` * | Default 180 |
 | `SLACK_BOT_TOKEN` | For warnings before a stop. None means no warnings. See [Set up Slack](docs/slack.md) |
-| `WARN_MINUTES` * | Default 15. How long before a stop to tell the channel. People can choose another time for their own messages |
+| `WARN_MINUTES` * | Default 15. How long before a stop to tell the channels. People can choose another time for their own messages |
 | `DEFAULT_TIMEZONE` * | Default `Europe/London`. The fallback time zone. A new schedule starts out with the local time of its instance's AWS region, and with this one only if the app doesn't know that region. Messages on Slack do the same |
 | `MINUTES_FOR_TESTING` | Default `false`. `true` offers minutes in place of hours in the Manage panel, for short tests |
 | `ACTION_FIRST_WAIT_MINUTES` * | Default 2. How long after a start or stop to try it again. The wait then doubles |

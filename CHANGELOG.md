@@ -2,6 +2,20 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.27.0 (build 27, 1 January 2027)
+
+- **One default Slack channel for everything.** It is at the top of **Settings**, and gets the
+  alerts from every provider account.
+- **Each account can have a specific channel as well**, and **Override the default channel**,
+  which keeps that account's alerts out of the default one. A box on the page shows who will get
+  the alerts, before you save.
+- A channel in an instance's tag is told in place of the account's specific channel. If both
+  channels are the same one, it gets one message. If one of them fails, only that one is tried
+  again, and the instance says which it is.
+- You don't need to type the "#" of a channel. If you do, it is left out.
+- **Nothing changes when you upgrade.** The "Default Slack channel" that each account had is now
+  its specific channel, and the new default channel is empty until you set it.
+
 ## 0.26.0 (build 26, 31 December 2026)
 
 - **An open page asks whether the sign-in is still good after exactly `SIGN_IN_CHECK_MINUTES`.**

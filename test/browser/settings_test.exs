@@ -143,6 +143,81 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
     assert Settings.action_give_up_minutes() == 20
   end
 
+  test "S92 the channels: the default one is set, and has a Save of its own", %{conn: conn} do
+    conn =
+      conn
+      |> open()
+      |> assert_has("#save-slack[disabled]")
+      |> assert_has("#slack-saved", text: "No changes to save.")
+      |> fill_in("How long a start lasts", with: "60")
+
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Default channel", with: "ops, prod")
+      |> assert_has("#default_slack_channel-error", text: "Type the name or ID of one channel")
+      |> assert_has("#save-slack[disabled]")
+      |> screenshot("s92_settings_mistake.png")
+
+    assert places(conn) == before
+
+    conn =
+      conn
+      |> fill_in("Default channel", with: "#instance-alerts")
+      |> assert_has("#save-slack:enabled")
+      |> assert_has("#slack-saved", text: "Not saved yet.")
+      |> press("#default_slack_channel", "Enter")
+      |> assert_has("#save-settings:enabled")
+      |> click_button("#save-slack", "Save")
+      |> assert_has("#slack-saved", text: "Saved. This counts from now.")
+      |> assert_has("#default_slack_channel", value: "instance-alerts")
+      |> screenshot("s92_settings.png")
+
+    assert places(conn) == before
+
+    # The other form still has what was typed there.
+    assert Settings.default_slack_channel() == "instance-alerts"
+    assert Settings.default_run_minutes() == 180
+
+    conn
+    |> assert_has("#default_run_minutes", value: "60")
+    |> assert_has("#changes", text: "Default Slack channel: none to instance-alerts")
+    |> click_button("Save settings")
+    |> assert_has("#saved", text: "Saved.")
+    |> fill_in("Default channel", with: "")
+    |> click_button("#save-slack", "Save")
+    |> assert_has("#changes", text: "Default Slack channel: instance-alerts to none")
+
+    assert Settings.default_slack_channel() == nil
+    assert Settings.default_run_minutes() == 60
+  end
+
+  test "S92 the channels: a lost connection keeps what is typed in both forms", %{conn: conn} do
+    conn =
+      conn
+      |> open()
+      |> fill_in("How long a start lasts", with: "60")
+      |> fill_in("Default channel", with: "ops")
+      |> assert_has("#save-slack:enabled")
+
+    evaluate(conn, "window.liveSocket.disconnect()")
+    :ok = Configuration.change(%{warn_minutes: "30"}, user("kim@example.com"))
+
+    conn
+    |> evaluate("window.liveSocket.connect()")
+    |> assert_has("#changes", text: "kim@example.com")
+    |> assert_has("#default_run_minutes", value: "60")
+    |> assert_has("#default_slack_channel", value: "ops")
+    |> click_button("#save-slack", "Save")
+    |> assert_has("#slack-saved", text: "Saved.")
+    |> click_button("Save settings")
+    |> assert_has("#saved", text: "Saved.")
+
+    assert {Settings.warn_minutes(), Settings.default_run_minutes()} == {30, 60}
+    assert Settings.default_slack_channel() == "ops"
+  end
+
   @tag browser_context_opts: [
          viewport: %{width: 400, height: 800},
          extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
@@ -158,6 +233,15 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
       |> assert_has("#saved", text: "Put right what is marked")
       |> assert_has("#error-warn_minutes", text: "Type a whole number from 2 to 1440.")
       |> screenshot("s51_narrow.png")
+
+    assert places(conn) == before
+
+    conn =
+      conn
+      |> fill_in("Default channel", with: "ops, prod")
+      |> assert_has("#default_slack_channel-error", text: "Type the name or ID of one channel")
+      |> assert_has("#slack-saved", text: "Put right what is marked")
+      |> screenshot("s92_settings_narrow.png")
 
     assert places(conn) == before
   end

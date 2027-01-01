@@ -6,7 +6,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
   @moduletag :capture_log
 
   setup do
-    account(slack_tag_key: "slack", default_slack_channel: "ops")
+    account(slack_tag_key: "slack", specific_slack_channel: "ops")
     at("08:58")
     cloud_instance("i-1", tags: %{"Name" => "web-1", "slack" => "team-web"})
     Tick.start()
@@ -424,7 +424,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
   test "S78 the alert: the region's own time, and tomorrow when it is after midnight there" do
     account(name: "Tokyo account", account_ref: "222222222222", regions: ["ap-northeast-1"])
     cloud_instance("i-3", account_ref: "222222222222", region: "ap-northeast-1")
-    Inventory.update_account!(seen_account("222222222222"), %{default_slack_channel: "tokyo"})
+    Inventory.update_account!(seen_account("222222222222"), %{specific_slack_channel: "tokyo"})
     Inventory.Poller.poll_all()
     schedule("i-3", cron: "0 14 * * *", run_minutes: 65, timezone: "Europe/London")
     tick_until("14:51")
@@ -435,7 +435,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
 
   test "S78 the alert: the fallback time zone for a region that isn't known", %{user: user} do
     put_setting(:default_timezone, "Etc/UTC")
-    account(account_ref: "222222222222", regions: ["xx-new-1"], default_slack_channel: "x")
+    account(account_ref: "222222222222", regions: ["xx-new-1"], specific_slack_channel: "x")
     cloud_instance("i-3", account_ref: "222222222222", region: "xx-new-1")
     Inventory.Poller.poll_all()
     Scheduling.start_run!(seen("i-3").id, %{minutes: 60}, actor: user)

@@ -39,6 +39,8 @@ config :cloud_scheduler,
   metrics: nil,
   # Only changed on the Settings page. Nil means as CloudScheduler.Inventory.ListLayout has it.
   list_layout: nil,
+  # Only changed on the Settings page too.
+  default_slack_channel: nil,
   quiet_poll_minutes: 7,
   full_poll_minutes: 60,
   sign_in_check_minutes: 15,

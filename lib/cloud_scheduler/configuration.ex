@@ -6,7 +6,7 @@ defmodule CloudScheduler.Configuration do
 
   use Ash.Domain, otp_app: :cloud_scheduler
 
-  alias CloudScheduler.{Clock, Inventory, Repo, Settings}
+  alias CloudScheduler.{AlertChannels, Clock, Inventory, Repo, Settings}
   alias CloudScheduler.Inventory.ListLayout
   alias CloudScheduler.Configuration.{Rules, SettingChange}
 
@@ -16,6 +16,8 @@ defmodule CloudScheduler.Configuration do
       define :create_change, action: :create
     end
   end
+
+  @alone [:default_slack_channel]
 
   defdelegate names, to: Rules
 
@@ -37,6 +39,11 @@ defmodule CloudScheduler.Configuration do
 
   defp put(:default_timezone, value),
     do: Application.put_env(:cloud_scheduler, :default_timezone, value)
+
+  defp put(:default_slack_channel, value) do
+    channel = AlertChannels.clean(value)
+    Application.put_env(:cloud_scheduler, :default_slack_channel, channel)
+  end
 
   defp put(:list_layout, value) do
     {:ok, layout} = ListLayout.decode(value)
@@ -120,7 +127,10 @@ defmodule CloudScheduler.Configuration do
         :ok = load()
         current = current()
 
-        with {:ok, values} <- Rules.read(Map.merge(current, changes)) do
+        # The channel has nothing to do with the others, which the environment can have wrong.
+        texts = if Map.keys(changes) == @alone, do: changes, else: Map.merge(current, changes)
+
+        with {:ok, values} <- Rules.read(texts) do
           for {name, value} <- values, to_string(value) != current[name] do
             record(name, current[name], to_string(value), user)
           end

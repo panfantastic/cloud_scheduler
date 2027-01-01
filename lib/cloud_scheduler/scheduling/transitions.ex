@@ -125,6 +125,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   defp untold do
     %{
       warned_at: nil,
+      told_channels: [],
       warn_error: nil,
       told_holder_id: nil,
       knew_holder_id: nil,

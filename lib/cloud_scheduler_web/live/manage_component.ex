@@ -549,7 +549,17 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   defp untold(%{open_run: run, locked_by: holder}) do
     channel =
-      run.warn_error && "No Slack alert for this stop: #{run.warn_error}. Contact support."
+      cond do
+        run.warn_error == nil ->
+          nil
+
+        run.told_channels == [] ->
+          "No Slack alert for this stop: #{run.warn_error}. Contact support."
+
+        true ->
+          "Only one of two Slack channels got the alert for this stop: #{run.warn_error}. " <>
+            "Contact support."
+      end
 
     # Only while the lock that it is about is there.
     direct =

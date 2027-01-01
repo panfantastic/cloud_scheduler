@@ -26,7 +26,7 @@ defmodule CloudScheduler.Demo do
         name: "Main",
         account_ref: @main,
         regions: ["eu-west-1", "eu-west-2"],
-        default_slack_channel: "demo"
+        specific_slack_channel: "demo"
       })
 
       account(%{

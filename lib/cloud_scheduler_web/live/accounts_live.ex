@@ -6,10 +6,11 @@ defmodule CloudSchedulerWeb.AccountsLive do
   use CloudSchedulerWeb, :live_view
 
   import CloudSchedulerWeb.Help
+  import CloudSchedulerWeb.SlackChannel
 
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/accounts"}}
 
-  alias CloudScheduler.{Clock, Inventory, Settings}
+  alias CloudScheduler.{AlertChannels, Clock, Inventory, Settings}
   alias CloudSchedulerWeb.Times
   alias CloudScheduler.Inventory.{AccessCheck, AccountSwitch, Checks, CloudAccount}
 
@@ -17,7 +18,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
   @fields ~w(name account_ref role_arn sts_external_id regions event_queue_name slack_tag_key
-             default_slack_channel)a
+             specific_slack_channel override_default_channel)a
 
   # Typed as text with commas between.
   @lists ["regions"]
@@ -34,7 +35,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
        accounts: Inventory.list_kept_accounts!(),
        checking: Checks.running(),
        checked: %{},
-       still_off: %{}
+       still_off: %{},
+       default_channel: Settings.default_slack_channel()
      )}
   end
 
@@ -273,6 +275,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
     {:noreply,
      socket
      |> assign(accounts: accounts, checking: running)
+     |> assign(default_channel: Settings.default_slack_channel())
      |> count_again()
      |> update(:checked, &(&1 |> Map.merge(results) |> Map.drop(running)))}
   end
@@ -310,12 +313,16 @@ defmodule CloudSchedulerWeb.AccountsLive do
   # What the fields say, to tell whether anything has changed since the form was opened.
   defp shown(form) do
     Map.new(@fields, fn field ->
-      value = form[field].value
-
-      {field,
-       if(field == :regions, do: split(joined(value) || ""), else: String.trim("#{value}"))}
+      {field, shown(field, form[field].value)}
     end)
   end
+
+  defp shown(:regions, value), do: split(joined(value) || "")
+  defp shown(:specific_slack_channel, value), do: AlertChannels.clean(value)
+  defp shown(:override_default_channel, value), do: on?(value)
+  defp shown(_field, value), do: String.trim("#{value}")
+
+  defp on?(value), do: Phoenix.HTML.Form.normalize_value("checkbox", value)
 
   # Tag keys can have spaces in them.
   defp split(text) do
@@ -371,9 +378,11 @@ defmodule CloudSchedulerWeb.AccountsLive do
     "Nothing will stop these any more: #{Enum.join(shown, ", ")}."
   end
 
-  # Without Slack nobody is told about anything, and that isn't this account's fault.
-  defp no_channel?(account) do
-    Settings.slack_bot_token() != nil and String.trim(account.default_slack_channel || "") == ""
+  defp own_channel(account), do: AlertChannels.clean(account.specific_slack_channel)
+
+  # Only once someone has been in the field.
+  defp mistake(field) do
+    if used_input?(field) and field.errors != [], do: translate_error(hd(field.errors))
   end
 
   defp joined(value) when is_list(value), do: Enum.join(value, ", ")
@@ -459,16 +468,11 @@ defmodule CloudSchedulerWeb.AccountsLive do
           {@checked[account.id]}
         </p>
 
-        <p
-          :if={account.status == :on and no_channel?(account)}
-          data-role="no-channel"
-          class="max-w-3xl p-3 rounded-lg border-2 border-warning bg-warning/20"
-        >
-          <b>No default Slack channel.</b>
-          If nobody has locked an instance here{if account.slack_tag_key,
-            do: ", and it has no #{account.slack_tag_key} tag"}, nobody is told before it stops. Press
-          Edit to add a channel.
-        </p>
+        <.routes_notice
+          :if={account.status == :on and own_channel(account) == nil and Settings.slack_bot_token()}
+          account={account}
+          default={@default_channel}
+        />
 
         <dl class="grid sm:grid-cols-[12rem_1fr] gap-x-4 gap-y-1 text-sm">
           <.detail label="Role" value={account.role_arn} />
@@ -478,7 +482,13 @@ defmodule CloudSchedulerWeb.AccountsLive do
             value={account.event_queue_name && "#{account.event_queue_name}, in every region"}
           />
           <.detail label="Slack channel tag" value={account.slack_tag_key} />
-          <.detail label="Default Slack channel" value={account.default_slack_channel} />
+          <.detail label="Specific channel" value={account.specific_slack_channel} />
+          <.detail
+            label="Default channel"
+            value={
+              if account.override_default_channel, do: "Overridden, so it gets no alerts from here"
+            }
+          />
         </dl>
 
         <%!-- Room for why it can't be switched on. --%>
@@ -541,7 +551,12 @@ defmodule CloudSchedulerWeb.AccountsLive do
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :changed?, shown(assigns.form) != assigns.start)
+    assigns =
+      assign(assigns,
+        changed?: shown(assigns.form) != assigns.start,
+        override?: on?(assigns.form[:override_default_channel].value),
+        shown_name: if(assigns.account, do: assigns.account.name, else: "this account")
+      )
 
     ~H"""
     <Layouts.app page={:accounts} flash={@flash} current_user={@current_user}>
@@ -593,7 +608,7 @@ defmodule CloudSchedulerWeb.AccountsLive do
         id="account-form"
         phx-change="validate"
         phx-submit="save"
-        class="max-w-xl [&_.label]:text-base"
+        class="max-w-xl [&_.label]:text-base [&_.label]:whitespace-normal"
       >
         <%!-- What is being checked is what gets saved. --%>
         <div inert={@saving != nil}>
@@ -634,15 +649,79 @@ defmodule CloudSchedulerWeb.AccountsLive do
               </.help>
             </:help>
           </.input>
-          <.input field={@form[:slack_tag_key]} label="Tag that names a Slack channel" />
-          <.input field={@form[:default_slack_channel]} label="Default Slack channel" />
         </div>
-        <div class="flex gap-3 mt-4">
-          <.button id="save-account" variant="primary" disabled={@saving != nil or !@changed?}>
-            Save
-          </.button>
-          <.button patch={~p"/accounts"}>Cancel</.button>
-        </div>
+        <section
+          aria-labelledby="slack-heading"
+          class="surface mt-6 rounded-lg border-2 border-base-content/50 p-4"
+        >
+          <div inert={@saving != nil} class="space-y-5">
+            <h2 id="slack-heading" class="text-lg font-bold">Slack</h2>
+            <.channel_field
+              id={@form[:specific_slack_channel].id}
+              name={@form[:specific_slack_channel].name}
+              value={@form[:specific_slack_channel].value}
+              label="Specific channel"
+              error={mistake(@form[:specific_slack_channel])}
+            >
+              Optional. Gets the alerts from {@shown_name} only.
+            </.channel_field>
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <label for={@form[:override_default_channel].id} class="font-bold">
+                  Override the default channel
+                </label>
+                <p id="override-help">
+                  When on, the default channel gets no alerts from {@shown_name}.
+                </p>
+              </div>
+              <div class="flex items-center gap-3">
+                <span id="override-word" aria-hidden="true" class="w-8 text-right font-bold">
+                  {if @override?, do: "On", else: "Off"}
+                </span>
+                <input type="hidden" name={@form[:override_default_channel].name} value="false" />
+                <input
+                  id={@form[:override_default_channel].id}
+                  type="checkbox"
+                  role="switch"
+                  name={@form[:override_default_channel].name}
+                  value="true"
+                  checked={@override?}
+                  aria-describedby="override-help"
+                  class="toggle checked:bg-primary checked:border-primary checked:text-primary-content"
+                />
+              </div>
+            </div>
+            <.alert_routes
+              account_name={@shown_name}
+              specific={@form[:specific_slack_channel].value}
+              override?={@override?}
+              default={@default_channel}
+            />
+            <div class="[&_.label]:font-bold [&_.label]:text-base-content [&_.fieldset]:mb-0">
+              <.input
+                field={@form[:slack_tag_key]}
+                label="Tag that names a Slack channel"
+                aria-describedby="slack-tag-help"
+              />
+              <p id="slack-tag-help">
+                If an instance has this tag, its channel replaces the specific channel.
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 mt-5">
+            <.button id="save-account" variant="primary" disabled={@saving != nil or !@changed?}>
+              Save
+            </.button>
+            <.button patch={~p"/accounts"}>Cancel</.button>
+            <p id="account-status" aria-live="polite" class="min-h-7 max-sm:w-full font-bold">
+              {cond do
+                @changed? -> "Not saved yet."
+                @account -> "No changes to save."
+                true -> "Fill in the account's details first."
+              end}
+            </p>
+          </div>
+        </section>
         <%!-- Last on the page, so that however long it is, nothing moves. --%>
         <div id="account-check" aria-live="polite" class="min-h-40 pt-4 space-y-2">
           <p :if={@saving}>
@@ -652,9 +731,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
             <p class="font-bold">Nothing was saved.</p>
             <p :for={line <- @refused} class="wrap-anywhere">{line}</p>
           </div>
-          <p :if={!@changed?} class="font-bold">
-            {if @account, do: "No changes to save.", else: "Fill in the account's details first."}
-          </p>
         </div>
       </.form>
     </Layouts.app>

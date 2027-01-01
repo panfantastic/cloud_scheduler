@@ -11,7 +11,7 @@ defmodule CloudSchedulerWeb.Browser.HelpTest do
 
   setup do
     put_setting(:account_admin_emails, ["sam@example.com"])
-    account(default_slack_channel: "ops")
+    account(specific_slack_channel: "ops")
     at("10:00")
     cloud_instance("i-1", state: :running, tags: %{"Name" => "db-1"})
     Tick.start()

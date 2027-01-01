@@ -9,7 +9,7 @@ defmodule CloudScheduler.Scheduling.LockTest do
 
   setup do
     put_setting(:account_admin_emails, ["boss@example.com"])
-    account(default_slack_channel: "ops")
+    account(specific_slack_channel: "ops")
     at("10:00")
     cloud_instance("i-1", state: :running)
     cloud_instance("i-off")

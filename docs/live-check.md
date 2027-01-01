@@ -208,7 +208,7 @@ Open **Provider accounts**, then **Add account**:
 | STS external ID | Empty, unless your trust policy asks for one |
 | Regions, with commas between | The test instances' region |
 | Tag that names a Slack channel | Your tag's key, such as `slack_channel` |
-| Default Slack channel | The channel you tested in the Slack guide |
+| Specific channel | The channel you tested in the Slack guide |
 
 Click **Save**. The scheduler asks AWS first, which can take a few seconds. If that doesn't
 work, it saves nothing and says why under the button. The table below explains the errors.
@@ -284,7 +284,8 @@ ID that you have on Slack, and click **Connect and send a test**.
    - [ ] It goes to Running here within a few minutes, and in the EC2 console.
    Then click **Lock**.
 2. Wait about 5 minutes, until 15 minutes before the stop.
-   - [ ] A message arrives in the channel, with the right time and time zone. Through
+   - [ ] A message arrives in the account's specific channel, and in the default
+         channel if you set one in **Settings**, with the right time and time zone. Through
          oauth2-proxy you also get a direct message.
 3. Click the link in the warning.
    - [ ] The instance's page opens, and nothing has changed.

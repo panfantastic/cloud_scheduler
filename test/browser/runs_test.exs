@@ -15,7 +15,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
   @panel "#manage"
 
   setup do
-    account(default_slack_channel: "ops")
+    account(specific_slack_channel: "ops")
     at("14:59")
     cloud_instance("i-1")
     Tick.start()
@@ -1117,6 +1117,24 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> assert_has("#notice", text: "invalid_auth")
     |> assert_nothing_moved(before)
     |> screenshot("s19_slack_down.png")
+  end
+
+  test "S92 the channels: the instance shows which one wasn't told", %{conn: conn} do
+    put_setting(:default_slack_channel, "alerts")
+    start()
+    conn = manage(conn)
+    before = places(conn)
+    FakeNotifier.fail("Slack: channel_not_found", &(&1 == {:channel, "ops"}))
+    tick_until("17:46")
+
+    conn
+    |> assert_has("#notice",
+      text:
+        "Only one of two Slack channels got the alert for this stop: " <>
+          "Slack: channel_not_found (ops). Contact support."
+    )
+    |> assert_nothing_moved(before)
+    |> screenshot("s92_one_channel.png")
   end
 
   test "S19 Slack down: and that whoever holds the lock wasn't told", %{conn: conn} do

@@ -31,8 +31,9 @@ defmodule CloudScheduler.Configuration.SettingChange do
       constraints one_of: CloudScheduler.Configuration.Rules.names() ++ [:list_layout]
     end
 
-    attribute :old_value, :string, allow_nil?: false
-    attribute :value, :string, allow_nil?: false
+    # Empty when there is no default channel.
+    attribute :old_value, :string, allow_nil?: false, constraints: [allow_empty?: true]
+    attribute :value, :string, allow_nil?: false, constraints: [allow_empty?: true]
     attribute :changed_at, :utc_datetime_usec, allow_nil?: false
   end
 

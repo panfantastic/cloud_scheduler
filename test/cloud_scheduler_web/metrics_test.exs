@@ -235,7 +235,7 @@ defmodule CloudSchedulerWeb.MetricsTest do
   end
 
   test "S89 metrics: messages to Slack, also when Slack never answers" do
-    account(default_slack_channel: "#ops")
+    account(specific_slack_channel: "#ops")
     cloud_instance("i-1")
     Poller.poll_all()
     assert value(~s(cloud_scheduler_slack_messages_total{to="user",outcome="failed"})) == 0

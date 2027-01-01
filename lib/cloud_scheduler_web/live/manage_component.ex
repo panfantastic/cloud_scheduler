@@ -20,6 +20,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
 
   alias CloudScheduler.{Inventory, Scheduling, Settings}
   alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.Inventory.Rules
   alias CloudScheduler.Scheduling.{Commands, Transitions}
   alias CloudSchedulerWeb.Times
 
@@ -544,13 +545,17 @@ defmodule CloudSchedulerWeb.ManageComponent do
     end
   end
 
+  defp silenced_by(%{tags: tags}) do
+    if Settings.slack_bot_token() && Rules.silenced?(tags), do: Settings.silence_tag_key()
+  end
+
   # Whom Slack couldn't tell about the stop.
   defp untold(%{open_run: nil}), do: []
 
-  defp untold(%{open_run: run, locked_by: holder}) do
+  defp untold(%{open_run: run, locked_by: holder, tags: tags}) do
     channel =
       cond do
-        run.warn_error == nil ->
+        run.warn_error == nil or Rules.silenced?(tags) ->
           nil
 
         run.told_channels == [] ->
@@ -593,7 +598,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
         under_way?: Commands.scheduled_end(assigns.instance.schedules) != nil,
         name: assigns.instance.name || assigns.instance.external_id,
         unit: if(Settings.minutes_for_testing?(), do: "minutes", else: "hours"),
-        lock: lock(assigns.instance, assigns.current_user)
+        lock: lock(assigns.instance, assigns.current_user),
+        silenced_by: silenced_by(assigns.instance)
       )
 
     # An admin has working controls, and is asked first.
@@ -687,6 +693,10 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 </p>
               <% untold(@instance) != [] -> %>
                 <p :for={line <- untold(@instance)} class="text-error wrap-anywhere">{line}</p>
+              <% @silenced_by -> %>
+                <p id="silenced" class="wrap-anywhere">
+                  No alerts go to Slack channels, because of its tag {@silenced_by}.
+                </p>
               <% @instance.schedules != [] and not unreachable?(@instance) -> %>
                 <p class="text-base-content/70">
                   {if @on?, do: "Changing the stop time", else: "Turning it on now"} does not change the schedule.

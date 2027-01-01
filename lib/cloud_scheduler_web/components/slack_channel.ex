@@ -10,9 +10,10 @@ defmodule CloudSchedulerWeb.SlackChannel do
   attr :label, :string, required: true
   attr :error, :string, default: nil
   attr :rest, :global
-  slot :inner_block, required: true, doc: "what the channel is for"
+  attr :mistake, :string, default: nil, doc: "the longest error it can have"
+  slot :inner_block, required: true, doc: "what it is for"
 
-  @doc "A field for one channel. A mistake takes the place of the help, so nothing moves."
+  @doc "A field for one channel, or for a tag. A mistake takes the place of the help, so nothing moves."
   def channel_field(assigns) do
     ~H"""
     <div>
@@ -32,7 +33,7 @@ defmodule CloudSchedulerWeb.SlackChannel do
       <div class="grid mt-1 *:[grid-area:1/1]">
         <p id={"#{@id}-help"} class={@error && "invisible"}>{render_slot(@inner_block)}</p>
         <%!-- Room for the mistake, which can need more lines than the help. --%>
-        <p aria-hidden="true" class="invisible">{AlertChannels.mistake()}</p>
+        <p aria-hidden="true" class="invisible">{@mistake || AlertChannels.mistake()}</p>
         <p id={"#{@id}-error"} aria-live="polite" class="text-error">{@error}</p>
       </div>
     </div>

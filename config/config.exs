@@ -45,6 +45,7 @@ config :cloud_scheduler,
   list_layout: nil,
   # Only changed on the Settings page too.
   default_slack_channel: nil,
+  silence_tag_key: nil,
   quiet_poll_minutes: 7,
   full_poll_minutes: 60,
   sign_in_check_minutes: 15,

@@ -11,6 +11,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   alias CloudScheduler.Accounts.{DirectAdmin, User}
   alias CloudScheduler.{AlertChannels, Inventory, Scheduling, Settings}
+  alias CloudScheduler.Inventory.Rules
   alias CloudScheduler.Scheduling.{AlertDelivery, Transitions}
 
   # Minutes. After that, news of a late stop is of no use.
@@ -99,7 +100,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
     |> Enum.filter(&(stopped_by_app?(&1) and on?(&1)))
     |> Enum.flat_map(fn %{late_holder: holder} = run ->
       # The channels are only told about one that is late.
-      channel? = run.warned_at == nil and Transitions.late?(run, run.late_stop_at)
+      channel? = tell_channels?(run) and Transitions.late?(run, run.late_stop_at)
       holder? = tell?(run, holder)
       if(channel?, do: channels(run), else: []) ++ if holder?, do: [{run, :holder}], else: []
     end)
@@ -119,7 +120,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
   # Who is still to be told: from when, the alerts, and why that failed, if it has.
   defp waiting(%{instance: %{locked_by: holder}} = run) do
     channels =
-      if run.warned_at == nil,
+      if tell_channels?(run),
         do: [{before(run, Settings.warn_minutes()), channels(run), run.warn_error}],
         else: []
 
@@ -142,6 +143,8 @@ defmodule CloudScheduler.Scheduling.Warnings do
       true -> for names <- left, do: {run, {:channel, names}}
     end
   end
+
+  defp tell_channels?(run), do: run.warned_at == nil and not Rules.silenced?(run.instance.tags)
 
   # Someone who connects straight from an admin network can't be found on Slack.
   defp tell?(_run, nil), do: false

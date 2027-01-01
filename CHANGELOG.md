@@ -2,6 +2,13 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.30.0 (build 30, 1 January 2027)
+
+- **A tag in AWS can silence an instance.** Choose the tag's key on the **Settings** page, under
+  **Slack**. It is one tag for all accounts. An instance that has it set to `true` or `yes`, or
+  another value in `MANAGED_TAG_VALUES`, sends no alerts to any channel, and its page says so. Whoever has locked it still gets their direct
+  message.
+
 ## 0.29.0 (build 29, 1 January 2027)
 
 - **Once the stop time has passed, no message says that an instance is about to stop.** The time was

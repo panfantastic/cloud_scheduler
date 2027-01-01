@@ -17,7 +17,7 @@ defmodule CloudScheduler.Configuration do
     end
   end
 
-  @alone [:default_slack_channel]
+  @slack [:default_slack_channel, :silence_tag_key]
 
   defdelegate names, to: Rules
 
@@ -44,6 +44,9 @@ defmodule CloudScheduler.Configuration do
     channel = AlertChannels.clean(value)
     Application.put_env(:cloud_scheduler, :default_slack_channel, channel)
   end
+
+  defp put(:silence_tag_key, value),
+    do: Application.put_env(:cloud_scheduler, :silence_tag_key, Rules.tag_key(value))
 
   defp put(:list_layout, value) do
     {:ok, layout} = ListLayout.decode(value)
@@ -127,8 +130,9 @@ defmodule CloudScheduler.Configuration do
         :ok = load()
         current = current()
 
-        # The channel has nothing to do with the others, which the environment can have wrong.
-        texts = if Map.keys(changes) == @alone, do: changes, else: Map.merge(current, changes)
+        # These have nothing to do with the others, which the environment can have wrong.
+        alone? = Map.keys(changes) -- @slack == []
+        texts = if alone?, do: changes, else: Map.merge(current, changes)
 
         with {:ok, values} <- Rules.read(texts) do
           for {name, value} <- values, to_string(value) != current[name] do

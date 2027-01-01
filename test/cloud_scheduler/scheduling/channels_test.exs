@@ -71,6 +71,79 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
     end
   end
 
+  describe "S96 a silent instance:" do
+    setup ctx do
+      default(ctx.user, "ops")
+      account(specific_slack_channel: "prod", slack_tag_key: "slack")
+      :ok = Configuration.change(%{silence_tag_key: " scheduler_silent "}, ctx.user)
+    end
+
+    for {value, silent?} <- [
+          {"true", true},
+          {"Yes", true},
+          {"false", false},
+          {"", false},
+          {"maybe", false},
+          {nil, false}
+        ] do
+      test "its tag is #{inspect(value)}", %{user: user} do
+        tags = if unquote(value), do: %{"scheduler_silent" => unquote(value)}, else: %{}
+        stops_soon(user, Map.put(tags, "slack", "web"))
+        tick_until("10:05")
+        assert told() == if(unquote(silent?), do: [], else: [{"09:45", "ops"}, {"09:45", "web"}])
+      end
+    end
+
+    test "whoever has locked it still gets their message", %{user: user} do
+      stops_soon(user, %{"scheduler_silent" => "true"})
+      tick_until("09:10")
+      Inventory.lock_instance!(seen("i-1").id, actor: user)
+      tick_until("09:59")
+      assert told() == [{"09:45", "sam@example.com"}]
+    end
+
+    test "nothing in the channels about a late stop, and its holder is told", %{user: user} do
+      stops_soon(user, %{"scheduler_silent" => "true"})
+      tick_until("09:10")
+      Inventory.lock_instance!(seen("i-1").id, actor: user)
+      at("10:30")
+      tick_until("10:35")
+      assert [{_, "sam@example.com"}] = told()
+    end
+
+    test "the tag goes on or off while an alert is still to be sent", %{user: user} do
+      stops_soon(user)
+      FakeNotifier.fail("down")
+      tick_until("09:46")
+      FakeNotifier.recover()
+      retag(%{"Name" => "web-1", "scheduler_silent" => "true"})
+      tick_until("09:50")
+      assert told() == []
+      retag(%{"Name" => "web-1"})
+      tick_until("09:51")
+      assert told() == [{"09:51", "ops"}, {"09:51", "prod"}]
+    end
+
+    test "without the setting, or with another key, the tag means nothing", %{user: user} do
+      :ok = Configuration.change(%{silence_tag_key: ""}, user)
+      assert Settings.silence_tag_key() == nil
+      stops_soon(user, %{"scheduler_silent" => "true"})
+      tick_until("09:50")
+      assert length(told()) == 2
+    end
+
+    test "a key that AWS doesn't allow is refused", %{user: user} do
+      long = String.duplicate("x", 129)
+      assert {:error, errors} = Configuration.change(%{silence_tag_key: long}, user)
+      assert errors[:silence_tag_key] =~ "Type the key of one tag"
+    end
+
+    defp retag(tags) do
+      cloud_instance("i-1", tags: tags, state: :running)
+      Poller.poll_all()
+    end
+  end
+
   test "S92 the channels: one that fails is tried again alone", %{user: user} do
     default(user, "ops")
     account(specific_slack_channel: "prod")

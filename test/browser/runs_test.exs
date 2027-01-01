@@ -1137,6 +1137,38 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> screenshot("s92_one_channel.png")
   end
 
+  # The tag is found by a poll while the page is open.
+  defp tag_it_and_compare(conn) do
+    test = self()
+
+    where =
+      "[...document.querySelectorAll('main button, main input')].map(e => e.getBoundingClientRect().top)"
+
+    conn = evaluate(conn, where, &send(test, {:before, &1}))
+    cloud_instance("i-loud", state: :running, tags: %{"scheduler_silent" => "yes"})
+    CloudScheduler.Inventory.Poller.poll_all()
+    conn = conn |> assert_has("#silenced") |> evaluate(where, &send(test, {:after, &1}))
+    assert_received {:before, before}
+    assert_received {:after, ^before}
+    conn
+  end
+
+  test "S96 a silent instance: its page says so", %{conn: conn} do
+    put_setting(:silence_tag_key, "scheduler_silent")
+    words = "No alerts go to Slack channels, because of its tag scheduler_silent."
+    cloud_instance("i-loud", state: :running)
+    cloud_instance("i-silent", state: :running, tags: %{"scheduler_silent" => "true"})
+    CloudScheduler.Inventory.Poller.poll_all()
+
+    conn
+    |> visit("/instances/#{seen("i-silent").id}")
+    |> assert_has("#silenced", text: words)
+    |> screenshot("s96_silent.png")
+    |> visit("/instances/#{seen("i-loud").id}")
+    |> refute_has("#silenced")
+    |> tag_it_and_compare()
+  end
+
   test "S19 Slack down: and that whoever holds the lock wasn't told", %{conn: conn} do
     start()
     tick_until("15:01")

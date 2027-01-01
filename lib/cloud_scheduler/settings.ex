@@ -56,6 +56,12 @@ defmodule CloudScheduler.Settings do
   @doc "The channel for the alerts of every account, or nil. Only the Settings page changes it."
   def default_slack_channel, do: fetch!(:default_slack_channel)
 
+  @doc """
+  The key of the tag that keeps an instance's alerts out of the channels, or nil. Only the
+  Settings page changes it.
+  """
+  def silence_tag_key, do: fetch!(:silence_tag_key)
+
   @doc "How long Slack may take to answer about one alert."
   def warn_limit_ms, do: fetch!(:warn_limit_ms)
 

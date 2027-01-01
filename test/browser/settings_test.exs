@@ -193,6 +193,33 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
     assert Settings.default_run_minutes() == 60
   end
 
+  test "S96 a silent instance: the tag is set beside the default channel", %{conn: conn} do
+    conn = open(conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Tag that silences an instance", with: String.duplicate("x", 129))
+      |> assert_has("#silence_tag_key-error", text: "Type the key of one tag")
+      |> assert_has("#save-slack[disabled]")
+
+    assert places(conn) == before
+
+    conn =
+      conn
+      |> fill_in("Tag that silences an instance", with: "scheduler_silent")
+      |> fill_in("Default channel", with: "ops")
+      |> click_button("#save-slack", "Save")
+      |> assert_has("#slack-saved", text: "Saved. This counts from now.")
+      |> assert_has("#changes", text: "Tag that silences an instance: none to scheduler_silent")
+      |> screenshot("s96_settings.png")
+
+    assert places(conn) == before
+
+    assert {Settings.default_slack_channel(), Settings.silence_tag_key()} ==
+             {"ops", "scheduler_silent"}
+  end
+
   test "S92 the channels: a lost connection keeps what is typed in both forms", %{conn: conn} do
     conn =
       conn

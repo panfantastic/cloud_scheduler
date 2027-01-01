@@ -15,7 +15,23 @@ defmodule CloudScheduler.Configuration.Rules do
     run_history_days: {1, 366}
   ]
 
-  def names, do: Keyword.keys(@numbers) ++ [:default_timezone, :default_slack_channel]
+  def names,
+    do: Keyword.keys(@numbers) ++ [:default_timezone, :default_slack_channel, :silence_tag_key]
+
+  # The longest that AWS allows:
+  # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Using_Tags.html
+  @no_tag_key "Type the key of one tag, with at most 128 characters."
+
+  @doc "The only thing that can be wrong with the key of a tag."
+  def no_tag_key, do: @no_tag_key
+
+  @doc "How the key of a tag is kept: nil if there is none."
+  def tag_key(text) do
+    case String.trim(text) do
+      "" -> nil
+      key -> key
+    end
+  end
 
   @doc "Turns the text of every setting into values, or says what is wrong with which."
   def read(texts) do
@@ -35,6 +51,11 @@ defmodule CloudScheduler.Configuration.Rules do
   defp read(:default_slack_channel, text) do
     name = AlertChannels.clean(text)
     if error = AlertChannels.mistake(name), do: {:error, error}, else: {:ok, name}
+  end
+
+  defp read(:silence_tag_key, text) do
+    key = tag_key(text)
+    if key && String.length(key) > 128, do: {:error, @no_tag_key}, else: {:ok, key}
   end
 
   defp read(name, text) do

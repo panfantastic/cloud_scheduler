@@ -139,7 +139,15 @@ The page shows this for what you have chosen, before you save. If both are the s
 it gets one message. Write it in the same way in both, because a name and an ID of one channel
 count as two. You don't need to type the `#` of a channel's name.
 
-**Whoever has locked the instance also gets a direct message.** Nobody else does. On the
+**To silence an instance**, choose a tag for that, such as `scheduler_silent`, and type its key on
+the **Settings** page under **Tag that silences an instance**. It counts for every provider
+account. Then add that tag to the instance in AWS, with the value `true` or `yes`, or another that
+`MANAGED_TAG_VALUES` has. Its alerts go
+to no channel once the scheduler has read the tag. That can take up to an hour, so click **Check**
+on the account under **Provider accounts** to have it at once.
+Take the tag away, or set it to `false`, to hear about it again.
+
+**Whoever has locked the instance also gets a direct message**, also if it is silenced. Nobody else does. On the
 **Account** page they can:
 
 - See whether Slack knows them by the email they sign in with. If it doesn't, they type

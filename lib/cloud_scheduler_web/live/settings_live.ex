@@ -11,6 +11,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/settings"}}
 
   alias CloudScheduler.{AlertChannels, Clock, Configuration, Inventory, Settings}
+  alias CloudScheduler.Configuration.Rules
   alias CloudScheduler.Inventory.ListLayout
   alias CloudSchedulerWeb.{Older, Times, Viewer, Zones}
 
@@ -45,7 +46,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
   @zone_label "Fallback time zone"
 
   # It has a form and a Save of its own.
-  @slack [:default_slack_channel]
+  @slack [:default_slack_channel, :silence_tag_key]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -172,6 +173,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp label(:list_layout), do: "Instances list"
   defp label(:default_timezone), do: @zone_label
   defp label(:default_slack_channel), do: "Default Slack channel"
+  defp label(:silence_tag_key), do: "Tag that silences an instance"
   defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
 
   defp from_to(%{name: :list_layout, value: value}) do
@@ -181,13 +183,13 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
 
-  defp from_to(%{name: :default_slack_channel} = change),
+  defp from_to(%{name: name} = change) when name in @slack,
     do: "#{or_none(change.old_value)} to #{or_none(change.value)}"
 
   defp from_to(change), do: "#{change.old_value} to #{change.value} #{unit(change.name)}"
 
   defp or_none(""), do: "none"
-  defp or_none(channel), do: channel
+  defp or_none(text), do: text
 
   defp unit(name) when name in [:event_log_days, :run_history_days], do: "days"
   defp unit(_name), do: "minutes"
@@ -211,7 +213,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
   # Why there is nothing to save, or nil.
   defp why_not(changes, _errors) when changes == %{}, do: "No changes to save."
-  defp why_not(_changes, errors) when errors in [%{}, []], do: nil
+  defp why_not(_changes, errors) when errors == %{}, do: nil
   defp why_not(_changes, _errors), do: "Put right what is marked, and then save."
 
   defp zones(form), do: Enum.uniq([form.default_timezone, "Etc/UTC" | Zones.all()])
@@ -221,15 +223,15 @@ defmodule CloudSchedulerWeb.SettingsLive do
     changes = others(assigns)
     errors = Configuration.errors(changes)
     slack = slack(assigns)
-    slack_error = Configuration.errors(slack)[:default_slack_channel]
+    slack_errors = Map.take(Configuration.errors(slack), @slack)
 
     assigns =
       assign(assigns,
         errors: errors,
         why_not: why_not(changes, errors),
         fewer: fewer_days(assigns),
-        slack_error: slack_error,
-        slack_why_not: why_not(slack, List.wrap(slack_error))
+        slack_errors: slack_errors,
+        slack_why_not: why_not(slack, slack_errors)
       )
 
     ~H"""
@@ -242,9 +244,10 @@ defmodule CloudSchedulerWeb.SettingsLive do
         <h2 id="slack-heading" class="text-lg font-bold">Slack</h2>
         <form id="slack" phx-change="change" phx-auto-recover="recover" class="mt-3">
           <input
+            :for={name <- [:default_slack_channel, :silence_tag_key]}
             type="hidden"
-            name="then[default_slack_channel]"
-            value={@current.default_slack_channel}
+            name={"then[#{name}]"}
+            value={@current[name]}
           />
           <%!-- Enter does nothing, as below. --%>
           <button type="submit" disabled hidden></button>
@@ -253,11 +256,25 @@ defmodule CloudSchedulerWeb.SettingsLive do
             name="default_slack_channel"
             value={@form.default_slack_channel}
             label="Default channel"
-            error={@slack_error}
+            error={@slack_errors[:default_slack_channel]}
             phx-debounce="300"
           >
             Gets the alerts from every provider account, unless the account overrides it.
           </.channel_field>
+          <div class="mt-4">
+            <.channel_field
+              id="silence_tag_key"
+              name="silence_tag_key"
+              value={@form.silence_tag_key}
+              label="Tag that silences an instance"
+              error={@slack_errors[:silence_tag_key]}
+              mistake={Rules.no_tag_key()}
+              phx-debounce="300"
+            >
+              The key of an AWS tag. An instance that has it set to {hd(Settings.managed_tag_values())} sends no alerts to
+              channels. Whoever locks it still gets their direct message.
+            </.channel_field>
+          </div>
         </form>
         <div class="flex flex-wrap items-center gap-3 mt-5">
           <button
@@ -267,7 +284,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
             disabled={@slack_why_not != nil}
             class="btn btn-primary w-28"
           >
-            Save<span class="sr-only"> the default channel</span>
+            Save<span class="sr-only"> the Slack settings</span>
           </button>
           <p
             id="slack-saved"
@@ -295,7 +312,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
       <form id="settings" phx-change="change" phx-auto-recover="recover" class="max-w-3xl">
         <input
-          :for={{name, value} <- Map.delete(@current, :default_slack_channel)}
+          :for={{name, value} <- Map.drop(@current, [:default_slack_channel, :silence_tag_key])}
           type="hidden"
           name={"then[#{name}]"}
           value={value}

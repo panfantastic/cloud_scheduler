@@ -5,8 +5,14 @@ defmodule CloudScheduler.Inventory.Rules do
   alias CloudScheduler.Settings
 
   @doc "Whether the tag that puts an instance under the scheduler is turned on."
-  def managed?(tags) do
-    case tags[Settings.managed_tag_key()] do
+  def managed?(tags), do: on?(tags, Settings.managed_tag_key())
+
+  @doc "Whether the tag that keeps an instance's alerts out of the channels is turned on."
+  def silenced?(tags), do: on?(tags, Settings.silence_tag_key())
+
+  # Both take the same words for yes.
+  defp on?(tags, key) do
+    case key && tags[key] do
       nil -> false
       value -> String.downcase(value) in Settings.managed_tag_values()
     end

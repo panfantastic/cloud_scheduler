@@ -16,7 +16,9 @@ defmodule CloudScheduler.Configuration.Rules do
   ]
 
   def names,
-    do: Keyword.keys(@numbers) ++ [:default_timezone, :default_slack_channel, :silence_tag_key]
+    do:
+      Keyword.keys(@numbers) ++
+        [:default_timezone, :default_slack_channel, :channel_tag_key, :silence_tag_key]
 
   # The longest that AWS allows:
   # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Using_Tags.html
@@ -53,7 +55,7 @@ defmodule CloudScheduler.Configuration.Rules do
     if error = AlertChannels.mistake(name), do: {:error, error}, else: {:ok, name}
   end
 
-  defp read(:silence_tag_key, text) do
+  defp read(name, text) when name in [:channel_tag_key, :silence_tag_key] do
     key = tag_key(text)
     if key && String.length(key) > 128, do: {:error, @no_tag_key}, else: {:ok, key}
   end

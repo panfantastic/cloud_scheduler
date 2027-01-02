@@ -58,8 +58,7 @@ defmodule CloudSchedulerWeb.SlackChannel do
     ]}>
       <p data-role={@none? && "no-channel"} class={!@none? && "invisible"} aria-hidden={!@none?}>
         <b>No Slack channel.</b>
-        If nobody has locked an instance here{if @account.slack_tag_key,
-          do: ", and it has no #{@account.slack_tag_key} tag"}, nobody is told before it stops. {AlertChannels.fix(
+        If nobody has locked an instance here, and its tags name no channel, nobody is told before it stops. {AlertChannels.fix(
           @account.override_default_channel,
           @default
         )}
@@ -67,6 +66,34 @@ defmodule CloudSchedulerWeb.SlackChannel do
       <p :if={!@none?} data-role="default-channel" class="wrap-anywhere">
         Slack alerts go to the default channel, {@default}.
       </p>
+    </div>
+    """
+  end
+
+  attr :tags, :string, required: true, doc: "each account's, when the page was opened"
+  attr :settled?, :boolean, required: true
+  slot :inner_block, doc: "what to do"
+
+  @doc """
+  Says that the accounts had different tags for a channel before an update, so that none is
+  used now. Once one is chosen it is out of sight, but keeps its place.
+  """
+  def mixed_tags_notice(assigns) do
+    ~H"""
+    <div
+      :if={@tags}
+      data-role="mixed-tags"
+      class={[
+        "max-w-3xl my-3 p-3 rounded-lg border-2 border-warning bg-warning/20 space-y-2 wrap-anywhere",
+        @settled? && "invisible"
+      ]}
+    >
+      <p>
+        <b>No tag names a Slack channel now.</b>
+        Since version 0.31.0 there is one for all accounts, and yours had different ones: {@tags}.
+        Until you choose, alerts go only to the default channel and the accounts' specific ones.
+      </p>
+      {render_slot(@inner_block)}
     </div>
     """
   end

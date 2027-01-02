@@ -57,6 +57,12 @@ defmodule CloudScheduler.Settings do
   def default_slack_channel, do: fetch!(:default_slack_channel)
 
   @doc """
+  The key of the tag that names an instance's own channel, or nil. Only the Settings page
+  changes it.
+  """
+  def channel_tag_key, do: fetch!(:channel_tag_key)
+
+  @doc """
   The key of the tag that keeps an instance's alerts out of the channels, or nil. Only the
   Settings page changes it.
   """

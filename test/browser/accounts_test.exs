@@ -28,14 +28,14 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
   end
 
   test "S81 no Slack channel: an account without one says so, while Slack is used", %{conn: conn} do
-    account(slack_tag_key: "slack_channel")
+    account()
     account(name: "Second", account_ref: "222222222222", specific_slack_channel: "ops")
     account(name: "Off", account_ref: "333333333333") |> Inventory.set_account_status!(:off)
 
     conn
     |> visit("/accounts")
     |> assert_has("[data-account='111111111111'] [data-role=no-channel]",
-      text: "and it has no slack_channel tag, nobody is told before it stops"
+      text: "and its tags name no channel, nobody is told before it stops"
     )
     |> assert_has("[data-role=no-channel]", count: 1)
     |> refute_has("dt", text: "Default channel")
@@ -519,13 +519,17 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
          ]
     test "S92 the channels: an account shows who gets its alerts, #{size}", %{conn: conn} do
       put_setting(:default_slack_channel, "instance-alerts")
-      account = account(slack_tag_key: "slack_channel")
+      account = account()
 
       conn =
         conn
         |> visit("/accounts/#{account.id}/edit")
         |> assert_has("[data-phx-main].phx-connected")
         |> assert_has("#alert-routes", text: "instance-alerts Default channel")
+        |> assert_has("#account-form",
+          text: "An instance can name another channel in its tag"
+        )
+        |> refute_has("label", text: "Tag that names a Slack channel")
         |> assert_has("#override-word", text: "Off")
         |> assert_has("#account-status", text: "No changes to save.")
         |> screenshot("s92_account_default_#{unquote(size)}.png", full_page: true)
@@ -586,6 +590,33 @@ defmodule CloudSchedulerWeb.Browser.AccountsTest do
       |> fill_in("Specific channel", with: "#prod-alerts ")
       |> assert_has("#account-status", text: "No changes to save.")
     end
+  end
+
+  test "S97 the tag for a channel: accounts that had different ones are named until one is chosen",
+       %{conn: conn} do
+    for name <- Configuration.names(),
+        do: put_setting(name, Application.fetch_env!(:cloud_scheduler, name))
+
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    account()
+    tags_differed()
+
+    conn =
+      conn
+      |> visit("/accounts")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> assert_has("[data-role=mixed-tags]", text: "slack (Main), channel (Second)")
+      |> screenshot("s97_accounts.png")
+
+    before = places(conn)
+    :ok = Configuration.change(%{channel_tag_key: "slack"}, user())
+    conn = refute_has(conn, "[data-role=mixed-tags]")
+    assert places(conn) == before
+
+    conn
+    |> visit("/accounts")
+    |> assert_has("h2", text: "Main")
+    |> evaluate("document.querySelectorAll('[data-role=mixed-tags]').length", &assert(&1 == 0))
   end
 
   test "S92 the channels: the page follows a default channel that is set meanwhile",

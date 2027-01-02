@@ -20,6 +20,9 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
   defp default(user, channel),
     do: :ok = Configuration.change(%{default_slack_channel: channel}, user)
 
+  defp channel_tag(user, key),
+    do: :ok = Configuration.change(%{channel_tag_key: key}, user)
+
   # An instance that stops at 10:00, which is told about from 09:45.
   defp stops_soon(user, tags \\ %{}) do
     cloud_instance("i-1", tags: Map.merge(%{"Name" => "web-1"}, tags))
@@ -53,8 +56,9 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
          %{user: user} do
       default(user, "ops")
 
+      channel_tag(user, "slack")
+
       account(
-        slack_tag_key: "slack",
         specific_slack_channel: unquote(specific),
         override_default_channel: unquote(override)
       )
@@ -71,10 +75,69 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
     end
   end
 
+  test "S97 the tag for a channel: one key counts for every account", %{user: user} do
+    default(user, "ops")
+    channel_tag(user, " slack ")
+    assert Settings.channel_tag_key() == "slack"
+    account(specific_slack_channel: "prod")
+    account(name: "Second", account_ref: "222222222222", specific_slack_channel: "dev")
+    tags = &%{"Name" => &1, "slack" => &2}
+    cloud_instance("i-1", tags: tags.("web-1", "web"))
+    cloud_instance("i-2", tags: tags.("web-2", "web2"), account_ref: "222222222222")
+    Poller.poll_all()
+    for id <- ["i-1", "i-2"], do: Scheduling.start_run!(seen(id).id, %{minutes: 60}, actor: user)
+    tick_until("09:50")
+    assert Enum.sort(for {_, name} <- told(), do: name) == ["ops", "ops", "web", "web2"]
+  end
+
+  test "S97 the tag for a channel: after a change of the key only the new one counts",
+       %{user: user} do
+    default(user, "ops")
+    channel_tag(user, "slack")
+    channel_tag(user, "other")
+    account()
+    stops_soon(user, %{"slack" => "web", "other" => "team"})
+    tick_until("09:50")
+    assert told() == [{"09:45", "ops"}, {"09:45", "team"}]
+  end
+
+  test "S97 the tag for a channel: only an admin chooses none, and not over someone's choice",
+       %{user: user} do
+    tags_differed()
+    other = user("lee@example.com")
+    assert {:error, :forbidden} = Configuration.use_no_channel_tag(other)
+    assert {:error, :forbidden} = Configuration.use_no_channel_tag(nil)
+    assert Configuration.mixed_channel_tags() =~ "slack (Main)"
+
+    channel_tag(user, "slack")
+    Configuration.use_no_channel_tag(user)
+    :ok = Configuration.load()
+    assert Settings.channel_tag_key() == "slack"
+  end
+
+  test "S97 the tag for a channel: without a key it means nothing",
+       %{user: user} do
+    default(user, "ops")
+    channel_tag(user, "slack")
+    channel_tag(user, "")
+    assert Settings.channel_tag_key() == nil
+    account(specific_slack_channel: "prod")
+    stops_soon(user, %{"slack" => "web"})
+    tick_until("09:50")
+    assert told() == [{"09:45", "ops"}, {"09:45", "prod"}]
+  end
+
+  test "S97 the tag for a channel: a key that AWS doesn't allow is refused", %{user: user} do
+    long = String.duplicate("x", 129)
+    assert {:error, errors} = Configuration.change(%{channel_tag_key: long}, user)
+    assert errors[:channel_tag_key] =~ "Type the key of one tag"
+  end
+
   describe "S96 a silent instance:" do
     setup ctx do
       default(ctx.user, "ops")
-      account(specific_slack_channel: "prod", slack_tag_key: "slack")
+      channel_tag(ctx.user, "slack")
+      account(specific_slack_channel: "prod")
       :ok = Configuration.change(%{silence_tag_key: " scheduler_silent "}, ctx.user)
     end
 
@@ -274,7 +337,8 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
   test "S92 the channels: the tag's and the account's both fail, and the default has it",
        %{user: user} do
     default(user, "ops")
-    account(slack_tag_key: "slack", specific_slack_channel: "prod")
+    channel_tag(user, "slack")
+    account(specific_slack_channel: "prod")
     stops_soon(user, %{"slack" => "web"})
     FakeNotifier.fail("no", &(&1 != {:channel, "ops"}))
     tick_until("09:45")
@@ -286,7 +350,8 @@ defmodule CloudScheduler.Scheduling.ChannelsTest do
 
   test "S92 the channels: the tag names the default one, which fails", %{user: user} do
     default(user, "ops")
-    account(slack_tag_key: "slack", specific_slack_channel: "prod")
+    channel_tag(user, "slack")
+    account(specific_slack_channel: "prod")
     stops_soon(user, %{"slack" => "#ops"})
     FakeNotifier.fail("no", &(&1 == {:channel, "ops"}))
     tick_until("09:59")

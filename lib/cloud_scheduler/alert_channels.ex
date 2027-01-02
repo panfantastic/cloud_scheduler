@@ -48,11 +48,11 @@ defmodule CloudScheduler.AlertChannels do
 
   @doc """
   Who is to be told about an instance with these tags. Each list is for one message, which
-  goes to the first in it that works.
+  goes to the first in it that works. `tag_key` is that of the tag that names a channel, or nil.
   """
-  def groups(account, tags, default) do
+  def groups(account, tags, default, tag_key) do
     default = if account.override_default_channel, do: nil, else: clean(default)
-    tagged = clean(account.slack_tag_key && tags[account.slack_tag_key])
+    tagged = clean(tag_key && tags[tag_key])
 
     own =
       [tagged, clean(account.specific_slack_channel)]

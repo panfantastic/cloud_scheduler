@@ -31,14 +31,14 @@ defmodule CloudScheduler.Configuration.SettingChange do
       constraints one_of: CloudScheduler.Configuration.Rules.names() ++ [:list_layout]
     end
 
-    # Empty when there is no default channel, or no tag that silences.
+    # Empty when there is no default channel, or no such tag.
     attribute :old_value, :string, allow_nil?: false, constraints: [allow_empty?: true]
     attribute :value, :string, allow_nil?: false, constraints: [allow_empty?: true]
     attribute :changed_at, :utc_datetime_usec, allow_nil?: false
   end
 
   relationships do
-    # Nil only for an arrangement of the list that came from the accounts' old grouping.
+    # Nil only for what an update of the app took from the accounts.
     belongs_to :changed_by, CloudScheduler.Accounts.User
   end
 end

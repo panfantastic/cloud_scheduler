@@ -98,6 +98,16 @@ defmodule CloudScheduler.Factory do
 
   def listed(args \\ %{}), do: Enum.map(Inventory.list_instances!(args), & &1.external_id)
 
+  @doc "What an upgrade leaves when the accounts had different tags for a channel."
+  def tags_differed do
+    CloudScheduler.Configuration.create_change!(%{
+      name: :channel_tag_key,
+      old_value: "slack (Main), channel (Second)",
+      value: "",
+      changed_at: CloudScheduler.Clock.now()
+    })
+  end
+
   def put_setting(key, value) do
     old = Application.fetch_env!(:cloud_scheduler, key)
     Application.put_env(:cloud_scheduler, key, value)

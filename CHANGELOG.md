@@ -2,6 +2,18 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.31.0 (build 31, 2 January 2027)
+
+- **The tag that names a Slack channel is now on the Settings page**, under **Slack**. It is one tag
+  for all accounts. An account keeps only its **Specific channel** and **Override the default
+  channel**.
+- The rule stays the same: an instance's tag wins over its account's specific channel, and
+  the default channel gets the alert too unless the account overrides it. The
+  [Slack guide](docs/slack.md#5-choose-who-gets-the-messages) now has a flow chart of this.
+- **When you upgrade:** if the accounts that had a tag all had the same one, it is moved to Settings
+  for you. It then counts for your other accounts too. If they had different ones, none is used until
+  you choose, so alerts go only to the default channel and the accounts' specific ones. Settings and Provider accounts say which account had which.
+
 ## 0.30.0 (build 30, 1 January 2027)
 
 - **A tag in AWS can silence an instance.** Choose the tag's key on the **Settings** page, under

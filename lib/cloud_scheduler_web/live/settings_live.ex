@@ -46,7 +46,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
   @zone_label "Fallback time zone"
 
   # It has a form and a Save of its own.
-  @slack [:default_slack_channel, :silence_tag_key]
+  @slack [:default_slack_channel, :channel_tag_key, :silence_tag_key]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -68,6 +68,8 @@ defmodule CloudSchedulerWeb.SettingsLive do
        arrangement: Settings.list_layout(),
        message: nil,
        slack_message: nil,
+       mixed_tags: Configuration.mixed_channel_tags(),
+       settled?: false,
        history: Older.again(&Configuration.history/1, nil)
      )}
   end
@@ -111,6 +113,14 @@ defmodule CloudSchedulerWeb.SettingsLive do
       else: {:noreply, save(socket, others(socket.assigns), :message)}
   end
 
+  # The change is broadcast, and then the notice goes.
+  def handle_event("no_channel_tag", _params, socket) do
+    case Configuration.use_no_channel_tag(socket.assigns.current_user) do
+      {:error, :forbidden} -> {:noreply, redirect(socket, to: ~p"/settings")}
+      _done -> {:noreply, socket}
+    end
+  end
+
   def handle_event("save_slack", _params, socket),
     do: {:noreply, save(socket, slack(socket.assigns), :slack_message)}
 
@@ -150,6 +160,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
        current: current,
        form: form,
        arrangement: Settings.list_layout(),
+       settled?: Configuration.mixed_channel_tags() == nil,
        history: Older.again(&Configuration.history/1, socket.assigns.history),
        now: Clock.now()
      )}
@@ -161,18 +172,23 @@ defmodule CloudSchedulerWeb.SettingsLive do
   defp changes(%{form: form, current: current}),
     do: Map.filter(form, fn {name, text} -> kept(name, text) != current[name] end)
 
+  defp slack_names, do: @slack
   defp slack(assigns), do: Map.take(changes(assigns), @slack)
   defp others(assigns), do: Map.drop(changes(assigns), @slack)
 
   defp kept(:default_slack_channel, text), do: AlertChannels.clean(text) || ""
   defp kept(_name, text), do: String.trim(text)
 
-  defp who(%{changed_by: nil}), do: "From the accounts' own grouping, by an update of the app"
+  defp who(%{changed_by: nil, name: :list_layout}),
+    do: "From the accounts' own grouping, by an update of the app"
+
+  defp who(%{changed_by: nil}), do: "From the accounts, by an update of the app"
   defp who(%{changed_by: user}), do: user.email
 
   defp label(:list_layout), do: "Instances list"
   defp label(:default_timezone), do: @zone_label
   defp label(:default_slack_channel), do: "Default Slack channel"
+  defp label(:channel_tag_key), do: "Tag that names a Slack channel"
   defp label(:silence_tag_key), do: "Tag that silences an instance"
   defp label(name), do: @fields |> Keyword.fetch!(name) |> elem(0)
 
@@ -182,6 +198,9 @@ defmodule CloudSchedulerWeb.SettingsLive do
   end
 
   defp from_to(%{name: :default_timezone} = change), do: "#{change.old_value} to #{change.value}"
+
+  # Nobody chose between the accounts' different ones, or chose none of them.
+  defp from_to(%{name: :channel_tag_key, value: "", old_value: ""}), do: "none"
 
   defp from_to(%{name: name} = change) when name in @slack,
     do: "#{or_none(change.old_value)} to #{or_none(change.value)}"
@@ -242,9 +261,15 @@ defmodule CloudSchedulerWeb.SettingsLive do
         class="surface max-w-3xl rounded-lg border-2 border-base-content/50 p-4"
       >
         <h2 id="slack-heading" class="text-lg font-bold">Slack</h2>
+        <.mixed_tags_notice tags={@mixed_tags} settled?={@settled?}>
+          <p>Type the one to use under <b>Tag that names a Slack channel</b>, and save.</p>
+          <button type="button" id="no-channel-tag" phx-click="no_channel_tag" class="btn btn-plain">
+            Use no tag
+          </button>
+        </.mixed_tags_notice>
         <form id="slack" phx-change="change" phx-auto-recover="recover" class="mt-3">
           <input
-            :for={name <- [:default_slack_channel, :silence_tag_key]}
+            :for={name <- slack_names()}
             type="hidden"
             name={"then[#{name}]"}
             value={@current[name]}
@@ -261,6 +286,20 @@ defmodule CloudSchedulerWeb.SettingsLive do
           >
             Gets the alerts from every provider account, unless the account overrides it.
           </.channel_field>
+          <div class="mt-4">
+            <.channel_field
+              id="channel_tag_key"
+              name="channel_tag_key"
+              value={@form.channel_tag_key}
+              label="Tag that names a Slack channel"
+              error={@slack_errors[:channel_tag_key]}
+              mistake={Rules.no_tag_key()}
+              phx-debounce="300"
+            >
+              The key of an AWS tag. If an instance has it, the channel in it is used in place of the
+              account's specific channel.
+            </.channel_field>
+          </div>
           <div class="mt-4">
             <.channel_field
               id="silence_tag_key"
@@ -312,7 +351,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
 
       <form id="settings" phx-change="change" phx-auto-recover="recover" class="max-w-3xl">
         <input
-          :for={{name, value} <- Map.drop(@current, [:default_slack_channel, :silence_tag_key])}
+          :for={{name, value} <- Map.drop(@current, slack_names())}
           type="hidden"
           name={"then[#{name}]"}
           value={value}

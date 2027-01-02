@@ -112,28 +112,51 @@ token. It writes its warnings to its log.
 ## 5. Choose who gets the messages
 
 **Your channels are always told**, 15 minutes before each stop. There are at most two for
-each instance:
+each instance: the default channel, and one that is picked for the instance. The more specific
+choice always wins.
 
-1. **The default channel** gets the alerts from every provider account. You set it on the
-   **Settings** page, under **Slack**.
-2. **The account's specific channel** gets the alerts from that account only. It is optional.
+```mermaid
+flowchart TD
+  A([A channel alert is due]) --> B{"Is the instance silenced?<br/>Silence tag, named in Settings"}
+  B -- Yes --> N[No channel gets it]
+  B -- No --> C{"Does the instance have a channel tag?<br/>Channel tag, named in Settings"}
+  C -- Yes --> T[Pick the tag's channel]
+  C -- No --> D{"Does its account have a specific channel?"}
+  D -- Yes --> S[Pick the account's channel]
+  D -- "No, so nothing is picked" --> O{"Is Override on for the account?"}
+  T --> O
+  S --> O
+  O -- No --> P["Default channel + picked channel<br/>Sent once if they're the same"]
+  O -- Yes --> Q["Picked channel only<br/>If nothing was picked, no channel gets it"]
+```
 
-You set the rest on the **Provider accounts** page. Click **Edit** next to the account:
+One thing isn't in the chart: if the tag's channel can't be reached, the account's specific
+channel is told after all. Direct messages to whoever has locked an instance are separate, and
+always go out.
 
-- **Specific channel** is a channel, such as `ops`.
-- **Override the default channel** is off at first. While it is on, the default channel gets no
-  alerts from this account.
+On the **Settings** page, under **Slack**, you set what counts for every provider account:
+
+- **Default channel** gets the alerts from every account.
 - **Tag that names a Slack channel** is the *key* of an EC2 tag, such as `slack_channel`. Then
   add that tag to an instance in AWS, with a channel as its value, such as `web-team`. That
-  channel is told in place of the account's specific channel. If it can't be reached, the
-  specific channel is told after all.
+  channel is told in place of the account's specific channel.
+- **Tag that silences an instance** is below.
+
+On the **Provider accounts** page, click **Edit** next to an account to set what counts for that
+one only:
+
+- **Specific channel** is a channel, such as `ops`. It is optional.
+- **Override the default channel** is off at first. While it is on, the default channel gets no
+  alerts from this account.
+
+For an instance without a tag that names a channel:
 
 | Specific channel | Override | Who gets the alert |
 |---|---|---|
 | Empty | Off | The default channel |
 | Set | Off | The default channel and the specific channel |
 | Set | On | The specific channel |
-| Empty | On | No channel, unless the instance has one in its tag |
+| Empty | On | No channel |
 
 The page shows this for what you have chosen, before you save. If both are the same channel,
 it gets one message. Write it in the same way in both, because a name and an ID of one channel

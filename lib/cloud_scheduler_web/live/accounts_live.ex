@@ -10,14 +10,14 @@ defmodule CloudSchedulerWeb.AccountsLive do
 
   on_mount {CloudSchedulerWeb.SignIn, {:account_admin, "/accounts"}}
 
-  alias CloudScheduler.{AlertChannels, Clock, Inventory, Settings}
+  alias CloudScheduler.{AlertChannels, Clock, Configuration, Inventory, Settings}
   alias CloudSchedulerWeb.Times
   alias CloudScheduler.Inventory.{AccessCheck, AccountSwitch, Checks, CloudAccount}
 
   @unfinished "The check didn't finish. Try again. If this lasts, look in the app's log."
   @changed "Someone else has changed this account. Press Cancel, and edit it as it is now."
 
-  @fields ~w(name account_ref role_arn sts_external_id regions event_queue_name slack_tag_key
+  @fields ~w(name account_ref role_arn sts_external_id regions event_queue_name
              specific_slack_channel override_default_channel)a
 
   # Typed as text with commas between.
@@ -36,7 +36,9 @@ defmodule CloudSchedulerWeb.AccountsLive do
        checking: Checks.running(),
        checked: %{},
        still_off: %{},
-       default_channel: Settings.default_slack_channel()
+       default_channel: Settings.default_slack_channel(),
+       mixed_tags: Configuration.mixed_channel_tags(),
+       settled?: false
      )}
   end
 
@@ -275,7 +277,10 @@ defmodule CloudSchedulerWeb.AccountsLive do
     {:noreply,
      socket
      |> assign(accounts: accounts, checking: running)
-     |> assign(default_channel: Settings.default_slack_channel())
+     |> assign(
+       default_channel: Settings.default_slack_channel(),
+       settled?: Configuration.mixed_channel_tags() == nil
+     )
      |> count_again()
      |> update(:checked, &(&1 |> Map.merge(results) |> Map.drop(running)))}
   end
@@ -408,6 +413,10 @@ defmodule CloudSchedulerWeb.AccountsLive do
         </div>
       </div>
 
+      <.mixed_tags_notice tags={@mixed_tags} settled?={@settled?}>
+        <p><.link navigate={~p"/settings"} class="link">Choose one in Settings</.link></p>
+      </.mixed_tags_notice>
+
       <p :if={@accounts == []} class="text-base-content/70">No accounts yet.</p>
 
       <section
@@ -481,7 +490,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
             label="Event queue"
             value={account.event_queue_name && "#{account.event_queue_name}, in every region"}
           />
-          <.detail label="Slack channel tag" value={account.slack_tag_key} />
           <.detail label="Specific channel" value={account.specific_slack_channel} />
           <.detail
             label="Default channel"
@@ -663,7 +671,8 @@ defmodule CloudSchedulerWeb.AccountsLive do
               label="Specific channel"
               error={mistake(@form[:specific_slack_channel])}
             >
-              Optional. Gets the alerts from {@shown_name} only.
+              Optional. Gets the alerts from {@shown_name} only. An instance can name another channel in
+              its tag, if Settings has one for that.
             </.channel_field>
             <div class="flex items-center justify-between gap-4">
               <div>
@@ -697,16 +706,6 @@ defmodule CloudSchedulerWeb.AccountsLive do
               override?={@override?}
               default={@default_channel}
             />
-            <div class="[&_.label]:font-bold [&_.label]:text-base-content [&_.fieldset]:mb-0">
-              <.input
-                field={@form[:slack_tag_key]}
-                label="Tag that names a Slack channel"
-                aria-describedby="slack-tag-help"
-              />
-              <p id="slack-tag-help">
-                If an instance has this tag, its channel replaces the specific channel.
-              </p>
-            </div>
           </div>
           <div class="flex flex-wrap items-center gap-3 mt-5">
             <.button id="save-account" variant="primary" disabled={@saving != nil or !@changed?}>

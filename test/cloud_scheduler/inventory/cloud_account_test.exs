@@ -34,7 +34,7 @@ defmodule CloudScheduler.Inventory.CloudAccountTest do
 
     long = String.duplicate("x", 5_000)
 
-    for field <- [:name, :slack_tag_key, :specific_slack_channel] do
+    for field <- [:name, :specific_slack_channel] do
       attrs = valid |> Map.put(:name, "X") |> Map.put(field, long)
       assert {:error, error} = Inventory.create_account(attrs)
       assert {field, Exception.message(error) =~ "less than or equal to"} == {field, true}

@@ -220,6 +220,83 @@ defmodule CloudSchedulerWeb.Browser.SettingsTest do
              {"ops", "scheduler_silent"}
   end
 
+  test "S97 the tag for a channel: it is set beside the default channel", %{conn: conn} do
+    conn = open(conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Tag that names a Slack channel", with: String.duplicate("x", 129))
+      |> assert_has("#channel_tag_key-error", text: "Type the key of one tag")
+      |> assert_has("#save-slack[disabled]")
+
+    assert places(conn) == before
+
+    conn =
+      conn
+      |> fill_in("Tag that names a Slack channel", with: "slack_channel")
+      |> click_button("#save-slack", "Save")
+      |> assert_has("#slack-saved", text: "Saved. This counts from now.")
+      |> assert_has("#changes", text: "Tag that names a Slack channel: none to slack_channel")
+      |> refute_has("[data-role=mixed-tags]")
+      |> screenshot("s97_settings.png", full_page: true)
+
+    assert places(conn) == before
+    assert Settings.channel_tag_key() == "slack_channel"
+  end
+
+  test "S97 the tag for a channel: accounts had different ones, and one is chosen",
+       %{conn: conn} do
+    tags_differed()
+
+    conn =
+      conn
+      |> open()
+      |> assert_has("[data-role=mixed-tags]", text: "slack (Main), channel (Second)")
+      |> assert_has("#changes", text: "slack (Main), channel (Second) to none")
+      |> assert_has("#changes", text: "From the accounts, by an update of the app")
+      |> screenshot("s97_settings_differ.png", full_page: true)
+
+    before = places(conn)
+
+    conn =
+      conn
+      |> fill_in("Tag that names a Slack channel", with: "slack")
+      |> click_button("#save-slack", "Save")
+      |> assert_has("#slack-saved", text: "Saved.")
+      |> refute_has("[data-role=mixed-tags]")
+
+    assert places(conn) == before
+
+    conn
+    |> visit("/settings")
+    |> assert_has("#slack")
+    |> evaluate("document.querySelectorAll('[data-role=mixed-tags]').length", &assert(&1 == 0))
+  end
+
+  test "S97 the tag for a channel: accounts had different ones, and none is chosen",
+       %{conn: conn} do
+    tags_differed()
+    conn = open(conn)
+    before = places(conn)
+
+    conn =
+      conn
+      |> click_button("Use no tag")
+      |> refute_has("[data-role=mixed-tags]")
+      |> assert_has("#changes", text: "Tag that names a Slack channel: none")
+
+    assert places(conn) == before
+    assert Settings.channel_tag_key() == nil
+    assert Configuration.mixed_channel_tags() == nil
+    assert hd(Configuration.history()).changed_by.email == "sam@example.com"
+
+    conn
+    |> visit("/settings")
+    |> assert_has("#slack")
+    |> evaluate("document.querySelectorAll('[data-role=mixed-tags]').length", &assert(&1 == 0))
+  end
+
   test "S92 the channels: a lost connection keeps what is typed in both forms", %{conn: conn} do
     conn =
       conn

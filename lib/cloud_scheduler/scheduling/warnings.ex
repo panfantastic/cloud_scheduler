@@ -133,7 +133,8 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
   # An alert for each message that is still to be sent, with the channels to try for it.
   defp channels(%{instance: %{account: account, tags: tags}} = run) do
-    groups = AlertChannels.groups(account, tags, Settings.default_slack_channel())
+    default = Settings.default_slack_channel()
+    groups = AlertChannels.groups(account, tags, default, Settings.channel_tag_key())
     left = Enum.reject(groups, fn names -> Enum.any?(names, &(&1 in run.told_channels)) end)
 
     cond do

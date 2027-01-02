@@ -17,7 +17,7 @@ defmodule CloudScheduler.Configuration do
     end
   end
 
-  @slack [:default_slack_channel, :silence_tag_key]
+  @slack [:default_slack_channel, :channel_tag_key, :silence_tag_key]
 
   defdelegate names, to: Rules
 
@@ -45,8 +45,8 @@ defmodule CloudScheduler.Configuration do
     Application.put_env(:cloud_scheduler, :default_slack_channel, channel)
   end
 
-  defp put(:silence_tag_key, value),
-    do: Application.put_env(:cloud_scheduler, :silence_tag_key, Rules.tag_key(value))
+  defp put(name, value) when name in [:channel_tag_key, :silence_tag_key],
+    do: Application.put_env(:cloud_scheduler, name, Rules.tag_key(value))
 
   defp put(:list_layout, value) do
     {:ok, layout} = ListLayout.decode(value)
@@ -111,6 +111,33 @@ defmodule CloudScheduler.Configuration do
       end)
 
     with {:ok, :saved} <- saved, do: Inventory.broadcast_change()
+  end
+
+  @doc """
+  The tags that named a channel when each account had its own, as text, if they differed when
+  the app was updated and nobody has chosen one since. Otherwise nil.
+  """
+  def mixed_channel_tags do
+    case list_changes!(query: [filter: [name: :channel_tag_key], limit: 1]) do
+      [%{changed_by_id: nil, value: "", old_value: tags}] -> tags
+      _chosen -> nil
+    end
+  end
+
+  @doc "Chooses that no tag names a channel, when the accounts had different ones."
+  def use_no_channel_tag(user) do
+    if user != nil and Settings.account_admin?(user.email) do
+      # Someone else may choose one meanwhile, and then that counts.
+      {:ok, _} =
+        Repo.transact(fn ->
+          if mixed_channel_tags(), do: record(:channel_tag_key, "", "", user)
+          {:ok, :done}
+        end)
+
+      Inventory.broadcast_change()
+    else
+      {:error, :forbidden}
+    end
   end
 
   defp record(name, old_value, value, user) do

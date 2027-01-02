@@ -7,7 +7,8 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
   @moduletag :capture_log
 
   setup do
-    account(slack_tag_key: "slack", specific_slack_channel: "ops")
+    put_setting(:channel_tag_key, "slack")
+    account(specific_slack_channel: "ops")
     at("08:58")
     cloud_instance("i-1", tags: %{"Name" => "web-1", "slack" => "team-web"})
     Tick.start()

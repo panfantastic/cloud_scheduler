@@ -27,6 +27,14 @@ defmodule CloudScheduler.Scheduling.SubscriptionsTest do
   defp keep(id, who), do: Inventory.set_unsubscribe_on_stop!(id, false, actor: who)
   defp subscribed?(id, who), do: Inventory.get_subscription!(id, who.id) != nil
 
+  defp silence do
+    put_setting(:silence_tag_key, "quiet")
+    FakeProvider.change_instance("i-1", tags: %{"InstanceScheduler" => "yes", "quiet" => "yes"})
+    Inventory.Poller.poll_all()
+  end
+
+  defp next_look, do: Scheduling.Warnings.next(FakeClock.now())
+
   defp told do
     for(
       %{at: at, target: to} <- FakeNotifier.messages(),
@@ -71,11 +79,47 @@ defmodule CloudScheduler.Scheduling.SubscriptionsTest do
       assert told(@sam) == ["09:43"]
     end
 
-    test "once, however often they subscribe", ctx do
+    for silent? <- [true, false] do
+      test "again when they subscribe afresh, also about the same stop (silenced: #{silent?})",
+           ctx do
+        if unquote(silent?), do: silence()
+        run_for()
+        Inventory.lock_instance!(ctx.id, actor: ctx.sam)
+        tick_until("09:45")
+        Inventory.unlock_instance!(ctx.id, actor: ctx.sam)
+        tick_until("09:47")
+        assert told(@sam) == ["09:43"]
+
+        subscribe(ctx.id, ctx.sam)
+        # They are told of it at once, and the channel isn't told again.
+        assert next_look() == DateTime.add(utc("09:47"), 1)
+        tick_until("09:50")
+        assert told(@sam) == ["09:43", "09:48"]
+        assert last_to(@sam).text == "You're subscribed."
+
+        Inventory.unsubscribe_from_instance!(ctx.id, actor: ctx.sam)
+        subscribe(ctx.id, ctx.sam)
+        tick_until("10:05")
+        assert told(@sam) == ["09:43", "09:48", "09:51"]
+        assert told(@channel) == if(unquote(silent?), do: [], else: ["09:43"])
+      end
+    end
+
+    test "once for each time they subscribe, so a second press brings nothing", ctx do
       run_for()
       subscribe(ctx.id, ctx.sam)
+      subscribe(ctx.id, ctx.priya)
       tick_until("09:45")
-      Inventory.unsubscribe_from_instance!(ctx.id, actor: ctx.sam)
+      subscribe(ctx.id, ctx.sam)
+      tick_until("10:05")
+      assert told(@sam) == ["09:43"]
+      assert told(@priya) == ["09:43"]
+    end
+
+    test "not again when they subscribe while they hold the lock", ctx do
+      run_for()
+      Inventory.lock_instance!(ctx.id, actor: ctx.sam)
+      tick_until("09:45")
       subscribe(ctx.id, ctx.sam)
       tick_until("10:05")
       assert told(@sam) == ["09:43"]
@@ -91,9 +135,7 @@ defmodule CloudScheduler.Scheduling.SubscriptionsTest do
     end
 
     test "when a tag silences the channels too", ctx do
-      put_setting(:silence_tag_key, "quiet")
-      FakeProvider.change_instance("i-1", tags: %{"InstanceScheduler" => "yes", "quiet" => "yes"})
-      Inventory.Poller.poll_all()
+      silence()
       run_for()
       subscribe(ctx.id, ctx.sam)
       tick_until("10:05")

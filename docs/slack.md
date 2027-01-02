@@ -178,7 +178,8 @@ silenced. Nobody else does, and that includes whoever started it. In the schedul
 - **Subscribe** gets you a direct message before it stops. Anyone can still change it.
 - **Lock** does the same, and keeps everyone but you and the admins from changing it.
 
-Both end when the instance stops, unless you untick that.
+Both end when the instance stops, unless you untick that. If you subscribe when the stop is near,
+the message comes at once, even if you had one about that stop before.
 
 On the **Account** page people can:
 

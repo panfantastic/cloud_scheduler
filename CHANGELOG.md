@@ -2,6 +2,13 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.33.1 (2 January 2027)
+
+- **Fixed:** someone who subscribed could get no direct message, although the panel said that they
+  would. That happened when they had already had one about the same stop, for example while they
+  held the lock. Subscribing now always brings a direct message about the coming stop, at once if
+  your warning time has passed. It makes no difference whether the instance is silenced.
+
 ## 0.33.0 (build 33, 2 January 2027)
 
 - **Subscribe to an instance to get a direct message before it stops**, without locking it. Click

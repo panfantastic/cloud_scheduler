@@ -35,7 +35,12 @@ defmodule CloudScheduler.Scheduling.Subscriptions do
     with :ok <- found(user) do
       change(args, user, fn instance ->
         with :ok <- Commands.can_control(instance) do
-          Scheduling.forget_untold(instance.id, user.id)
+          # Whoever subscribes expects a message, also if they had one about the same stop. The
+          # holder of the lock has that promise already.
+          if instance.locked_by_id == user.id or mine(instance.id, user),
+            do: Scheduling.forget_untold(instance.id, user.id),
+            else: forget_before_stop(instance.id, user.id)
+
           Inventory.create_subscription(%{instance_id: instance.id, user_id: user.id})
         end
       end)
@@ -124,6 +129,14 @@ defmodule CloudScheduler.Scheduling.Subscriptions do
   """
   def forget_untold(instance_id, user_id),
     do: instance_id |> untold(user_id) |> Ash.Query.filter(is_nil(late_as)) |> remove()
+
+  defp forget_before_stop(instance_id, user_id) do
+    PersonalAlert
+    |> Ash.Query.filter(
+      run.instance_id == ^instance_id and user_id == ^user_id and is_nil(late_as)
+    )
+    |> remove()
+  end
 
   # Whoever unsubscribes isn't told about a stop that has begun either, unless that is for
   # their lock.

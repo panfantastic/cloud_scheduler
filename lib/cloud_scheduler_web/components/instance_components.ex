@@ -3,7 +3,7 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   use CloudSchedulerWeb, :html
 
   alias CloudScheduler.Accounts.User
-  alias CloudScheduler.Inventory.PowerState
+  alias CloudScheduler.Inventory.{PowerState, Rules}
   alias CloudScheduler.Scheduling.{Commands, Lock}
   alias CloudScheduler.Settings
   alias CloudSchedulerWeb.Times
@@ -130,6 +130,34 @@ defmodule CloudSchedulerWeb.InstanceComponents do
       class="text-base-content/70 whitespace-nowrap"
     >
       {@instance.instance_type}
+    </span>
+    """
+  end
+
+  @doc "The key of the tag that silences an instance, or nil if nothing could be silenced."
+  def silence_key, do: Settings.slack_bot_token() && Settings.silence_tag_key()
+
+  attr :instance, :map, required: true
+  attr :silence_key, :string, required: true, doc: "see `silence_key/0`"
+
+  @doc """
+  A bell with a line through it, if the instance's tag keeps its alerts out of the Slack
+  channels. Its room is always there, so that nothing moves when the tag comes or goes.
+  """
+  def silenced(%{instance: instance, silence_key: key} = assigns) do
+    silenced? = key != nil and Rules.silenced?(instance.tags)
+    words = if silenced?, do: "Slack channel alerts are silenced by its tag"
+    assigns = assign(assigns, :words, words)
+
+    ~H"""
+    <span
+      data-role={@words && "silenced"}
+      role={@words && "img"}
+      aria-label={@words}
+      title={@words}
+      class={["inline-flex items-center w-5 h-[1lh] shrink-0", !@words && "invisible"]}
+    >
+      <.icon name="hero-bell-slash-solid" class="size-5" />
     </span>
     """
   end

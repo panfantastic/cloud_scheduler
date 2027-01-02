@@ -545,9 +545,8 @@ defmodule CloudSchedulerWeb.ManageComponent do
     end
   end
 
-  defp silenced_by(%{tags: tags}) do
-    if Settings.slack_bot_token() && Rules.silenced?(tags), do: Settings.silence_tag_key()
-  end
+  defp silenced_by(%{instance: %{tags: tags}, silence_key: key}),
+    do: if(key && Rules.silenced?(tags), do: key)
 
   # Whom Slack couldn't tell about the stop.
   defp untold(%{open_run: nil}), do: []
@@ -599,7 +598,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
         name: assigns.instance.name || assigns.instance.external_id,
         unit: if(Settings.minutes_for_testing?(), do: "minutes", else: "hours"),
         lock: lock(assigns.instance, assigns.current_user),
-        silenced_by: silenced_by(assigns.instance)
+        silenced_by: silenced_by(assigns)
       )
 
     # An admin has working controls, and is asked first.
@@ -615,7 +614,10 @@ defmodule CloudSchedulerWeb.ManageComponent do
         <.dynamic_tag tag_name={"h#{@level}"} class="text-2xl font-bold wrap-anywhere">
           {@name}
         </.dynamic_tag>
-        <.instance_type instance={@instance} />
+        <span class="inline-flex items-center gap-x-3">
+          <.instance_type instance={@instance} />
+          <.silenced instance={@instance} silence_key={@silence_key} />
+        </span>
       </div>
 
       <div class="flex flex-wrap items-center content-start gap-x-5 min-h-7 max-sm:min-h-14 mt-1">

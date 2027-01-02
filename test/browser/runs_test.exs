@@ -1169,6 +1169,120 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> tag_it_and_compare()
   end
 
+  @bell "[role=img][title='Slack channel alerts are silenced by its tag'][aria-label='Slack channel alerts are silenced by its tag']"
+
+  for {size, width} <- [{"wide", 1600}, {"panel", 1280}, {"tablet", 800}, {"phone", 400}] do
+    @tag browser_context_opts: [
+           viewport: %{width: width, height: 1000},
+           extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+         ]
+    test "S98 the silent mark: in the list, without moving anything, #{size}", %{conn: conn} do
+      put_setting(:silence_tag_key, "scheduler_silent")
+      long = "a-long-name-for-an-instance-of-the-reporting-team-in-production"
+      silent = &%{"Name" => &1, "scheduler_silent" => &2}
+      cloud_instance("i-loud", state: :running)
+      cloud_instance("i-long", state: :running, tags: %{"Name" => long})
+      cloud_instance("i-silent", state: :running, tags: silent.("reports", "true"))
+      cloud_instance("i-false", state: :running, tags: silent.("web", "false"))
+      CloudScheduler.Inventory.Poller.poll_all()
+
+      conn =
+        conn
+        |> visit("/")
+        |> assert_has("[data-phx-main].phx-connected")
+        |> assert_has("[data-instance=i-silent] #{@bell}")
+        |> assert_has("#instances #{@bell}", count: 1)
+
+      where =
+        "[...document.querySelectorAll('#instances li, #instances [data-part], #instances a')]" <>
+          ".map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })"
+
+      test = self()
+      conn = evaluate(conn, where, &send(test, {:before, &1}))
+
+      cloud_instance("i-loud", state: :running, tags: silent.("i-loud", "yes"))
+      cloud_instance("i-long", state: :running, tags: silent.(long, "true"))
+      CloudScheduler.Inventory.Poller.poll_all()
+
+      conn
+      |> assert_has("#instances #{@bell}", count: 3)
+      |> evaluate(where, &send(test, {:after, &1}))
+      |> screenshot("s98_list_#{unquote(size)}.png")
+
+      assert_received {:before, before}
+      assert_received {:after, ^before}
+    end
+  end
+
+  @tag browser_context_opts: [
+         viewport: %{width: 1400, height: 1000},
+         extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
+       ]
+  test "S98 the silent mark: in the panel, and it follows the setting", %{conn: conn} do
+    for name <- CloudScheduler.Configuration.names(),
+        do: put_setting(name, Application.fetch_env!(:cloud_scheduler, name))
+
+    put_setting(:account_admin_emails, ["sam@example.com"])
+    # It nearly fills its line in the panel, where the bell comes last.
+    name = "reports-for-the-finance-team-1"
+    tags = %{"Name" => name, "scheduler_silent" => "true"}
+    cloud_instance("i-long", state: :running, tags: tags)
+    CloudScheduler.Inventory.Poller.poll_all()
+    id = seen("i-long").id
+
+    conn =
+      conn
+      |> visit("/?manage=#{id}")
+      |> assert_has("#manage h2")
+      |> assert_has("[data-phx-main].phx-connected")
+      |> refute_has(@bell)
+
+    where =
+      "[...document.querySelectorAll('#instances [data-part], #manage h2, #manage button, #manage input')]" <>
+        ".map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })"
+
+    test = self()
+
+    boxes = fn conn ->
+      evaluate(conn, where, &send(test, {:boxes, &1}))
+      assert_received {:boxes, boxes}
+      boxes
+    end
+
+    before = boxes.(conn)
+    set = &(:ok = CloudScheduler.Configuration.change(%{silence_tag_key: &1}, user()))
+    set.("scheduler_silent")
+
+    conn =
+      conn
+      |> assert_has("#manage #{@bell}")
+      |> assert_has("#instances #{@bell}")
+      |> screenshot("s98_panel.png")
+
+    assert boxes.(conn) == before
+    set.("")
+    conn = refute_has(conn, @bell)
+    assert boxes.(conn) == before
+
+    # The page of one instance, also of one without controls. A phone has no panel.
+    set.("scheduler_silent")
+    conn = conn |> visit("/instances/#{id}") |> assert_has("#manage #{@bell}")
+    [account] = CloudScheduler.Inventory.list_accounts!()
+    CloudScheduler.Inventory.set_account_status!(account, :off)
+    conn = conn |> visit("/instances/#{id}") |> assert_has("h1") |> refute_has("#manage")
+    conn = assert_has(conn, @bell)
+    account |> Map.put(:status, :off) |> CloudScheduler.Inventory.set_account_status!(:on)
+
+    # Without Slack there is nothing to silence.
+    put_setting(:slack_bot_token, nil)
+
+    conn
+    |> visit("/?manage=#{id}")
+    |> assert_has("#manage h2")
+    |> refute_has(@bell)
+    |> refute_has("#silenced")
+  end
+
   test "S19 Slack down: and that whoever holds the lock wasn't told", %{conn: conn} do
     start()
     tick_until("15:01")

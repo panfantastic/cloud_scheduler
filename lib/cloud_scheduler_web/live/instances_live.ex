@@ -95,7 +95,8 @@ defmodule CloudSchedulerWeb.InstancesLive do
         shown |> Grouping.sections(length(accounts), layout) |> hold(socket, layout, filters),
       managed: managed(socket.assigns.manage),
       count: length(shown),
-      problems: problems(accounts)
+      problems: problems(accounts),
+      silence_key: silence_key()
     )
   end
 
@@ -206,6 +207,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
                 chosen?={@managed != nil and @managed.id == instance.id}
                 address={address(@filters, instance.id)}
                 tag_key={@tag_key}
+                silence_key={@silence_key}
                 now={@now}
                 timezone={@timezone}
                 current_user={@current_user}
@@ -225,6 +227,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
             module={ManageComponent}
             id={@managed.id}
             instance={@managed}
+            silence_key={@silence_key}
             current_user={@current_user}
             now={@now}
             timezone={@timezone}
@@ -252,6 +255,7 @@ defmodule CloudSchedulerWeb.InstancesLive do
   attr :chosen?, :boolean, required: true
   attr :address, :string, required: true
   attr :tag_key, :string, required: true
+  attr :silence_key, :string, required: true
   attr :now, DateTime, required: true
   attr :timezone, :string, required: true
   attr :current_user, :map, required: true
@@ -272,7 +276,13 @@ defmodule CloudSchedulerWeb.InstancesLive do
       ]}
     >
       <div data-part="name" class="wrap-anywhere">
-        <.link navigate={~p"/instances/#{@instance.id}"} class="link link-hover font-bold">{@name}</.link>
+        <div class="flex items-start gap-1.5">
+          <.link
+            navigate={~p"/instances/#{@instance.id}"}
+            class="link link-hover font-bold min-w-0"
+          >{@name}</.link>
+          <.silenced instance={@instance} silence_key={@silence_key} />
+        </div>
         <%!-- A line of its own, there even when it is empty, so that every row is alike. --%>
         <p class="min-h-[1lh]"><.instance_type instance={@instance} /></p>
       </div>

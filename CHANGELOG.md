@@ -2,6 +2,12 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.32.0 (build 32, 2 January 2027)
+
+- **A bell with a line through it marks each silenced instance**, beside its name in the list and
+  after its type in the panel. Point at it to read "Slack channel alerts are silenced by its tag".
+  It can't be clicked, because the tag in AWS decides. Nothing moves when it comes or goes.
+
 ## 0.31.0 (build 31, 2 January 2027)
 
 - **The tag that names a Slack channel is now on the Settings page**, under **Slack**. It is one tag

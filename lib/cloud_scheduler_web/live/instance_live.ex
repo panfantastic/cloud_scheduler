@@ -61,6 +61,7 @@ defmodule CloudSchedulerWeb.InstanceLive do
       instance: instance,
       runs: Older.again(reader(instance.id), socket.assigns.runs),
       days: Settings.run_history_days(),
+      silence_key: silence_key(),
       now: Clock.now(),
       page_title: instance.name || instance.external_id
     )
@@ -93,6 +94,7 @@ defmodule CloudSchedulerWeb.InstanceLive do
           module={CloudSchedulerWeb.ManageComponent}
           id={@instance.id}
           instance={@instance}
+          silence_key={@silence_key}
           current_user={@current_user}
           now={@now}
           timezone={@timezone}
@@ -107,7 +109,12 @@ defmodule CloudSchedulerWeb.InstanceLive do
           aria-disabled={!@instance.controllable && "true"}
           class={["space-y-4", !@instance.controllable && "opacity-40"]}
         >
-          <h1 class="text-2xl font-bold">{@instance.name || @instance.external_id}</h1>
+          <div class="flex items-center gap-3">
+            <h1 class="text-2xl font-bold wrap-anywhere">
+              {@instance.name || @instance.external_id}
+            </h1>
+            <.silenced instance={@instance} silence_key={@silence_key} />
+          </div>
           <.state instance={@instance} />
           <p><.unmanaged instance={@instance} tag_key={@tag_key} /></p>
           <p :if={@instance.account.status != :on}>

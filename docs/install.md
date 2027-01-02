@@ -25,8 +25,8 @@ Put the new version in `mix.exs` and at the top of `CHANGELOG.md`, and commit an
 Then push a tag with the same version:
 
 ```
-git tag v0.31.0
-git push origin v0.31.0
+git tag v0.32.0
+git push origin v0.32.0
 ```
 
 The [Release workflow](../.github/workflows/release.yml) runs every check and test, builds the
@@ -43,7 +43,7 @@ public repository there is also proof of where the file was made, which you can 
 [GitHub's command line](https://cli.github.com):
 
 ```
-gh attestation verify cloud-scheduler_0.31.0_amd64.deb --repo <owner>/<repository>
+gh attestation verify cloud-scheduler_0.32.0_amd64.deb --repo <owner>/<repository>
 ```
 
 ### On your own machine
@@ -74,7 +74,7 @@ release, and leaves it in `tmp/release` as a `.deb` and a `.tar.gz`, each with a
 To make the `.deb` out of a `.tar.gz` that you have already, on Debian or Ubuntu:
 
 ```
-make deb FROM=path/to/cloud_scheduler-0.31.0-debian-amd64.tar.gz
+make deb FROM=path/to/cloud_scheduler-0.32.0-debian-amd64.tar.gz
 ```
 
 That takes a few seconds, builds nothing again, and also works for older releases.
@@ -84,7 +84,7 @@ That takes a few seconds, builds nothing again, and also works for older release
 Copy the one that you want to the server, with its checksum:
 
 ```
-scp cloud-scheduler_0.31.0_amd64.deb* you@server:
+scp cloud-scheduler_0.32.0_amd64.deb* you@server:
 ```
 
 **Use the `.deb`** if other software on the server comes from packages too: `apt` then knows
@@ -96,17 +96,17 @@ about it. With the `.tar.gz`, `apt` has nothing to do with it. You can change fr
 On the server, with the `.deb`:
 
 ```
-sha256sum --check cloud-scheduler_0.31.0_amd64.deb.sha256
-sudo apt install ./cloud-scheduler_0.31.0_amd64.deb
+sha256sum --check cloud-scheduler_0.32.0_amd64.deb.sha256
+sudo apt install ./cloud-scheduler_0.32.0_amd64.deb
 ```
 
 Or with the `.tar.gz`:
 
 ```
 sudo apt-get install make
-sha256sum --check cloud_scheduler-0.31.0-debian-amd64.tar.gz.sha256
-tar -xzf cloud_scheduler-0.31.0-debian-amd64.tar.gz
-cd cloud_scheduler-0.31.0-debian-amd64
+sha256sum --check cloud_scheduler-0.32.0-debian-amd64.tar.gz.sha256
+tar -xzf cloud_scheduler-0.32.0-debian-amd64.tar.gz
+cd cloud_scheduler-0.32.0-debian-amd64
 sudo make install
 ```
 
@@ -291,7 +291,7 @@ Those that end in `_total` count from when the scheduler started, so use `increa
 Copy the new release to the server. With the `.deb`:
 
 ```
-sudo apt install ./cloud-scheduler_0.31.0_amd64.deb
+sudo apt install ./cloud-scheduler_0.32.0_amd64.deb
 ```
 
 With the `.tar.gz`, unpack it as in part 2. Then, in its folder:

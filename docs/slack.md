@@ -168,7 +168,8 @@ account. Then add that tag to the instance in AWS, with the value `true` or `yes
 `MANAGED_TAG_VALUES` has. Its alerts go
 to no channel once the scheduler has read the tag. That can take up to an hour, so click **Check**
 on the account under **Provider accounts** to have it at once.
-Take the tag away, or set it to `false`, to hear about it again.
+Take the tag away, or set it to `false`, to hear about it again. In the scheduler, a bell with a
+line through it marks each silenced instance.
 
 **Whoever has locked the instance also gets a direct message**, also if it is silenced. Nobody else does. On the
 **Account** page they can:

@@ -11,7 +11,7 @@ defmodule CloudScheduler.Accounts.SlackContact do
   alias CloudScheduler.Accounts.User
 
   @test "This is a test from the instance scheduler. Messages before an instance that you " <>
-          "locked stops will arrive here."
+          "locked or subscribed to stops will arrive here."
 
   @doc "Who Slack says they are now, by what is saved."
   @spec look(%User{}) :: {:ok, String.t()} | {:error, :not_found | String.t()}

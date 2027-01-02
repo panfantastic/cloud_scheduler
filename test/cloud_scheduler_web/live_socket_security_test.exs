@@ -71,6 +71,20 @@ defmodule CloudSchedulerWeb.LiveSocketSecurityTest do
       assert holder(ctx.id) == "priya@example.com"
     end
 
+    test "a subscription, whatever is sent along, is only ever one's own", ctx do
+      priya = user("priya@example.com")
+      Inventory.subscribe_to_instance!(ctx.id, actor: priya)
+      others = %{"user_id" => priya.id, "email" => priya.email, "on" => false}
+      forge(ctx.view, "unsubscribe", others)
+      # Not subscribed, so there is nothing to change.
+      forge(ctx.view, "unsubscribe_on_stop", others)
+      assert %{end_on_stop: true} = Inventory.get_subscription!(ctx.id, priya.id)
+
+      forge(ctx.view, "subscribe", others)
+      assert render_async(ctx.view) =~ ~s(id="unsubscribe")
+      assert holder(ctx.id) == "priya@example.com"
+    end
+
     test "save of a real change, with override forced on, is refused", ctx do
       stop_before = Inventory.get_instance!(ctx.id, load: :open_run).open_run.stop_at
       # Pick "keep on" (no stop time) then save: a genuine change an attacker would push.

@@ -1,7 +1,7 @@
 # Set up Slack
 
 Before an instance stops, the app tells your Slack channels, and whoever has locked the
-instance. This guide makes the Slack app that sends those messages. It takes about ten minutes.
+instance or subscribed to it. This guide makes the Slack app that sends those messages. It takes about ten minutes.
 
 You don't need a webhook. A webhook posts to one channel only, and this app also sends
 direct messages. So it uses a **bot token**, a kind of password that starts with `xoxb-`.
@@ -131,8 +131,8 @@ flowchart TD
 ```
 
 One thing isn't in the chart: if the tag's channel can't be reached, the account's specific
-channel is told after all. Direct messages to whoever has locked an instance are separate, and
-always go out.
+channel is told after all. Direct messages to whoever has locked an instance or subscribed
+to it are separate, and always go out.
 
 On the **Settings** page, under **Slack**, you set what counts for every provider account:
 
@@ -171,14 +171,22 @@ on the account under **Provider accounts** to have it at once.
 Take the tag away, or set it to `false`, to hear about it again. In the scheduler, a bell with a
 line through it marks each silenced instance.
 
-**Whoever has locked the instance also gets a direct message**, also if it is silenced. Nobody else does. On the
-**Account** page they can:
+**Whoever has locked the instance, or subscribed to it, also gets a direct message**, also if it is
+silenced. Nobody else does, and that includes whoever started it. In the scheduler, click
+**Manage** next to an instance:
+
+- **Subscribe** gets you a direct message before it stops. Anyone can still change it.
+- **Lock** does the same, and keeps everyone but you and the admins from changing it.
+
+Both end when the instance stops, unless you untick that.
+
+On the **Account** page people can:
 
 - See whether Slack knows them by the email they sign in with. If it doesn't, they type
   their other email, or their Slack member ID, and click **Connect and send a test**.
 - Choose how long before a stop they get their message.
 
-Someone who connects straight from an admin network has no email, so they get none.
+Someone who connects straight from an admin network has no email, so they get none and can't subscribe.
 
 Set a default channel, so that there is always somewhere to send a message. The **Provider
 accounts** page says which accounts have nowhere to send theirs.
@@ -198,7 +206,7 @@ stop, so it only writes "Dry run: would warn" to its log. The
 [live-check guide](live-check.md) goes through a real warning on a throwaway instance.
 
 The channels are told at once about a stop that is set for less than 15 minutes ahead. Whoever
-has locked the instance is told at the time that they chose, or at once if that has passed. So
+has locked the instance or subscribed to it is told at the time that they chose, or at once if that has passed. So
 they also get a message about a stop that they set themselves. If a stop is moved, everyone is
 told about the new one.
 
@@ -208,18 +216,20 @@ one channel at the same time, the last ones take longer, because Slack takes abo
 **Stop now** sends no message, and nor does a start or a stop that fails. The scheduler shows a
 failure with the instance.
 
-Once the stop time has passed, no message says that the instance is about to stop. If whoever has
-locked an instance couldn't be told before it stopped, they are told after it, for
-up to an hour.
+Once the stop time has passed, no message says that the instance is about to stop. If someone
+who has locked an instance or subscribed to it couldn't be told before it stopped, they are told
+after it, for up to an hour.
 
 If the scheduler was off when an instance should have stopped, it stops the instance as soon
-as it is back. Then it tells the channels, and whoever has locked the instance, that it is late.
+as it is back. Then it tells the channels, and whoever has locked the instance or
+subscribed to it, that it is late.
 
 ## If something goes wrong
 
 When a message couldn't be sent, the scheduler shows which one and why with the
 instance until it stops. It tries again every minute until then, and for an hour after it
-if the stop was late or whoever had locked the instance wasn't told yet.
+if the stop was late or someone who had locked the instance or subscribed to it wasn't told yet.
+Only you see what went wrong with a message for your own subscription.
 The log has it too.
 
 | Slack's error | What to do |
@@ -230,7 +240,7 @@ The log has it too.
 | `not_in_channel` | Invite the app to the channel, as in part 5 |
 | `is_archived` | The channel is archived. Choose another |
 | `HTTP status 429` or `ratelimited` | Slack got too many messages at once. It takes about one a second for each channel. There is nothing to do, because the scheduler waits and tries again. If it happens often, give busy accounts a specific channel and turn on **Override the default channel** there |
-| `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows this as "isn't on Slack", and looks again after a day. They can type another on the **Account** page |
+| `users_not_found` or `user_not_found` | Nobody in this workspace has that email or member ID. The scheduler shows with the instance that their email "wasn't found", and looks again after a day. They can type another on the **Account** page |
 
 ## Slack's own pages
 

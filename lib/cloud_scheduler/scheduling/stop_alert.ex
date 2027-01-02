@@ -12,7 +12,7 @@ defmodule CloudScheduler.Scheduling.StopAlert do
   alias CloudScheduler.Scheduling.{RegionZone, Transitions}
   alias CloudScheduler.Settings
 
-  @doc "For the `:channel`, or for the `:holder` of the lock. The run has its instance loaded."
+  @doc "For the `:channel`, the `:holder` of the lock or a `:subscriber`. The run has its instance loaded."
   def message(%{instance: instance} = run, whom, now) do
     name = instance.name || instance.external_id
     url = "#{CloudSchedulerWeb.Endpoint.url()}/instances/#{instance.id}"
@@ -39,17 +39,18 @@ defmodule CloudScheduler.Scheduling.StopAlert do
     {"was due to stop at #{time} and #{now}", if(late?, do: late), "Open"}
   end
 
+  defp locked(nil, :subscriber), do: "You're subscribed."
   defp locked(nil, _whom), do: nil
   defp locked(_holder, :holder), do: "You locked it. Only you or an admin can add time."
 
-  defp locked(%{email: email}, :channel) do
+  defp locked(%{email: email}, _whom) do
     if DirectAdmin.email?(email),
       do: "Locked by an admin. Only an admin can add time.",
       else: "Locked by #{User.name(email)}. Only #{User.name(email)} or an admin can add time."
   end
 
-  # Most people in the channel can't add time to one that is locked.
-  defp verb(holder, :channel) when holder != nil, do: "Open"
+  # Most people can't add time to one that someone else has locked.
+  defp verb(holder, whom) when holder != nil and whom != :holder, do: "Open"
   defp verb(_holder, _whom), do: "Add time to"
 
   defp zone(region) do

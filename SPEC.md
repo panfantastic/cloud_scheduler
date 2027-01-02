@@ -6,7 +6,7 @@ Draft 15, 27 December 2026. Built step by step (section 11). Everything is built
 
 ## 1. Purpose
 
-A small web app that starts and stops cloud instances, EC2 first, so that they don't run (and cost money) when nobody needs them. Instances start on a recurring schedule or on demand. Each start gets a stop time, 3 hours later by default. Before a stop, Slack tells the instance's channel, and whoever has locked the instance. They can extend the run or keep it on indefinitely.
+A small web app that starts and stops cloud instances, EC2 first, so that they don't run (and cost money) when nobody needs them. Instances start on a recurring schedule or on demand. Each start gets a stop time, 3 hours later by default. Before a stop, Slack tells the instance's channel, and whoever has locked the instance or is subscribed to it. They can extend the run or keep it on indefinitely.
 
 The instances are spread over several AWS accounts. The app runs on one instance and assumes a role in each account to see and control what is there (section 5, "AWS accounts and access").
 
@@ -98,6 +98,13 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `locked_by` | User who has locked the instance, or empty |
 | `unlock_on_stop` | Whether that lock ends when the instance stops. True for every new lock |
 
+**Subscription** (someone who wants a direct message before an instance stops)
+
+| Field | Notes |
+|---|---|
+| `instance_id`, `user_id` | At most one for each user and instance. Everyone only sees their own |
+| `end_on_stop` | Whether it ends when the instance stops. True for every new one |
+
 ### Scheduling
 
 **[P]** A schedule is the rule, and a run is one period of being on. They are separate, so that one day never overwrites another.
@@ -127,12 +134,19 @@ All times are stored in UTC. Ash resources, grouped by domain.
 | `timezone` | The schedule's, kept because the schedule can be gone before the run is over |
 | `warned_at`, `warn_error` | When the last of its channels was told about the stop, or why one couldn't be. Cleared whenever the stop time changes |
 | `told_channels` | **[P]** The channels that have been told so far, so that none is told twice while another is tried again. Cleared in the same way |
-| `told_holder_id`, `dm_error` | The holder of a lock who has had their message about this stop, or why it didn't arrive. Cleared in the same way |
 | `came_on_at` | When its start was confirmed. A stop can't begin before that |
-| `late_stop_at`, `late_holder_id` | When a stop began that was late, or that the lock's holder was still to be told of, and who held the lock then |
+| `late_stop_at` | When a stop began that was late, or that someone was still to get a direct message about |
 | `ended_at`, `end_reason` | `scheduled_stop`, `user_stop`, `external_stop`, `unmanaged`, `gone`, `start_failed`, `account_off`, `dry_run` |
 
 An instance has **at most one open run** (`starting`, `running`, `stopping` or `stop_failed`), enforced by a partial unique index. Runs that are over are kept as history, and deleted with their power actions `RUN_HISTORY_DAYS` after they ended. A run that is still open is never deleted.
+
+**PersonalAlert** (what became of one person's direct message about a run's stop)
+
+| Field | Notes |
+|---|---|
+| `run_id`, `user_id` | At most one for each person and run. Deleted whenever the stop time changes, and with the run |
+| `told_at`, `error` | When they had it, or why it didn't arrive |
+| `late_as` | For someone who was still to be told when the stop began: whether they held the lock (`holder`) or were a `subscriber` |
 
 ### Operations
 
@@ -282,8 +296,20 @@ Someone with a long job on an instance can lock it, so that nobody else stops it
 - **Admins can override**, and only they. Those are the people in `ACCOUNT_ADMIN_EMAILS` and on the admin networks (section 7). They are first told who has locked the instance. The lock stays, unless they unlock it.
 - **[P]** A lock always ends when the instance is terminated or gone, or when the scheduler no longer manages it, because nobody could unlock it then. It stays while the account is switched off, if it doesn't have the tick.
 - **[P]** A lock keeps an instance neither on nor off. The stop time still counts, a schedule can still start it or move the stop later, and changes made in AWS still count.
-- Whoever has locked an instance gets a direct message before it stops (section 6).
+- Whoever has locked an instance gets a direct message before it stops (section 6), as if they were subscribed.
 - The lock stays with its holder whatever an admin changes, unless the admin unlocks it or the change is a stop that ends it.
+
+### Subscribing to an instance
+
+Someone who only wants to know when an instance is about to stop can subscribe to it. Any number of people can.
+
+- A subscriber gets a direct message before each stop (section 6). Nothing else brings one but a lock: **whoever starts an instance or changes its stop time isn't subscribed by that**.
+- It keeps nobody else from changing the instance. It works while someone else holds the lock, and while the instance is off.
+- **Unsubscribe when it stops** is a tick on the subscription, and every new one has it. With it, the subscription ends as soon as the app sees that the instance has stopped, whoever or whatever stopped it. Without it, it stays until they end it. **[P]** A start that fails, one that was never sent or a start in a dry run doesn't end it, because nothing has stopped, and nor does switching the account off. A stop in a dry run does, as for a lock.
+- Someone who holds the lock as well gets one message and not two. When the lock ends, they have the subscription that they had before.
+- **[P]** It always ends when the instance is terminated or gone, or when the scheduler no longer manages it.
+- Everyone sees and changes only their own. Nobody is told who else is subscribed.
+- **[P]** The first time that someone subscribes, the app looks up where their messages go. If they can't be found, or there is no Slack token, they are told to set up direct messages on their Account page first. If the lookup gets no answer, they are subscribed anyway. Someone who connects straight from an admin network can't subscribe, because there is nobody to tell.
 
 ### Changes made outside the app
 
@@ -322,26 +348,25 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
   The more specific choice always wins. `docs/slack.md`, part 5, has this as a flow chart.
 - **[P]** If both are the same, it is told once. A name and an ID count as different, also when they are of one channel. A channel's name is kept and shown without a "#", and one that is typed in front, or is in a tag, is left out. A channel's ID works too, and is kept as it was typed.
-- **A silent instance sends nothing to any channel**, not even about a late stop. It is one that has the tag whose key is in the settings, one for the whole app, with a value that the managed tag also takes for yes. Without the setting there are none. **Whoever has locked a silent instance still gets their direct message**, because they want to follow it. The instance's page says so, in the space for notices, unless there is an error to show there or the app has no Slack token. A bell with a line through it marks it in the list and in the panel (section 8). There is no switch for it in the app.
-- **Whoever has locked the instance also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. **If that time has passed and they haven't been told of this stop, they are told at once.** It makes no difference who set the stop, or that they locked the instance only then. If there was no time before the stop, or Slack didn't work until then, they are still told after it, for an hour: "Your instance db-1 was due to stop at 18:00 today (London time) and has now stopped".
+- **A silent instance sends nothing to any channel**, not even about a late stop. It is one that has the tag whose key is in the settings, one for the whole app, with a value that the managed tag also takes for yes. Without the setting there are none. **Whoever has locked a silent instance or is subscribed to it still gets their direct message**, because they want to follow it. The instance's page says so, in the space for notices, unless there is an error to show there or the app has no Slack token. A bell with a line through it marks it in the list and in the panel (section 8). There is no switch for it in the app.
+- **Whoever has locked the instance, and each subscriber, also gets a direct message**, and nobody else does. It comes at the time that they chose on **Account** (section 8), or else with the channel's. **If that time has passed and they haven't been told of this stop, they are told at once.** It makes no difference who set the stop, or that they locked the instance or subscribed only then. If there was no time before the stop, or Slack didn't work until then, they are still told after it, for an hour: "Your instance db-1 was due to stop at 18:00 today (London time) and has now stopped".
 - **Alerts are on time, so that people can still add time.** Each goes out within a minute of when it is due, and one about a stop that is set for soon within seconds. **[P]** A slow AWS doesn't hold them up. Nor does another alert that has to wait. Slack takes about one message a second for each channel. If it says that there are too many, each alert waits as long as Slack asks and gets a turn, so with more than about 50 to one channel at once the last ones take over a minute. After 25 seconds of that the instance says why. An alert that has waited is looked at afresh, so none goes out about a stop that was moved meanwhile. When the app starts, alerts wait up to 30 seconds for the first poll, which can find that an instance is already off.
-- Someone who locks an instance again, after someone else held it, is told again if that person was told.
-- Each stop has one message to each channel and one to the holder. A stop that is moved is another one.
-- **From the stop time on, nothing says that an instance is about to stop**, in a channel or a direct message. This is checked just before each message goes, also if it had to wait, had failed before, or the app was off, and so is whether the stop was moved or someone used Stop now. From then on people are only told what has happened, as below and as above for the lock's holder.
+- Each stop has one message to each channel and one to each of these people, also if they unlock or unsubscribe and then do it again. A stop that is moved is another one.
+- **From the stop time on, nothing says that an instance is about to stop**, in a channel or a direct message. This is checked just before each message goes, also if it had to wait, had failed before, or the app was off, and so is whether the stop was moved or someone used Stop now. From then on people are only told what has happened, as below and as above for those who get a direct message.
 - **Stop now sends no message**, because nobody has time to do anything about it. That is also so when an admin stops an instance that someone else has locked, and when an alert was still to be sent.
 - A start or a stop that fails sends no message either. It is shown with the instance.
 - **[P]** One that doesn't arrive is tried again each minute until the stop, and doesn't hold up the others. None of those that arrived is sent again. If there is no channel to send to, the app says so.
-- **A stop that is late**, because the app was off at its time, is still sent at once. Then the channels are told so, and whoever held the lock when the stop began, whatever they were told before. **[P]** That is for one that begins more than a minute late. It is tried for an hour, and nothing is said while AWS refuses the stop, or about an instance that someone else had stopped meanwhile or that is on again. A stop that had to wait for a slow start isn't late. The first line is "db-1 was due to stop at 18:00 today (London time) and is stopping now", or "and has now stopped". The second is "It is late because the scheduler was offline or busy." The link says "Open db-1".
+- **A stop that is late**, because the app was off at its time, is still sent at once. Then the channels are told so, and whoever held the lock or was subscribed when the stop began, whatever they were told before. **[P]** That is for one that begins more than a minute late. It is tried for an hour, and nothing is said while AWS refuses the stop, or about an instance that someone else had stopped meanwhile or that is on again. A stop that had to wait for a slow start isn't late. The first line is "db-1 was due to stop at 18:00 today (London time) and is stopping now", or "and has now stopped". The second is "It is late because the scheduler was offline or busy." The link says "Open db-1".
 - **[P]** Find the Slack user by email with [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) (scope `users:read.email`, which has to come with `users:read`). Keep the ID, and check a miss again after a day.
 - Someone whose email on Slack is another one can say so on **Account**. Then that email, or their member ID, is used in place of the one they sign in with. **[P]** A member ID is checked with [`users.info`](https://docs.slack.dev/reference/methods/users.info) (scope `users:read`). Someone who has left Slack, or a bot, counts as not found.
 - **[P]** Send with [`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, plus `chat:write.public` for public channels the bot hasn't joined).
 - **The message** is up to four short lines, always in this order:
-  1. In bold, the instance and when it stops: "db-1 stops at 18:00 today (London time)". The direct message starts "Your instance". This line is also what a notification shows.
-  2. Only if it is locked: "Locked by Priya. Only Priya or an admin can add time." The direct message says "You locked it. Only you or an admin can add time." The name is made from their email. Someone on an admin network is "an admin".
-  3. One link to the instance in the app: "Add time to db-1", or "Open db-1" in the channel if it is locked. Opening it changes nothing.
+  1. In bold, the instance and when it stops: "db-1 stops at 18:00 today (London time)". The holder's direct message starts "Your instance". This line is also what a notification shows.
+  2. Only if it is locked: "Locked by Priya. Only Priya or an admin can add time." The holder's direct message says "You locked it. Only you or an admin can add time." A subscriber's says "You're subscribed.", or the same as the channel if someone else has locked it. The name is made from their email. Someone on an admin network is "an admin".
+  3. One link to the instance in the app: "Add time to db-1", or "Open db-1" if it is locked by someone other than the reader. Opening it changes nothing.
   4. In small text, the account and the tags that the list is grouped by: "Main account, prod, acme".
 - The time is on a 24-hour clock in the time zone of the instance's AWS region, or in the fallback time zone if the app doesn't know the region. It isn't "in 15 minutes", which is wrong as soon as someone reads it late, nor Slack's own date format, which can show AM and PM. It says "today" or "tomorrow", and for one that is late also "yesterday" or the date.
-- A Slack failure is logged. When a channel or the holder couldn't be told, the app shows which and why with the instance until it has stopped. It never delays a stop.
+- A Slack failure is logged. When a channel or the holder couldn't be told, the app shows which and why with the instance until it has stopped. A subscriber sees that about their own message only. It never delays a stop.
 - **[P]** In `dry_run` the warning is only logged, because nothing will be stopped. Without `SLACK_BOT_TOKEN` there are no warnings.
 
 ## 7. Sign-in and safety
@@ -389,13 +414,13 @@ Failures are part of keeping an instance's state up to date. A start or stop has
 
 ### Screens [P]
 
-1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, instance type (such as `t3.micro`, in quieter text), state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, a solid bell with a line through it beside the name if the instance is silenced (section 6), and one Manage button. The bell can't be clicked, because the tag in AWS decides. It says "Slack channel alerts are silenced by its tag" under the pointer and to screen readers, its room is kept when it isn't there, and without a Slack token there is none. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
+1. **Instances** (home): grouped by tags as described below, with search and the filters that an admin chose. Each row has name, instance type (such as `t3.micro`, in quieter text), state, stop time or ∞, any schedule in plain words (such as "Weekdays, 09:00 to 12:00"), an error symbol after a failed start or stop, a lock if someone has locked it, a solid bell with a line through it beside the name if the instance is silenced (section 6), and one Manage button. The bell can't be clicked, because the tag in AWS decides. It says "Channel alerts are silenced by its tag" under the pointer and to screen readers, its room is kept when it isn't there, and without a Slack token there is none. A lock of one's own is solid blue and says "You". Someone else's is outlined, with their name. That fills a side panel, which is always there. On narrow screens Manage opens the instance's page instead.
 2. **Instance:** the same controls as the panel, then tags, and the history of runs and power actions with who did what, newest first. It shows 50 runs, and **Show older runs** adds 50 at a time. A run that comes in on top takes none of the others away. A run with more than 10 power actions shows its latest 10, with a button for the earlier ones. The page says how long the history is kept.
 3. **Provider accounts**, only for the people in `ACCOUNT_ADMIN_EMAILS` (section 7): the fields in section 4, and for each region the last update, how it came, and the last error. A queue that can't be read is shown there too, and says that polling carries on. The last update is when the app last heard from AWS either way, and says "EventBridge" or "Polling", or "Polling failed". **Check** on an account gets new credentials for its role and polls all its regions now, and **Check all** does so for every account. Each account shows that it is being checked, and then how that went, in space kept for it. Saving an account is only possible once AWS has answered with the values as typed: every region for a new account or a changed account number, role or external ID, and otherwise only the regions that were added. A new queue name must be readable in at least one region. If someone else has changed the account meanwhile, it isn't saved either. **Save** is lit once something in the form differs from what is stored, or, for a new account, once something is filled in. If the check fails, nothing is saved, the form keeps what was typed, and it says what is wrong and what to do. Nothing else is checked, so a broken account can still be renamed, or have a region or its queue name taken away. An account that is slow or fails doesn't hold up the others, and one that is being checked isn't checked twice at once.
 
    **Slack** is the last part of the page where an account is edited: **Specific channel**, and **Override the default channel** with the word On or Off beside it. The help under **Specific channel** says that an instance's tag can name another one. A box, "Alerts from Main go to", names the channels that these lead to, before they are saved. It keeps its size. If there is no channel it turns amber, and says so and what to do. That can still be saved, because instances can have a channel of their own.
 
-   An account that is on and whose alerts have no channel to go to says so in a notice, because nobody would be told about an instance there that nobody has locked. It says that an instance's tags can name a channel, in the same words with and without a key for that in the settings, so that nothing moves when it is set. If it has no specific channel but gets the default one, a line in the same place says so, and both take the same room, so nothing moves when the default channel changes. Without a Slack token there is neither.
+   An account that is on and whose alerts have no channel to go to says so in a notice, because nobody would be told about an instance there that nobody has locked or subscribed to. It says that an instance's tags can name a channel, in the same words with and without a key for that in the settings, so that nothing moves when it is set. If it has no specific channel but gets the default one, a line in the same place says so, and both take the same room, so nothing moves when the default channel changes. Without a Slack token there is neither.
 
    **Switch off** and **Remove** (a trash icon) are on the page where an account is edited. Each asks first, and names the instances that nothing will stop any more. An account that is off stays on the page, says so, and has **Switch on** in place of Check. If AWS refuses then, it stays off, and the reason is shown in space kept for it.
 
@@ -412,21 +437,33 @@ Failures are part of keeping an instance's state up to date. A start or stop has
    - **Slack** says "Connected as Sam", with the name that Slack gives, or "Not connected". The page asks Slack when it opens, so someone whose sign-in email is known there has nothing to do. There is one field, "Slack email or member ID", which starts out with that email.
    - Its one button looks the person up, saves, and sends a test, all in one press and also in a dry run. It says **Connect and send a test**, or, when they are connected and the field is unchanged, **Send a test message**.
    - Under it is one line, in space kept for it: "Test sent. Look for it in Slack.", or what went wrong and what to do. If Slack doesn't know them, the field has a red edge, and nothing is saved, so an earlier connection is kept. If Slack can't be asked, or the app has no token, it says that, and never blames what they typed.
-   - **Warning time** is how long before a stop they get their message: 5, 10, 15 or 30 minutes, or 1 or 2 hours, with its own **Save**. Until they choose, it is the warning time in the settings. It can be chosen before Slack is connected.
+   - **Warning time** is how long before a stop of an instance that they locked or subscribed to they get their message: 5, 10, 15 or 30 minutes, or 1 or 2 hours, with its own **Save**. Until they choose, it is the warning time in the settings. It can be chosen before Slack is connected.
    - Someone who connects straight from an admin network has no email, so they only see "Sign in to set up your account."
 
 **Help.** A small "i" in a circle, straight after what it explains, opens a box over the page. There are few of them, and none on a button that says what it does.
 
 - It opens on a press only, never when the pointer passes over it, and nothing moves. One box is open at a time. **Close**, Escape or a press outside closes it, and the focus goes back to the icon. It also works when the controls beside it are disabled.
 - In the side panel the box opens to the left of the panel, so what it explains stays in view. Elsewhere it opens below the icon, or wherever there is room.
-- It has a title and two or three short steps. The lock and the schedule editor also have an animated picture. It plays once when the box is opened, one step at a time, for about nine seconds, and the button then says **Play again**. The step that it shows is marked, and all of them stay on the screen. It is only a picture, and changes nothing.
+- It has a title and two or three short steps. The lock, subscribing and the schedule editor also have an animated picture. It plays once when the box is opened, one step at a time, for about nine seconds, and the button then says **Play again**. The step that it shows is marked, and all of them stay on the screen. It is only a picture, and changes nothing.
 - With reduced motion set on the computer, nothing plays. The button says **Show me** and then **Next step**, and each press shows the next still picture.
-- They are beside the lock, the heading of the choices, "Follow the schedule", the heading of the schedule editor, its cron line, the groups and the filters in the list's settings, the role ARN and queue name of an account, and the Slack field on Account. The one on the cron line explains its five parts, for someone who has never seen one, with three examples.
+- They are in the lock's row and the row for subscribing, and beside the heading of the choices, "Follow the schedule", the heading of the schedule editor, its cron line, the groups and the filters in the list's settings, the role ARN and queue name of an account, and the Slack field on Account. The one on the cron line explains its five parts, for someone who has never seen one, with three examples.
 
 **The controls** are the same in the panel and on the instance's page, and always in this order:
 
 - The name with the instance type in quieter text, and after that the bell of a silenced instance. Then the state, and when it stops or next starts. Then a line that says that changes here don't change the schedule. After a failed start or stop, the error is there instead.
-- **The lock**, always there and the same size: who has locked the instance, what that means, **Lock** or **Unlock**, and a tick box, **Unlock when it stops**. Lock is disabled while the instance is off, and the tick box while there is no lock. If someone else has locked it, the tick box and everything below are disabled where they are, and there is no Unlock. For an admin they aren't, but saving, stopping or unlocking first asks: "priya@example.com has locked this instance." The tick box doesn't ask, because it is under that person's name and can be put back.
+- **One box with two rows, Lock and Subscribe**, both always there and each always the same height, so that nothing moves. Each has a symbol, which is solid blue while it is on for this user, a title, a line that says what that means, one button, a tick box and an "i". The "i" is in the corner, because beside the title it would move when the title changes.
+
+  | | Lock | Subscribe |
+  |---|---|---|
+  | Neither | "Not locked. Anyone can change it." **Lock** | "Not subscribed. You won't get a direct message before it stops." **Subscribe** |
+  | Subscribed | The same | "Subscribed. You'll get a direct message before it stops." **Unsubscribe** |
+  | Locked by this user | "Locked by you. Only you or an admin can change it." **Unlock** | "Subscribed. Your lock includes the direct message." No button |
+  | Locked by someone else | "Locked by Priya. Only Priya or an admin can change it." No button. An admin reads "You can still change it, because you are an admin." and has **Unlock** | Works as always |
+  | No direct messages set up | The same | "Set up direct messages on your Account page first." The button is disabled, and the page is linked |
+
+- **The controls never name Slack**, in a text, an error, a tooltip or for a screen reader, because there can be other ways to send messages later. They say "direct message" for one to a person and "channel alert" for one to a channel.
+- **The lock** has the tick box **Unlock when it stops**. Lock is disabled while the instance is off, and the tick box while there is no lock. If someone else has locked it, the tick box and everything below are disabled where they are, and there is no Unlock. For an admin they aren't, but saving, stopping or unlocking first asks: "priya@example.com has locked this instance." The tick box doesn't ask, because it is under that person's name and can be put back.
+- **Subscribing** takes one press and asks nothing, and the same button ends it. Its tick box is **Unsubscribe when it stops**, disabled unless the user is subscribed and doesn't hold the lock. A change of the tick counts at once.
 - Four choices, always all shown:
   1. **Add hours** to the current stop, or counted from now if there is none. The minus button goes on below nothing, and then the words are **Subtract hours**, which are taken off the current stop. With no stop to take them off, it goes no lower than 1. When stopped, **For some hours** from now, starting at the default length. Adding hours to an instance that is kept on asks first: "It is set to keep on. It will now stop today at 23:10, 3 hours from now." Cancel leaves it kept on.
   2. **Until a time:** a day and a time.
@@ -527,7 +564,7 @@ prod, No client   bastion
 
 A JSON API at `/api`, built with `ash_json_api` 1.9 from the same Ash actions as the pages, so the two can't behave differently. Access is the same as for the pages (section 7). There is no other way in, and no separate account for scripts.
 
-- **Instances:** list and read, including any schedule, its next start and any error, who has locked it, with a filter on any tag, and `filter[region]` and `filter[instance_type]`. Lock, unlock, and choose whether the lock ends with a stop. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
+- **Instances:** list and read, including any schedule, its next start and any error, who has locked it, with a filter on any tag, and `filter[region]` and `filter[instance_type]`. Lock, unlock, and choose whether the lock ends with a stop. Subscribe, unsubscribe, and choose whether that ends with a stop, each only for the user who asks: `subscribed` and `unsubscribe_on_stop` are about them, and nothing says who else is subscribed. `search` looks in names and IDs, and in the tags in `search_tags`. A filter for `(none)` finds the instances without the tag.
 - **Runs:** list an instance's runs, start, set stop time (a time or `indefinite`), extend (by less than 0 minutes to take time off), follow the schedule, stop now. An admin who changes an instance that someone else has locked, its lock or its schedules, gives `override_lock`.
 - **Schedules:** list, create, edit, delete. Give either `cron` or `start_at`. Giving a saved schedule the other one changes its kind.
 - **Errors:** a refused action returns a 4xx status with a message a person can act on.
@@ -718,7 +755,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S74 take time off | An open run | A user takes hours off the stop, to nothing, below it and into the past, in the app and over the API, or someone else keeps it on meanwhile | The words change to "Subtract hours". The new stop counts from the current one. One in the past is refused, and so is one with no stop to take it from | D, A, U |
 | S75 more groups | The list settings, with many tags | An admin adds groups up to ten, removes them down to none, double clicks a trash icon, and saves | Only what was chosen counts, and only one group goes at a time. Saving is possible only for a change, and goes back to Settings | D, U |
 | S76 lit for a change | The settings, an account, a schedule, one's own warning time | Someone opens the page, changes something and puts it back | Save is lit only while something differs and can be saved, and a line says why not | U |
-| S77 who is alerted | Instances that are locked, and that nobody has locked | Their stops come near, or are set or moved when they already are | Each channel is told of each stop once. Only the holder of a lock gets a message too, at their own time. One that fails doesn't hold up the other | D |
+| S77 who is alerted | Instances that are locked, and that nobody has locked | Their stops come near, or are set or moved when they already are | Each channel is told of each stop once. Only the holder of a lock and subscribers get a message too, at their own time. One that fails doesn't hold up the other | D |
 | S78 the alert | A locked instance and one that isn't, in several regions | The channel and the holder are told | The lines are as in section 6, in the region's own time, and no name is read as markup | D |
 | S79 one's own warning time | Someone who has chosen none | They choose one and save it, also without Slack | Until then the setting counts, and then theirs. Nothing on the page moves | D, U |
 | S80 help | Every "i" | Someone opens it, plays its picture, presses Escape or somewhere else, asked for less movement, or is kept out by a lock | One box at a time, over the page, and nothing moves or changes. The picture plays once by itself, or step by step with reduced motion | U |
@@ -740,6 +777,7 @@ Database tests run one at a time, because SQLite allows one writer.
 | S96 a silent instance | Instances with and without the tag, with values that do and don't mean yes | Their stops come near or are late, or the tag goes on or off | No channel is told about one that is silent, and its page says so. Whoever has locked it is told as always | D, U |
 | S97 the tag for a channel | Instances in several accounts, with the tag that names a channel. Or an app from before the setting, whose accounts had no tag, the same one or different ones | An admin sets, changes or empties its key, or the app is upgraded | One key counts for every account. After an upgrade a shared one is kept. Different ones are named in a notice until an admin chooses, and nothing moves when it goes | D, U |
 | S98 the silent mark | Instances with and without the tag that silences, some with long names | The tag goes on, or an admin sets or empties its key, while the list or the panel is open | The silenced ones have the bell, with its words, and nothing else on the page moves. Without a Slack token nobody sees it | U |
+| S99 subscribing | Instances that are on, off, silent or locked by someone else, and several users | They subscribe, lock, change the tick or unsubscribe, in the app and over the API, and the stop comes near, is moved, is late or is made with Stop now. Or the app is upgraded from a version where only the lock's holder got messages | Each subscriber is told by the same rules as the holder of a lock, once for each stop. With the tick the subscription ends when the instance stops. Everyone only sees their own. The controls never name Slack, and nothing on the page moves. After the upgrade nobody is told twice or forgotten | D, A, U |
 | S21 dry run | `POWER_ACTIONS` is `dry_run` | Starts and stops come due | The provider's `start` and `stop` are never called, and the log shows what would have happened | D |
 
 ### Enforcing it
@@ -758,7 +796,7 @@ Each step is done only when it meets the definition above for its scenarios.
 | 2. Inventory | Several accounts with assumed roles, events, quiet-period polling, managed tag, grouped instance list | S4, S12, S22, S25, S27 to S31 |
 | 3. Runs | Start, extend, ∞, stop, reconciling, failures, dry run, over the API and UI | S2, S3, S5, S8 to S11, S13, S20, S21, S23, S26, S32 |
 | 4. Schedules | Recurring runs and their editor, then the Manage panel | S6, S7, S14 to S16, S24, S33 to S38, S43 to S62, S64 to S76, S80, S88 |
-| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83, S92 to S98 |
+| 5. Slack | Warnings | S1, S18, S19, S63, S77 to S79, S81 to S83, S92 to S99 |
 | 6. Live check | A person with access to AWS and Slack runs it, following `docs/live-check.md`. They choose a throwaway tagged EC2 instance in an account other than the app's own. In live mode, and with events arriving through the queue, including from a region other than the app's own: start it, extend it, let it stop, receive the warning, confirm that AWS refuses to stop an untagged one, and confirm that the app leaves one tagged `false` alone | Manual, with the AWS and Slack results recorded |
 | Installing | One file for a server, and `make` there, or a Debian package | S84 to S87, S90 |
 | Sign-in check | An open page loses access when the sign-in ends | S91 |

@@ -32,15 +32,15 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     |> assert_has("#manage #lock-box")
   end
 
-  # Every row, and every control in the panel but the lock's own button.
+  # Every row, and every control in the panel but the buttons of the lock and of a subscription.
   defp places(conn) do
     test = self()
 
     evaluate(
       conn,
       """
-      [...document.querySelectorAll("[data-instance], [data-instance] a, #manage button, #manage input, #manage a:not(#edit-schedules), #lock-box")]
-        .filter(el => !el.closest("dialog") && !["lock", "unlock"].includes(el.id))
+      [...document.querySelectorAll("[data-instance], [data-instance] a, #manage button, #manage input, #manage a:not(#edit-schedules), #lock-box, #subscribe-box")]
+        .filter(el => !el.closest("dialog") && !["lock", "unlock", "subscribe", "unsubscribe"].includes(el.id))
         .map(el => el.getBoundingClientRect())
         .map(r => [r.x, r.y, r.width, r.height].map(Math.round))
       """,
@@ -88,7 +88,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     |> assert_has("#lock-box", text: "You can lock it once it is running.")
   end
 
-  test "S82 a stop nearer than one's own time: the lock still promises a message",
+  test "S99 one's own lock: it promises a direct message, also for a stop that is near",
        %{conn: conn, id: id} do
     conn = manage(conn)
     before = places(conn)
@@ -96,7 +96,8 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
     conn =
       conn
       |> click_button("#lock", "Lock")
-      |> assert_has("#lock-box", text: "Slack warns you before it stops.")
+      |> assert_has("#subscribe-title", text: "Subscribed", exact: true)
+      |> assert_has("#subscribe-box", text: "Your lock includes the direct message.")
 
     # Nearer than the 15 minutes at which the channel is told.
     near = DateTime.shift(FakeClock.now(), minute: 5)
@@ -104,7 +105,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
 
     conn
     |> assert_has("#notice, #manage", text: "Stops")
-    |> assert_has("#lock-box", text: "Slack warns you before it stops.")
+    |> assert_has("#subscribe-box", text: "Your lock includes the direct message.")
 
     assert places(conn) == before
   end
@@ -116,7 +117,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
 
     conn =
       conn
-      |> assert_has("#lock-title", text: "Locked by priya@example.com")
+      |> assert_has("#lock-title[title='Locked by priya@example.com']", text: "Locked by Priya")
       |> assert_has("[data-instance='i-1'] [data-role=lock]", text: "priya")
       |> refute_has("#lock")
       |> refute_has("#unlock")
@@ -272,7 +273,6 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
       |> assert_has("#outcome-heading", text: "i-1 has stopped.")
       |> assert_has("#lock-title", text: "Locked by you")
       |> assert_has("[data-instance='i-1'] [data-role=lock]", text: "You")
-      |> refute_has("#lock-box", text: "Slack")
       |> screenshot("s71_kept.png")
 
     # Then the lock can only be ended, because an instance that is off can't be locked.
@@ -305,7 +305,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
 
     ctx.conn
     |> manage()
-    |> assert_has("#lock-title", text: "Locked by priya@example.com")
+    |> assert_has("#lock-title[title='Locked by priya@example.com']", text: "Locked by Priya")
     |> assert_has("#unlock-on-stop[disabled][aria-checked=false]")
     |> assert_has("#save[disabled]", text: "Turn on")
     |> screenshot("s71_someone_elses.png")
@@ -381,14 +381,14 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
          viewport: %{width: 390, height: 800},
          extra_http_headers: [%{name: "x-forwarded-email", value: "sam@example.com"}]
        ]
-  test "S71 unlock when it stops: on a narrow screen the lock box has room for it all", ctx do
+  test "S71 unlock when it stops: on a narrow screen both rows have room for it all", ctx do
     put_setting(:account_admin_emails, ["sam@example.com"])
     test = self()
 
     fits = fn conn ->
       evaluate(
         conn,
-        "(box => [box.scrollHeight - box.clientHeight, document.documentElement.scrollWidth - innerWidth, box.offsetHeight])(document.querySelector('#lock-box'))",
+        "(boxes => [Math.max(...boxes.map(box => box.scrollHeight - box.clientHeight)), document.documentElement.scrollWidth - innerWidth, boxes[0].offsetHeight + boxes[1].offsetHeight])(['#lock-box', '#subscribe-box'].map(id => document.querySelector(id)))",
         &send(test, {:room, &1})
       )
 
@@ -411,7 +411,7 @@ defmodule CloudSchedulerWeb.Browser.LockTest do
 
     conn =
       conn
-      |> assert_has("#lock-title", text: "bartholomew.featherstone")
+      |> assert_has("#lock-title", text: "Locked by Bartholomew Featherstone")
       |> screenshot("s71_narrow.png")
 
     assert fits.(conn) == height

@@ -181,6 +181,42 @@ defmodule CloudSchedulerWeb.SchedulesApiTest do
     assert {201, _run} = stop.("alex@example.com", %{minutes: 60})
   end
 
+  test "S99 subscribing: also in the API, and everyone only sees their own", ctx do
+    post = fn email, action, attributes ->
+      request(ctx.conn, :post, "#{ctx.path}/#{action}", %{data: %{attributes: attributes}}, email)
+    end
+
+    own = fn email ->
+      {200, read} = request(ctx.conn, :get, ctx.path, nil, email)
+      Map.take(read["data"]["attributes"], ["subscribed", "unsubscribe_on_stop"])
+    end
+
+    [sam, alex] = ["sam@example.com", "alex@example.com"]
+    {201, _run} = post.(sam, "start", %{})
+    {201, _locked} = post.(sam, "lock", %{})
+    assert own.(alex) == %{"subscribed" => false, "unsubscribe_on_stop" => true}
+
+    # Someone else's lock keeps nobody from it.
+    assert {201, %{"data" => %{"attributes" => now}}} = post.(alex, "subscribe", %{})
+    assert %{"subscribed" => true, "unsubscribe_on_stop" => true} = now
+    assert {201, _instance} = post.(alex, "unsubscribe-on-stop", %{unsubscribe_on_stop: false})
+    assert own.(alex) == %{"subscribed" => true, "unsubscribe_on_stop" => false}
+
+    {200, sams} = request(ctx.conn, :get, ctx.path, nil, sam)
+    assert %{"subscribed" => false, "unsubscribe_on_stop" => true} = sams["data"]["attributes"]
+    refute Jason.encode!(sams) =~ alex
+
+    assert {400, %{"errors" => [%{"detail" => detail}]}} =
+             post.(sam, "unsubscribe-on-stop", %{unsubscribe_on_stop: false})
+
+    assert detail =~ "You aren't subscribed"
+
+    # Nobody can do it for someone else.
+    assert {400, _error} = post.(sam, "subscribe", %{user_id: "x"})
+    assert {201, _instance} = post.(alex, "unsubscribe", %{})
+    assert own.(alex) == %{"subscribed" => false, "unsubscribe_on_stop" => true}
+  end
+
   test "S74 take time off: also in the API", ctx do
     extend =
       &request(ctx.conn, :post, ctx.path <> "/extend", %{data: %{attributes: %{minutes: &1}}})

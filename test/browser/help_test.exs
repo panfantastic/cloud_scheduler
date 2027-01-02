@@ -45,7 +45,7 @@ defmodule CloudSchedulerWeb.Browser.HelpTest do
       |> refute_has(".help-box")
       |> open("help-lock")
       |> assert_has("#help-lock-box[data-at='1']", text: "Lock an instance")
-      |> assert_has("#help-lock-box", text: "Only you or an admin can change it now.")
+      |> assert_has("#help-lock-box", text: "Press Lock. Only you or an admin can change it.")
       |> assert_has("#help-lock-box [data-play]", text: "Playing")
       |> screenshot("s80_lock_step_1.png")
 
@@ -103,7 +103,7 @@ defmodule CloudSchedulerWeb.Browser.HelpTest do
     Inventory.lock_instance!(seen("i-1").id, actor: user("priya@example.com"))
     conn = conn |> panel() |> assert_has("#choices fieldset[disabled]")
 
-    for id <- ["help-lock", "help-choices", "help-follow"] do
+    for id <- ["help-lock", "help-subscribe", "help-choices", "help-follow"] do
       conn |> open(id) |> assert_has("##{id}-box") |> click("##{id}-box [data-close]")
     end
   end

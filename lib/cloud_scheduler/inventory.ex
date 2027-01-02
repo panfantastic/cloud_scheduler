@@ -6,7 +6,13 @@ defmodule CloudScheduler.Inventory do
 
   use Ash.Domain, otp_app: :cloud_scheduler, extensions: [AshJsonApi.Domain]
 
-  alias CloudScheduler.Inventory.{AccountRegion, CloudAccount, EventRecord, Instance}
+  alias CloudScheduler.Inventory.{
+    AccountRegion,
+    CloudAccount,
+    EventRecord,
+    Instance,
+    Subscription
+  }
 
   json_api do
     routes do
@@ -16,6 +22,9 @@ defmodule CloudScheduler.Inventory do
         post :lock, route: "/:instance_id/lock"
         post :unlock, route: "/:instance_id/unlock"
         post :set_unlock_on_stop, route: "/:instance_id/unlock-on-stop"
+        post :subscribe, route: "/:instance_id/subscribe"
+        post :unsubscribe, route: "/:instance_id/unsubscribe"
+        post :set_unsubscribe_on_stop, route: "/:instance_id/unsubscribe-on-stop"
       end
     end
   end
@@ -70,6 +79,20 @@ defmodule CloudScheduler.Inventory do
       define :lock_instance, action: :lock, args: [:instance_id]
       define :unlock_instance, action: :unlock, args: [:instance_id]
       define :set_unlock_on_stop, args: [:instance_id, :unlock_on_stop]
+      define :subscribe_to_instance, action: :subscribe, args: [:instance_id]
+      define :unsubscribe_from_instance, action: :unsubscribe, args: [:instance_id]
+      define :set_unsubscribe_on_stop, args: [:instance_id, :unsubscribe_on_stop]
+    end
+
+    resource Subscription do
+      define :get_subscription,
+        action: :read,
+        get_by: [:instance_id, :user_id],
+        not_found_error?: false
+
+      define :create_subscription, action: :create
+      define :delete_subscription, action: :destroy
+      define :set_end_on_stop, args: [:end_on_stop]
     end
   end
 

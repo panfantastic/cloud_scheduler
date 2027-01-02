@@ -17,8 +17,8 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
   # Milliseconds. After that the page says that Slack makes it wait.
   @long_wait 25_000
 
-  @typedoc "One run's stop, and its channels or the holder of its lock."
-  @type key :: {run_id :: String.t(), DateTime.t(), :channels | {:holder, String.t()}}
+  @typedoc "One run's stop, and its channels or one person."
+  @type key :: {run_id :: String.t(), DateTime.t(), :channels | {:person, String.t()}}
 
   def registry, do: {Registry, keys: :unique, name: @registry}
 
@@ -158,7 +158,11 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
 
   defp outcome({run, to}, nil) do
     # It was cut off before it could be counted.
-    Metrics.count(:slack_messages_total, [if(to == :holder, do: :user, else: :channel), :failed])
+    Metrics.count(:slack_messages_total, [
+      if(match?({:person, _}, to), do: :user, else: :channel),
+      :failed
+    ])
+
     error = "Slack didn't answer in time"
     Logger.warning("Can't warn about #{run.instance.external_id}: #{error}")
     {:error, [{error, names(to)}]}
@@ -168,10 +172,10 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
   defp names({:channel, names}), do: Enum.join(names, " or ")
   defp names(_to), do: nil
 
-  defp record({_id, _at, {:holder, id}}, run, _told, errors, held, _now) do
+  defp record({_id, _at, {:person, id}}, run, _told, errors, held, now) do
     case {map_size(held), errors} do
-      {0, _} -> record_holder(run, id, %{told_holder_id: id, dm_error: nil})
-      {_, [{error, _name} | _]} -> record_holder(run, id, %{dm_error: error})
+      {0, _} -> record_person(run, id, %{told_at: now, error: nil})
+      {_, [{error, _name} | _]} -> record_person(run, id, %{error: error})
       {_, []} -> :ok
     end
   end
@@ -192,16 +196,15 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
   # that no longer counts.
   defp record(run, attrs), do: Scheduling.record_warning(run, run.stop_at, attrs)
 
-  # Someone else can have locked it meanwhile, and then this says nothing about them.
-  # Or the stop has begun meanwhile, which ends the lock, and then it was for them.
-  defp record_holder(run, id, attrs) do
+  # Nor does it if the stop was moved. Whoever was told is remembered, also if their lock or
+  # their subscription has ended meanwhile, so that they aren't told twice.
+  defp record_person(run, id, attrs) do
     Repo.transact(fn ->
-      if id in [
-           Inventory.get_instance!(run.instance_id).locked_by_id,
-           Scheduling.get_run!(run.id).late_holder_id
-         ],
-         do: record(run, attrs),
-         else: {:ok, run}
+      now = Scheduling.get_run!(run.id)
+
+      if now.stop_at == run.stop_at and (now.status == :running or now.late_stop_at != nil),
+        do: Scheduling.record_personal_alert(Map.merge(attrs, %{run_id: run.id, user_id: id})),
+        else: {:ok, run}
     end)
   end
 
@@ -246,7 +249,7 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
   defp send_one({_run, :all_told}, _now), do: {:ok, nil}
 
   defp send_one({run, to} = alert, now) do
-    message = StopAlert.message(run, if(to == :holder, do: :holder, else: :channel), now)
+    message = StopAlert.message(run, role(run, to), now)
     message = %{message | still?: fn -> still?(alert) end}
     targets = targets(run, to)
 
@@ -258,7 +261,10 @@ defmodule CloudScheduler.Scheduling.AlertDelivery do
     end
   end
 
-  defp targets(run, :holder), do: [{:user, Warnings.holder(run).email}]
+  defp role(run, {:person, id}), do: run |> Warnings.person(id) |> elem(1)
+  defp role(_run, _channels), do: :channel
+
+  defp targets(run, {:person, id}), do: [{:user, elem(Warnings.person(run, id), 0).email}]
   defp targets(_run, {:channel, names}), do: for(name <- names, do: {:channel, name})
 
   defp first_that_works([], _message),

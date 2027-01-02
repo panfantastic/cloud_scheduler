@@ -1112,7 +1112,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     tick_until("17:46")
 
     conn
-    |> assert_has("#notice", text: "No Slack alert for this stop:")
+    |> assert_has("#notice", text: "No channel alert for this stop:")
     |> assert_has("#notice", text: "Contact support.")
     |> assert_has("#notice", text: "invalid_auth")
     |> assert_nothing_moved(before)
@@ -1130,8 +1130,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     conn
     |> assert_has("#notice",
       text:
-        "Only one of two Slack channels got the alert for this stop: " <>
-          "Slack: channel_not_found (ops). Contact support."
+        "Only one of two channels got the alert for this stop: " <>
+          "channel_not_found (ops). Contact support."
     )
     |> assert_nothing_moved(before)
     |> screenshot("s92_one_channel.png")
@@ -1155,7 +1155,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
 
   test "S96 a silent instance: its page says so", %{conn: conn} do
     put_setting(:silence_tag_key, "scheduler_silent")
-    words = "No alerts go to Slack channels, because of its tag scheduler_silent."
+    words = "Channel alerts are silenced by its tag scheduler_silent."
     cloud_instance("i-loud", state: :running)
     cloud_instance("i-silent", state: :running, tags: %{"scheduler_silent" => "true"})
     CloudScheduler.Inventory.Poller.poll_all()
@@ -1169,7 +1169,7 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     |> tag_it_and_compare()
   end
 
-  @bell "[role=img][title='Slack channel alerts are silenced by its tag'][aria-label='Slack channel alerts are silenced by its tag']"
+  @bell "[role=img][title='Channel alerts are silenced by its tag'][aria-label='Channel alerts are silenced by its tag']"
 
   for {size, width} <- [{"wide", 1600}, {"panel", 1280}, {"tablet", 800}, {"phone", 400}] do
     @tag browser_context_opts: [
@@ -1294,9 +1294,9 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
 
     conn =
       conn
-      |> assert_has("#notice", text: "No direct message to sam@example.com about this stop:")
-      |> assert_has("#notice", text: "isn't on Slack. They can check their Account page.")
-      |> refute_has("#notice", text: "No Slack alert")
+      |> assert_has("#notice", text: "No direct message to you about this stop:")
+      |> assert_has("#notice", text: "wasn't found. Check your Account page.")
+      |> refute_has("#notice", text: "No channel alert")
       |> assert_nothing_moved(before)
 
     # And then the channel can't be told either.
@@ -1307,8 +1307,8 @@ defmodule CloudSchedulerWeb.Browser.RunsTest do
     tick_until("18:16")
 
     conn
-    |> assert_has("#notice", text: "No Slack alert for this stop:")
-    |> assert_has("#notice", text: "No direct message to sam@example.com")
+    |> assert_has("#notice", text: "No channel alert for this stop:")
+    |> assert_has("#notice", text: "No direct message to you")
     |> screenshot("s19_nobody_told.png")
   end
 

@@ -76,7 +76,8 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
              {"11:43", {:channel, "team-web"}}
            ]
 
-    assert %{dm_error: nil, warn_error: nil} = open_run("i-1")
+    assert open_run("i-1").warn_error == nil
+    assert told?("i-1") and dm_error("i-1") == nil
   end
 
   test "S79 one's own warning time: until they choose, it is the one in the settings",
@@ -128,11 +129,11 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     tick_until("09:43")
 
     # Sam's error isn't Alex's, who is told next.
-    assert %{dm_error: nil, told_holder_id: nil} = open_run("i-1")
+    assert personal_alert("i-1", "alex@example.com") == nil
     put_setting(:notifier, FakeNotifier)
     tick_until("09:44")
     assert {"09:44", {:user, "alex@example.com"}} in warned()
-    assert open_run("i-1").told_holder_id == alex.id
+    assert told?("i-1", "alex@example.com")
   end
 
   defmodule Swapping do
@@ -150,12 +151,13 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     FakeNotifier.fail("sam@example.com isn't on Slack", &match?({:user, _}, &1))
     tick_until("09:45")
     assert warned() == [{"09:43", {:channel, "team-web"}}]
-    assert %{warn_error: nil, dm_error: "sam@example.com isn't on Slack"} = open_run("i-1")
+    assert open_run("i-1").warn_error == nil
+    assert dm_error("i-1") == "sam@example.com isn't on Slack"
 
     FakeNotifier.recover()
     tick_until("09:57")
     assert warned() == [{"09:43", {:channel, "team-web"}}, {"09:46", {:user, "sam@example.com"}}]
-    assert open_run("i-1").dm_error == nil
+    assert dm_error("i-1") == nil
   end
 
   test "S82 a stop nearer than one's own time: they are told at once", ctx do
@@ -387,7 +389,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
       on_exit(fn -> Application.delete_env(:cloud_scheduler, :busy) end)
     end
 
-    test "goes again after as long as Slack asks, in the same look", ctx do
+    test "goes again after as long as Slack asks, in the same look" do
       busy(3, 60)
       began = System.monotonic_time(:millisecond)
       Warnings.run(FakeClock.now())
@@ -398,16 +400,18 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
                {"09:43", {:user, "sam@example.com"}}
              ]
 
-      assert %{warn_error: nil, dm_error: nil, warned_at: at} = open_run("i-1")
+      assert %{warn_error: nil, warned_at: at} = open_run("i-1")
       assert at == utc("09:43")
-      assert open_run("i-1").told_holder_id == ctx.user.id
+      assert dm_error("i-1") == nil
+      assert told?("i-1")
     end
 
     test "says why on the page if it has to wait long" do
       busy(9, 30_000)
       pids = Warnings.start(FakeClock.now())
       Process.sleep(100)
-      assert %{warn_error: "ratelimited (team-web)", dm_error: "ratelimited"} = open_run("i-1")
+      assert open_run("i-1").warn_error == "ratelimited (team-web)"
+      assert dm_error("i-1") == "ratelimited"
       assert Warnings.start(FakeClock.now()) == []
       for pid <- pids, do: Task.Supervisor.terminate_child(CloudScheduler.TaskSupervisor, pid)
     end
@@ -424,7 +428,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
       assert warned() == [{"09:43", {:channel, "team-web"}}]
     end
 
-    test "isn't held up by what can't be saved", ctx do
+    test "isn't held up by what can't be saved" do
       disk_full()
       busy(2, 1)
       FakeNotifier.fail("down")
@@ -434,7 +438,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
       FakeNotifier.recover()
       Warnings.run(FakeClock.now())
       assert length(warned()) == 2
-      assert open_run("i-1").told_holder_id == ctx.user.id
+      assert told?("i-1")
     end
   end
 
@@ -478,8 +482,8 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
       put_setting(:notifier, __MODULE__.UntilTheStop)
       Warnings.run(FakeClock.now())
 
-      assert %{warn_error: "down (team-web)", dm_error: nil, told_holder_id: nil} =
-               open_run("i-1")
+      assert open_run("i-1").warn_error == "down (team-web)"
+      assert dm_error("i-1") == nil and not told?("i-1")
 
       only_afterwards()
     end
@@ -498,7 +502,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
          ctx do
       FakeNotifier.fail("down")
       tick_until("09:45")
-      assert open_run("i-1").dm_error == "down"
+      assert dm_error("i-1") == "down"
       Scheduling.stop_run!(seen("i-1").id, %{override_lock: true}, actor: ctx.admin)
       FakeNotifier.recover()
       tick_until("10:30")
@@ -559,13 +563,17 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     def notify(target, message), do: CloudScheduler.FakeNotifier.notify(target, message)
   end
 
+  @writes [full_run: "UPDATE ON runs", full_person: "INSERT ON personal_alerts"]
+
   defp disk_full do
-    Repo.query!("""
-    CREATE TRIGGER full BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk is full'); END
-    """)
+    for {name, change} <- @writes do
+      Repo.query!(
+        "CREATE TRIGGER #{name} BEFORE #{change} BEGIN SELECT RAISE(FAIL, 'disk is full'); END"
+      )
+    end
   end
 
-  defp disk_works, do: Repo.query!("DROP TRIGGER full")
+  defp disk_works, do: for({name, _change} <- @writes, do: Repo.query!("DROP TRIGGER #{name}"))
 
   defmodule Busy do
     alias CloudScheduler.FakeNotifier
@@ -791,7 +799,7 @@ defmodule CloudScheduler.Scheduling.WarningsTest do
     tick_until("09:57")
     assert [%{target: {:channel, "team-web"}, message: message}] = FakeNotifier.messages()
     assert message.text == "Locked by an admin. Only an admin can add time."
-    assert open_run("i-1").dm_error == nil
+    assert dm_error("i-1") == nil
   end
 
   test "S78 the alert: the region's own time, and tomorrow when it is after midnight there" do

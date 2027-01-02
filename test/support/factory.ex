@@ -64,6 +64,20 @@ defmodule CloudScheduler.Factory do
   @doc "The run that is open, or nil."
   def open_run(id), do: Enum.find(runs(id), &(&1.ended_at == nil))
 
+  @doc "What became of someone's direct message about the latest run's stop, or nil."
+  def personal_alert(id, email \\ "sam@example.com") do
+    run = id |> runs() |> List.last() |> Ash.load!(personal_alerts: :user)
+    Enum.find(run.personal_alerts, &(&1.user.email == email))
+  end
+
+  @doc "Whether they have been told of it."
+  def told?(id, email \\ "sam@example.com"),
+    do: match?(%{told_at: %DateTime{}}, personal_alert(id, email))
+
+  @doc "Why they couldn't be told so far, or nil."
+  def dm_error(id, email \\ "sam@example.com"),
+    do: with(%{error: error} <- personal_alert(id, email), do: error)
+
   @doc "Sets the clock to a time on 5 January 2026, in UTC."
   def at(time) do
     CloudScheduler.FakeClock.set(utc(time))

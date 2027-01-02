@@ -226,7 +226,7 @@ defmodule CloudSchedulerWeb.MeLive do
         <h2 id="warn-heading" class="text-xl font-bold mb-3">Warning time</h2>
         <form id="warning" phx-change="choose">
           <button type="submit" disabled hidden></button>
-          <label for="warn" class="block mb-1">Message me before an instance I locked stops</label>
+          <label for="warn" class="block mb-1">Message me before an instance I locked or subscribed to stops</label>
           <div class="flex flex-wrap gap-3">
             <select
               id="warn"

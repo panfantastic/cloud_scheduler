@@ -18,11 +18,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
   import CloudSchedulerWeb.Help
   import CloudSchedulerWeb.InstanceComponents
 
-  alias CloudScheduler.{Inventory, Scheduling, Settings}
-  alias CloudScheduler.Accounts.DirectAdmin
+  alias CloudScheduler.{Accounts, Inventory, Scheduling, Settings}
+  alias CloudScheduler.Accounts.{DirectAdmin, User}
   alias CloudScheduler.Inventory.Rules
-  alias CloudScheduler.Scheduling.{Commands, Transitions}
-  alias CloudSchedulerWeb.Times
+  alias CloudScheduler.Scheduling.{Commands, Subscriptions, Transitions}
+  alias CloudSchedulerWeb.{AlertWords, Times}
 
   @choices ~w(follow hours until keep)
 
@@ -33,11 +33,23 @@ defmodule CloudSchedulerWeb.ManageComponent do
        edit: nil,
        sent: nil,
        busy?: false,
+       subscribing?: false,
        message: nil,
        done: nil,
        visits: 0,
        close: nil
      )}
+  end
+
+  @impl true
+  def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> own_messages()}
+
+  # Read afresh, because their Account page can be open beside this one.
+  defp own_messages(%{assigns: %{instance: instance, current_user: user}} = socket) do
+    assign(socket,
+      subscription: Enum.find(instance.subscriptions, &(&1.user_id == user.id)),
+      reachable: Subscriptions.reachable(Accounts.get_user!(user.email))
+    )
   end
 
   @impl true
@@ -77,6 +89,25 @@ defmodule CloudSchedulerWeb.ManageComponent do
     set = &Inventory.set_unlock_on_stop(&1, on?, override(params), &2)
     {:noreply, set_lock(socket, set)}
   end
+
+  def handle_event("subscribe", _params, %{assigns: %{subscribing?: true}} = socket),
+    do: {:noreply, socket}
+
+  # The first time, it is looked up where their messages go, which can take seconds.
+  def handle_event("subscribe", _params, socket) do
+    %{instance: %{id: id}, current_user: user} = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(subscribing?: true, message: nil)
+     |> start_async(:subscribe, fn -> Inventory.subscribe_to_instance(id, actor: user) end)}
+  end
+
+  def handle_event("unsubscribe", _params, socket),
+    do: {:noreply, set_lock(socket, &Inventory.unsubscribe_from_instance/2)}
+
+  def handle_event("unsubscribe_on_stop", %{"on" => on?}, socket),
+    do: {:noreply, set_lock(socket, &Inventory.set_unsubscribe_on_stop(&1, on?, &2))}
 
   # A second click, when the first one has been dealt with. A stop that someone
   # confirms after another change is no second click.
@@ -119,16 +150,22 @@ defmodule CloudSchedulerWeb.ManageComponent do
   defp set_lock(socket, command) do
     %{instance: %{id: id}, current_user: user} = socket.assigns
 
+    show_lock(socket, command.(id, actor: user))
+  end
+
+  defp show_lock(socket, result) do
     message =
-      case command.(id, actor: user) do
+      case result do
         {:ok, _instance} -> nil
         {:error, error} -> {:error, explain(error)}
       end
 
-    assign(socket,
-      instance: Inventory.get_instance!(id, load: details()),
+    socket
+    |> assign(
+      instance: Inventory.get_instance!(socket.assigns.instance.id, load: details()),
       message: message
     )
+    |> own_messages()
   end
 
   defp save(socket, _form, {:wrong, message}, _override?),
@@ -214,6 +251,19 @@ defmodule CloudSchedulerWeb.ManageComponent do
   defp stop_params({:at, at}, more), do: Map.put(more, :stop_at, at)
 
   @impl true
+  def handle_async(:subscribe, result, socket) do
+    result =
+      case result do
+        {:ok, answer} -> answer
+        {:exit, _logged} -> {:error, %{errors: [%{message: "The app had a problem. Try again."}]}}
+      end
+
+    socket = socket |> assign(:subscribing?, false) |> show_lock(result)
+    # Then the row says what to do about it.
+    {:noreply,
+     if(socket.assigns.reachable == :ok, do: socket, else: assign(socket, :message, nil))}
+  end
+
   def handle_async(name, result, socket) do
     %{edit: edit, sent: sent} = socket.assigns
     socket = assign(socket, busy?: false, sent: nil)
@@ -548,30 +598,45 @@ defmodule CloudSchedulerWeb.ManageComponent do
   defp silenced_by(%{instance: %{tags: tags}, silence_key: key}),
     do: if(key && Rules.silenced?(tags), do: key)
 
-  # Whom Slack couldn't tell about the stop.
-  defp untold(%{open_run: nil}), do: []
+  # Who couldn't be told about the stop. What became of someone else's subscription is theirs.
+  defp untold(%{instance: %{open_run: nil}}), do: []
 
-  defp untold(%{open_run: run, locked_by: holder, tags: tags}) do
+  defp untold(%{instance: instance, current_user: user, subscription: subscription}) do
+    %{open_run: run, locked_by: holder, tags: tags} = instance
+
     channel =
       cond do
         run.warn_error == nil or Rules.silenced?(tags) ->
           nil
 
         run.told_channels == [] ->
-          "No Slack alert for this stop: #{run.warn_error}. Contact support."
+          "No channel alert for this stop: #{AlertWords.plain(run.warn_error)}. Contact support."
 
         true ->
-          "Only one of two Slack channels got the alert for this stop: #{run.warn_error}. " <>
-            "Contact support."
+          "Only one of two channels got the alert for this stop: " <>
+            "#{AlertWords.plain(run.warn_error)}. Contact support."
       end
 
-    # Only while the lock that it is about is there.
-    direct =
-      holder && run.dm_error &&
-        "No direct message to #{holder.email} about this stop: #{run.dm_error}. " <>
-          "They can check their Account page."
+    # Only while the lock or the subscription that it is about is there.
+    people =
+      Enum.uniq(
+        if(holder, do: [holder.id], else: []) ++ if(subscription, do: [user.id], else: [])
+      )
 
-    Enum.filter([channel, direct], & &1)
+    direct =
+      for id <- people,
+          %{error: error, told_at: nil} when error != nil <- [
+            Enum.find(run.personal_alerts, &(&1.user_id == id))
+          ] do
+        {whom, what_to_do} =
+          if id == user.id,
+            do: {"you", "Check your Account page."},
+            else: {holder.email, "They can check their Account page."}
+
+        "No direct message to #{whom} about this stop: #{AlertWords.plain(error)}. #{what_to_do}"
+      end
+
+    Enum.reject([channel | direct], &is_nil/1)
   end
 
   defp schedule_words(assigns) do
@@ -673,11 +738,14 @@ defmodule CloudSchedulerWeb.ManageComponent do
           else: "start"} it.
       </.confirm_modal>
 
-      <.lock_box
+      <.lock_and_subscribe
         lock={@lock}
         unlock_on_stop?={@instance.unlock_on_stop}
         ask={ask("unlock-modal-#{@instance.id}")}
         on?={@on? and !@stopping?}
+        subscription={@subscription}
+        reachable={@reachable}
+        subscribing?={@subscribing?}
         target={@myself}
       />
 
@@ -693,11 +761,11 @@ defmodule CloudSchedulerWeb.ManageComponent do
                 <p class="text-error wrap-anywhere">
                   {Times.capitalize(Times.phrase(@instance.power_error_at, @now, @timezone))}: {@instance.power_error}
                 </p>
-              <% untold(@instance) != [] -> %>
-                <p :for={line <- untold(@instance)} class="text-error wrap-anywhere">{line}</p>
+              <% untold(assigns) != [] -> %>
+                <p :for={line <- untold(assigns)} class="text-error wrap-anywhere">{line}</p>
               <% @silenced_by -> %>
                 <p id="silenced" class="wrap-anywhere">
-                  No alerts go to Slack channels, because of its tag {@silenced_by}.
+                  Channel alerts are silenced by its tag {@silenced_by}.
                 </p>
               <% @instance.schedules != [] and not unreachable?(@instance) -> %>
                 <p class="text-base-content/70">
@@ -851,89 +919,193 @@ defmodule CloudSchedulerWeb.ManageComponent do
   attr :unlock_on_stop?, :boolean, required: true
   attr :on?, :boolean, required: true
   attr :ask, JS, required: true, doc: "opens the question before someone else's lock is ended"
+  attr :subscription, :any, required: true, doc: "the user's own, or nil"
+  attr :reachable, :any, required: true, doc: "see `CloudScheduler.Scheduling.Subscriptions`"
+  attr :subscribing?, :boolean, required: true
   attr :target, :any, required: true
 
-  # The same height whatever it says, so that locking moves nothing.
-  defp lock_box(assigns) do
-    assigns = assign(assigns, :override?, match?({:admin, _}, assigns.lock))
+  # Two rows, always both there and always the same height, so that neither button moves
+  # anything.
+  defp lock_and_subscribe(assigns) do
+    own? = match?({:own, _}, assigns.lock)
+
+    assigns =
+      assign(assigns,
+        own?: own?,
+        override?: match?({:admin, _}, assigns.lock),
+        # Whoever holds the lock gets the same message.
+        subscribed?: assigns.subscription != nil or (own? and assigns.reachable == :ok)
+      )
 
     ~H"""
+    <div class="mt-3 rounded-lg border-2 border-base-content/50 divide-y-2 divide-base-content/50">
+      <.lock_row
+        id="lock-box"
+        label="Lock"
+        lit?={@own?}
+        icon={if @lock == :open, do: "hero-lock-open-solid", else: "hero-lock-closed-solid"}
+      >
+        <:title>
+          <span id="lock-title" title={@lock != :open && !@own? && lock_title(@lock)}>{lock_heading(
+            @lock
+          )}</span>
+        </:title>
+        {lock_words(@lock, @on?)}
+        <%!-- Another ID for each, so that a double click doesn't undo itself. --%>
+        <:button>
+          <button
+            :if={@lock == :open}
+            id="lock"
+            type="button"
+            phx-click="lock"
+            phx-target={@target}
+            disabled={!@on?}
+            class="btn btn-plain settle w-36 px-2"
+          >
+            <.icon name="hero-lock-closed-solid" class="size-5" /> Lock
+          </button>
+          <button
+            :if={@own? or @override?}
+            id="unlock"
+            type="button"
+            phx-click={if @override?, do: @ask, else: JS.push("unlock", target: @target)}
+            class="btn btn-plain settle w-36 px-2"
+          >
+            <.icon name="hero-lock-open-solid" class="size-5" /> Unlock
+          </button>
+        </:button>
+        <:tick>
+          <.tick
+            id="unlock-on-stop"
+            on?={@unlock_on_stop?}
+            event="unlock_on_stop"
+            value={%{override: @override?}}
+            disabled={@lock == :open or match?({:shut, _}, @lock)}
+            target={@target}
+          >
+            Unlock when it stops
+          </.tick>
+        </:tick>
+        <:help>
+          <.help id="help-lock" about="the lock" title="Lock an instance" guide={:lock}>
+            <:step>Press Lock. Only you or an admin can change it.</:step>
+            <:step>You'll get a direct message before it stops.</:step>
+            <:step>Press Unlock when you finish.</:step>
+          </.help>
+        </:help>
+      </.lock_row>
+
+      <.lock_row
+        id="subscribe-box"
+        label="Subscribe"
+        lit?={@subscribed?}
+        icon={if @subscribed?, do: "hero-chat-bubble-left-solid", else: "hero-chat-bubble-left"}
+      >
+        <:title>
+          <span id="subscribe-title">{if @subscribed?, do: "Subscribed", else: "Not subscribed"}</span>
+        </:title>
+        <%= case @reachable do %>
+          <% {:error, :set_up} -> %>
+            Set up direct messages on your <.link navigate={~p"/me"} class="link">Account page</.link>
+            first.
+          <% {:error, why} -> %>
+            {why}
+          <% :ok -> %>
+            {subscribe_words(assigns)}
+        <% end %>
+        <:button>
+          <button
+            :if={!@own? and @subscription == nil}
+            id="subscribe"
+            type="button"
+            phx-click="subscribe"
+            phx-target={@target}
+            disabled={@reachable != :ok}
+            class="btn btn-plain settle w-36 px-2"
+          >
+            Subscribe
+          </button>
+          <button
+            :if={!@own? and @subscription != nil}
+            id="unsubscribe"
+            type="button"
+            phx-click="unsubscribe"
+            phx-target={@target}
+            class="btn btn-plain settle w-36 px-2"
+          >
+            Unsubscribe
+          </button>
+        </:button>
+        <:tick>
+          <.tick
+            id="unsubscribe-on-stop"
+            on?={@subscription == nil or @subscription.end_on_stop}
+            event="unsubscribe_on_stop"
+            disabled={@own? or @subscription == nil}
+            target={@target}
+          >
+            Unsubscribe when it stops
+          </.tick>
+        </:tick>
+        <:help>
+          <.help
+            id="help-subscribe"
+            about="subscribing"
+            title="Subscribe to an instance"
+            guide={:subscribe}
+          >
+            <:step>Press Subscribe. You'll get a direct message before it stops.</:step>
+            <:step>It doesn't stop other people changing it.</:step>
+            <:step>Press Unsubscribe to end the messages.</:step>
+          </.help>
+        </:help>
+      </.lock_row>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :icon, :string, required: true
+  attr :lit?, :boolean, required: true, doc: "whether it is on for this user"
+  slot :title, required: true
+  slot :inner_block, required: true
+  slot :button, required: true
+  slot :tick, required: true
+  slot :help, required: true
+
+  defp lock_row(assigns) do
+    ~H"""
     <section
-      id="lock-box"
-      aria-label="Lock"
+      id={@id}
+      aria-label={@label}
       tabindex="-1"
       phx-hook=".KeepFocus"
-      class="grid grid-rows-[1fr_auto] relative items-center h-48 max-sm:h-68 mt-3 p-3 overflow-y-auto rounded-lg border-2 border-base-content/50 outline-none"
+      class="grid grid-rows-[1fr_auto] relative h-42 max-sm:h-60 px-3 pt-3 pb-1 overflow-y-auto outline-none"
     >
-      <div class="flex max-sm:flex-wrap items-center gap-3">
+      <div class="flex max-sm:flex-wrap items-start gap-x-3 gap-y-1">
         <span class={[
           "grid place-items-center size-11 shrink-0 rounded-lg border-2",
-          if(match?({:own, _}, @lock),
+          if(@lit?,
             do: "border-primary bg-primary text-primary-content",
             else: "border-base-content/50"
           )
         ]}>
-          <.icon
-            name={if @lock == :open, do: "hero-lock-open-solid", else: "hero-lock-closed-solid"}
-            class="size-6"
-          />
+          <.icon name={@icon} class="size-6" />
         </span>
         <div class="flex-1 max-sm:basis-[calc(100%-4rem)] min-w-0">
-          <p id="lock-title" class="max-sm:pr-9 font-bold wrap-anywhere">
-            {if @lock == :open, do: "Not locked", else: lock_title(@lock)}
-          </p>
-          <p aria-live="polite">{lock_words(@lock, @on?)}</p>
+          <p class="font-bold wrap-anywhere">{render_slot(@title)}</p>
+          <p aria-live="polite">{render_slot(@inner_block)}</p>
         </div>
-        <%!-- Another ID for each, so that a double click doesn't undo itself. --%>
-        <button
-          :if={@lock == :open}
-          id="lock"
-          type="button"
-          phx-click="lock"
-          phx-target={@target}
-          disabled={!@on?}
-          class="btn btn-plain settle w-32 max-sm:ml-14"
-        >
-          <.icon name="hero-lock-closed-solid" class="size-5" /> Lock
-        </button>
-        <button
-          :if={match?({:own, _}, @lock) or @override?}
-          id="unlock"
-          type="button"
-          phx-click={if @override?, do: @ask, else: JS.push("unlock", target: @target)}
-          class="btn btn-plain settle w-32 max-sm:ml-14"
-        >
-          <.icon name="hero-lock-open-solid" class="size-5" /> Unlock
-        </button>
+        <div class="max-sm:ml-14">{render_slot(@button)}</div>
       </div>
-      <%!-- Not an input: a browser would keep its own idea of the tick while it has the focus. --%>
-      <label class="flex items-center gap-3 w-fit h-11 ml-14 has-enabled:cursor-pointer has-disabled:text-base-content/60">
-        <button
-          id="unlock-on-stop"
-          type="button"
-          role="checkbox"
-          aria-checked={to_string(@unlock_on_stop?)}
-          phx-click={
-            JS.push("unlock_on_stop",
-              value: %{on: !@unlock_on_stop?, override: @override?},
-              target: @target
-            )
-          }
-          disabled={@lock == :open or match?({:shut, _}, @lock)}
-          class="checkbox checkbox-primary border-base-content/55"
-        ></button> Unlock when it stops
-      </label>
-      <%!-- In the corner, because beside the words it would move when they change. --%>
-      <div class="absolute top-3 right-3">
-        <.help id="help-lock" about="the lock" title="Lock an instance" guide={:lock}>
-          <:step>Press Lock.</:step>
-          <:step>Only you or an admin can change it now.</:step>
-          <:step>Press Unlock when you finish.</:step>
-        </.help>
-      </div>
+      {render_slot(@tick)}
+      <%!-- In the corner, because beside the title it would move when that changes. --%>
+      <div class="absolute bottom-3 right-3">{render_slot(@help)}</div>
     </section>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".KeepFocus">
-      // Lock and Unlock take each other's place, and so the focus of whoever pressed one.
+      // The two buttons of a row take each other's place, and so the focus of whoever
+      // pressed one.
       export default {
         mounted() {
           this.el.addEventListener("click", event => { this.pressed = event.target.closest("button") })
@@ -946,7 +1118,7 @@ defmodule CloudSchedulerWeb.ManageComponent do
           if (question) question.addEventListener("close", () => this.focus(), {once: true})
           else this.focus()
         },
-        // Lock is disabled while the instance is off, and then the box itself gets it.
+        // Lock is disabled while the instance is off, and then the row itself gets it.
         focus() {
           const now = document.activeElement
           // Right after a question is closed its own button can still have it.
@@ -958,25 +1130,59 @@ defmodule CloudSchedulerWeb.ManageComponent do
     """
   end
 
-  defp lock_words(:open, false), do: "You can lock it once it is running."
+  attr :id, :string, required: true
+  attr :on?, :boolean, required: true
+  attr :event, :string, required: true
+  attr :value, :map, default: %{}
+  attr :disabled, :boolean, required: true
+  attr :target, :any, required: true
+  slot :inner_block, required: true
 
-  defp lock_words(:open, true),
-    do: "Anyone can change it. Lock it to stop other people changing it."
-
-  defp lock_words({:own, user}, on?),
-    do: "Only you or an admin can change it." <> slack_words(user, "you", on?)
-
-  defp lock_words({:shut, holder}, on?),
-    do: "Only they or an admin can change it." <> slack_words(holder, "them", on?)
-
-  defp lock_words({:admin, _holder}, _on?),
-    do: "You can change it because you are an admin. The app asks you first."
-
-  defp slack_words(holder, whom, on?) do
-    if on? and warned?(holder), do: " Slack warns #{whom} before it stops.", else: ""
+  # Not an input: a browser would keep its own idea of the tick while it has the focus.
+  defp tick(assigns) do
+    ~H"""
+    <label class="flex items-center gap-3 w-fit min-h-11 ml-14 max-[24rem]:ml-0 mr-10 has-enabled:cursor-pointer has-disabled:text-base-content/60">
+      <button
+        id={@id}
+        type="button"
+        role="checkbox"
+        aria-checked={to_string(@on?)}
+        phx-click={JS.push(@event, value: Map.put(@value, :on, !@on?), target: @target)}
+        disabled={@disabled}
+        class="checkbox checkbox-primary border-base-content/55"
+      ></button> {render_slot(@inner_block)}
+    </label>
+    """
   end
 
-  defp warned?(user), do: Settings.slack_bot_token() != nil and not DirectAdmin.email?(user.email)
+  # A name is enough here. The full address is in its tooltip, and in an admin's question.
+  defp lock_heading(:open), do: "Not locked"
+  defp lock_heading({:own, _user}), do: "Locked by you"
+  defp lock_heading({_whose, holder}), do: "Locked by #{holder_name(holder)}"
+
+  defp holder_name(%{email: email}),
+    do: if(DirectAdmin.email?(email), do: "an admin", else: User.name(email))
+
+  defp lock_words(:open, false), do: "You can lock it once it is running."
+  defp lock_words(:open, true), do: "Anyone can change it."
+  defp lock_words({:own, _user}, _on?), do: "Only you or an admin can change it."
+
+  defp lock_words({:shut, %{email: email} = holder}, _on?) do
+    if DirectAdmin.email?(email),
+      do: "Only an admin can change it.",
+      else: "Only #{holder_name(holder)} or an admin can change it."
+  end
+
+  defp lock_words({:admin, _holder}, _on?),
+    do: "You can still change it, because you are an admin."
+
+  defp subscribe_words(%{subscribing?: true}), do: "One moment."
+  defp subscribe_words(%{own?: true}), do: "Your lock includes the direct message."
+
+  defp subscribe_words(%{subscription: nil}),
+    do: "You won't get a direct message before it stops."
+
+  defp subscribe_words(_subscribed), do: "You'll get a direct message before it stops."
 
   attr :said, :any, required: true, doc: "what happened, and what that means"
   attr :close, :string, required: true

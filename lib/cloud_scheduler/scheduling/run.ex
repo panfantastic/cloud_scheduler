@@ -13,7 +13,7 @@ defmodule CloudScheduler.Scheduling.Run do
   alias CloudScheduler.Accounts.User
   alias CloudScheduler.Inventory.Instance
   alias CloudScheduler.Operations.PowerAction
-  alias CloudScheduler.Scheduling.{Commands, Schedule}
+  alias CloudScheduler.Scheduling.{Commands, PersonalAlert, Schedule}
 
   @open [:starting, :running, :stopping, :stop_failed]
 
@@ -116,7 +116,8 @@ defmodule CloudScheduler.Scheduling.Run do
       filter expr(
                status == :running and stop_mode == :at and
                  stop_at > ^arg(:now) and stop_at <= ^arg(:until) and
-                 (is_nil(warned_at) or not is_nil(instance.locked_by_id))
+                 (is_nil(warned_at) or not is_nil(instance.locked_by_id) or
+                    exists(subscriptions, not is_nil(id)))
              )
     end
 
@@ -127,8 +128,7 @@ defmodule CloudScheduler.Scheduling.Run do
       filter expr(
                status in [:stopping, :ended] and late_stop_at > ^arg(:since) and
                  (is_nil(warned_at) or
-                    (not is_nil(late_holder_id) and
-                       (is_nil(told_holder_id) or told_holder_id != late_holder_id)))
+                    exists(personal_alerts, not is_nil(late_as) and is_nil(told_at)))
              )
     end
 
@@ -138,9 +138,7 @@ defmodule CloudScheduler.Scheduling.Run do
       accept [
         :warned_at,
         :told_channels,
-        :warn_error,
-        :told_holder_id,
-        :dm_error
+        :warn_error
       ]
 
       argument :seen_stop_at, :utc_datetime_usec, allow_nil?: false
@@ -164,8 +162,7 @@ defmodule CloudScheduler.Scheduling.Run do
         :stop_at,
         :last_touched_by_id,
         :schedule_id,
-        :timezone,
-        :told_holder_id
+        :timezone
       ]
     end
 
@@ -178,11 +175,8 @@ defmodule CloudScheduler.Scheduling.Run do
         :warned_at,
         :told_channels,
         :warn_error,
-        :told_holder_id,
-        :dm_error,
         :came_on_at,
         :late_stop_at,
-        :late_holder_id,
         :ended_at,
         :end_reason
       ]
@@ -302,20 +296,12 @@ defmodule CloudScheduler.Scheduling.Run do
       description "Why a channel couldn't be told, so far."
     end
 
-    attribute :told_holder_id, :uuid do
-      description "The holder of the lock who has had their message about this stop."
-    end
-
-    attribute :dm_error, :string do
-      description "Why whoever holds the lock couldn't be told, so far."
-    end
-
     attribute :came_on_at, :utc_datetime_usec do
       description "When its start was confirmed. A stop before that has to wait, and isn't late."
     end
 
     attribute :late_stop_at, :utc_datetime_usec do
-      description "When the stop began, if that was late or whoever held the lock was still to be told."
+      description "When the stop began, if that was late or someone was still to get their direct message."
     end
 
     attribute :ended_at, :utc_datetime_usec, public?: true
@@ -341,8 +327,13 @@ defmodule CloudScheduler.Scheduling.Run do
     belongs_to :last_touched_by, User
     belongs_to :schedule, Schedule, attribute_type: :integer
 
-    # Whoever held the lock then, because the lock can end with the stop.
-    belongs_to :late_holder, User
+    has_many :personal_alerts, PersonalAlert
+
+    # Those to its instance.
+    has_many :subscriptions, CloudScheduler.Inventory.Subscription do
+      source_attribute :instance_id
+      destination_attribute :instance_id
+    end
 
     has_many :power_actions, PowerAction, sort: [id: :asc]
   end

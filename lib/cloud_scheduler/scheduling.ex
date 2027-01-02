@@ -9,7 +9,7 @@ defmodule CloudScheduler.Scheduling do
 
   use Ash.Domain, otp_app: :cloud_scheduler, extensions: [AshJsonApi.Domain]
 
-  alias CloudScheduler.Scheduling.{Run, Schedule}
+  alias CloudScheduler.Scheduling.{PersonalAlert, Run, Schedule, Subscriptions}
 
   json_api do
     routes do
@@ -78,5 +78,12 @@ defmodule CloudScheduler.Scheduling do
       define :begin_due_stop, args: [:now]
       define :update_run, action: :update
     end
+
+    resource PersonalAlert do
+      define :record_personal_alert, action: :record
+      define :keep_for_late, args: [:run_id, :user_id, :late_as]
+    end
   end
+
+  defdelegate forget_untold(instance_id, user_id), to: Subscriptions
 end

@@ -16,7 +16,7 @@ defmodule CloudSchedulerWeb.Help do
 
   attr :guide, :atom,
     default: nil,
-    values: [nil, :lock, :schedule],
+    values: [nil, :lock, :subscribe, :schedule],
     doc: "the pictures that go with the steps, one for each"
 
   slot :step
@@ -190,7 +190,22 @@ defmodule CloudSchedulerWeb.Help do
 
   # Drawn from the app's own parts, and shown one step at a time by app.css. The steps say
   # the same, so it is hidden from screen readers, and nothing in it can be pressed.
-  defp guide(%{name: :lock} = assigns) do
+  defp guide(%{name: name} = assigns) when name in [:lock, :subscribe] do
+    assigns =
+      assign(
+        assigns,
+        if(name == :lock,
+          do: %{
+            off: {"hero-lock-open-solid", "Not locked", "Lock"},
+            on: {"hero-lock-closed-solid", "Locked by you", "Unlock"}
+          },
+          else: %{
+            off: {"hero-chat-bubble-left", "Not subscribed", "Subscribe"},
+            on: {"hero-chat-bubble-left-solid", "Subscribed", "Unsubscribe"}
+          }
+        )
+      )
+
     ~H"""
     <div aria-hidden="true" class="guide guide-lock">
       <div class="surface flex items-center gap-3 p-3 rounded-lg border-2 border-base-content/50">
@@ -199,21 +214,21 @@ defmodule CloudSchedulerWeb.Help do
             data-is="open"
             class="grid place-items-center size-11 rounded-lg border-2 border-base-content/50"
           >
-            <.icon name="hero-lock-open-solid" class="size-6" />
+            <.icon name={elem(@off, 0)} class="size-6" />
           </span>
           <span
             data-is="locked"
             class="grid place-items-center size-11 rounded-lg bg-primary text-primary-content"
           >
-            <.icon name="hero-lock-closed-solid" class="size-6" />
+            <.icon name={elem(@on, 0)} class="size-6" />
           </span>
         </span>
         <b class="guide-swap flex-1">
-          <span data-is="open">Not locked</span><span data-is="locked">Locked by you</span>
+          <span data-is="open">{elem(@off, 1)}</span><span data-is="locked">{elem(@on, 1)}</span>
         </b>
-        <span data-press class="relative btn btn-plain w-28 px-0 pointer-events-none">
+        <span data-press class="relative btn btn-plain w-34 px-0 pointer-events-none">
           <span class="guide-swap place-items-center">
-            <span data-is="open">Lock</span><span data-is="locked">Unlock</span>
+            <span data-is="open">{elem(@off, 2)}</span><span data-is="locked">{elem(@on, 2)}</span>
           </span>
           <.pointer />
         </span>

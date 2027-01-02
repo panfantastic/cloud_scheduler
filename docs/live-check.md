@@ -284,7 +284,8 @@ ID that you have on Slack, and click **Connect and send a test**.
 1. Click **Manage** next to `check-tagged`. Choose **Until a time**, about 20 minutes from
    now, and click **Turn on until ...**.
    - [ ] It goes to Running here within a few minutes, and in the EC2 console.
-   Then click **Lock**.
+   Then click **Lock**. The row below it, **Subscribe**, then says that your lock includes the
+   direct message. If you would rather not keep others out, click **Subscribe** instead.
 2. Wait about 5 minutes, until 15 minutes before the stop.
    - [ ] A message arrives in the account's specific channel, or in the one that the
          instance's tag names, and in the default channel if you set one in **Settings**, with the right time and time zone. Through
@@ -537,8 +538,8 @@ To add another target account, add its number to `account` in `pattern.json`, an
    stop an instance that someone has extended here.
 8. Go live when no stop on the list is less than 20 minutes away. If one is, move it to at
    least 20 minutes from now, or wait until it has passed. The dry run may already have
-   logged its warning, and then none is sent to Slack. For one that someone has locked, that
-   can be up to 2 hours before the stop, because people choose when they get their own message.
+   logged its warning, and then none is sent to Slack. For one that someone has locked or
+   subscribed to, that can be up to 2 hours before the stop, because people choose when they get their own message.
 9. Set `POWER_ACTIONS=live` and restart.
 
 **Adding an account or a region later** is like going live again, because its running

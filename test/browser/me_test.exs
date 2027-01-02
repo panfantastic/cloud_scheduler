@@ -149,7 +149,9 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
       |> assert_has("#warn:has([value='20'][selected])")
       |> assert_has("#save-warn[disabled]")
       |> assert_has("#warn-result", text: "No changes to save.")
-      |> select("Message me before an instance I locked stops", option: "2 hours before")
+      |> select("Message me before an instance I locked or subscribed to stops",
+        option: "2 hours before"
+      )
       |> assert_has("#save-warn:enabled")
 
     assert sam().warn_minutes == nil
@@ -167,7 +169,7 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
   end
 
   test "S76 lit for a change: one's own warning time", %{conn: conn} do
-    label = "Message me before an instance I locked stops"
+    label = "Message me before an instance I locked or subscribed to stops"
 
     conn
     |> open()
@@ -186,7 +188,9 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
     |> assert_has("#slack-state", text: "Not connected")
     |> assert_has("#connect[disabled]")
     |> assert_has("#result", text: "The app isn't connected to Slack yet.")
-    |> select("Message me before an instance I locked stops", option: "5 minutes before")
+    |> select("Message me before an instance I locked or subscribed to stops",
+      option: "5 minutes before"
+    )
     |> click_button("Save")
     |> assert_has("#warn-result", text: "Saved.")
 
@@ -209,7 +213,9 @@ defmodule CloudSchedulerWeb.Browser.MeTest do
       |> fill_in(@field, with: "U1")
       |> click_button("Connect and send a test")
       |> assert_has("#result", text: "Test sent.")
-      |> select("Message me before an instance I locked stops", option: "1 hour before")
+      |> select("Message me before an instance I locked or subscribed to stops",
+        option: "1 hour before"
+      )
       |> click_button("Save")
       |> assert_has("#warn-result", text: "Saved.")
 

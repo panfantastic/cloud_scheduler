@@ -6,7 +6,7 @@ defmodule CloudScheduler.Scheduling.Reconciler do
   """
 
   alias CloudScheduler.{Scheduling, Settings}
-  alias CloudScheduler.Scheduling.{Lock, Transitions}
+  alias CloudScheduler.Scheduling.{Lock, Subscriptions, Transitions}
 
   @on [:pending, :running]
   @off [:stopping, :stopped]
@@ -22,11 +22,13 @@ defmodule CloudScheduler.Scheduling.Reconciler do
       instance.observed_state in [:shutting_down, :terminated, :gone] ->
         run && Transitions.finish(run, instance, :gone, read_at)
         Lock.clear(instance)
+        Subscriptions.clear(instance.id)
 
       not (instance.managed and instance.controllable) ->
         run && Transitions.finish(run, instance, :unmanaged, read_at)
         # Nobody could end it, because the app has no controls for the instance now.
         Lock.clear(instance)
+        Subscriptions.clear(instance.id)
 
       run ->
         continue(run, instance, read_at)
@@ -37,6 +39,7 @@ defmodule CloudScheduler.Scheduling.Reconciler do
       # Its run was over before it had stopped, such as when the account was switched off.
       instance.observed_state == :stopped and known != nil and known.observed_state != :stopped ->
         Lock.stopped(instance.id)
+        Subscriptions.stopped(instance.id)
 
       true ->
         :ok

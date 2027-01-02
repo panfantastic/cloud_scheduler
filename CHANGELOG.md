@@ -2,6 +2,21 @@
 
 The newest version is first. The app shows its version at the bottom of the Settings page.
 
+## 0.33.0 (build 33, 2 January 2027)
+
+- **Subscribe to an instance to get a direct message before it stops**, without locking it. Click
+  **Manage**: under **Lock** there is now a row **Subscribe**. Any number of people can subscribe,
+  also while someone else has locked the instance or while it is off.
+- A subscriber is told at the warning time on their own Account page, by the same rules as whoever
+  has locked the instance. If you have done both, you get one message. Starting an instance or
+  changing its stop time doesn't subscribe you.
+- **Unsubscribe when it stops** is ticked each time you subscribe, like the one for the lock.
+  Untick it to hear about every stop.
+- The Manage panel now says "direct message" and "channel alert", and no longer names Slack.
+- The API has `subscribe`, `unsubscribe` and `unsubscribe-on-stop` for an instance.
+- **Changed:** nobody is told twice of the same stop. Until now, someone who locked an instance
+  again after someone else had held the lock could be.
+
 ## 0.32.0 (build 32, 2 January 2027)
 
 - **A bell with a line through it marks each silenced instance**, beside its name in the list and

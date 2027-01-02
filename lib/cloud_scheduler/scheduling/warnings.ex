@@ -1,12 +1,13 @@
 defmodule CloudScheduler.Scheduling.Warnings do
   @moduledoc """
   Tells people that an instance is about to stop: always its Slack channels, and in a
-  direct message whoever has locked it, each at their own time. SPEC.md, section 6.
+  direct message whoever has locked it or is subscribed to it, each at their own time.
+  SPEC.md, section 6.
 
   One that didn't arrive is tried again at the next tick, until the stop.
 
   It also tells them that a stop is late, because the app was off or busy at its time. And
-  whoever holds the lock is told after the stop, if that wasn't possible before.
+  those who get a direct message are told after the stop, if that wasn't possible before.
   """
 
   alias CloudScheduler.Accounts.{DirectAdmin, User}
@@ -44,11 +45,45 @@ defmodule CloudScheduler.Scheduling.Warnings do
   end
 
   @doc "What an alert is about. Those to the channels of one run go together."
-  def key({run, :holder}), do: {run.id, run.stop_at, {:holder, holder(run).id}}
+  def key({run, {:person, _id} = person}), do: {run.id, run.stop_at, person}
   def key({run, _channels}), do: {run.id, run.stop_at, :channels}
 
-  def holder(%{late_stop_at: nil} = run), do: run.instance.locked_by
-  def holder(run), do: run.late_holder
+  @people [:personal_alerts, instance: [:locked_by, subscriptions: :user]]
+
+  @doc """
+  Who gets a direct message about this stop, each once, and whether that is as the `:holder` of
+  the lock or as a `:subscriber`.
+  """
+  def people(%{late_stop_at: nil} = run) do
+    %{instance: %{locked_by: holder, subscriptions: subscriptions}} =
+      Ash.load!(run, @people, lazy?: true)
+
+    [{holder, :holder} | for(%{user: user} <- subscriptions, do: {user, :subscriber})]
+    # Someone who connects straight from an admin network can't be found on Slack.
+    |> Enum.reject(fn {user, _role} -> user == nil or DirectAdmin.email?(user.email) end)
+    |> Enum.uniq_by(fn {user, _role} -> user.id end)
+  end
+
+  # Once the stop has begun, it is whoever was still to be told then.
+  def people(run) do
+    for %{late_as: role, user: user} when role != nil <-
+          Ash.load!(run, [personal_alerts: :user], lazy?: true).personal_alerts,
+        do: {user, role}
+  end
+
+  @doc "Those of them who haven't been told yet."
+  def untold(run) do
+    run = Ash.load!(run, :personal_alerts, lazy?: true)
+    Enum.reject(people(run), fn {user, _role} -> match?(%{told_at: %{}}, alert(run, user.id)) end)
+  end
+
+  @doc "One of them, by ID, and their role. Nil if they no longer are."
+  def person(run, id), do: Enum.find(people(run), fn {user, _role} -> user.id == id end)
+
+  defp alert(run, id), do: Enum.find(run.personal_alerts, &(&1.user_id == id))
+
+  defp error(run, {:person, id}), do: with(%{error: error} <- alert(run, id), do: error)
+  defp error(run, _channels), do: run.warn_error
 
   def late_for, do: @late_for
 
@@ -68,7 +103,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
 
       late =
         for {run, whom} = alert <- late(now, only),
-            if(whom == :holder, do: run.dm_error, else: run.warn_error) == nil,
+            error(run, whom) == nil,
             not AlertDelivery.under_way?(key(alert)),
             do: now
 
@@ -82,7 +117,7 @@ defmodule CloudScheduler.Scheduling.Warnings do
   # Those that someone may have to be told about by now, or within some minutes.
   defp near(now, minutes, only) do
     longest = Enum.max([Settings.warn_minutes() | User.warn_choices()]) + minutes
-    load = [instance: [:account, :locked_by]]
+    load = [:personal_alerts, instance: [:account, :locked_by, subscriptions: :user]]
 
     Scheduling.list_runs_to_warn!(
       now,
@@ -92,17 +127,21 @@ defmodule CloudScheduler.Scheduling.Warnings do
   end
 
   defp late(now, only) do
-    load = [:late_holder, :power_actions, instance: [:account, :locked_by, :open_run]]
+    load = [
+      :power_actions,
+      personal_alerts: :user,
+      instance: [:account, :locked_by, :open_run]
+    ]
 
     now
     |> DateTime.shift(minute: -@late_for)
     |> Scheduling.list_late_runs!([load: load] ++ only)
     |> Enum.filter(&(stopped_by_app?(&1) and on?(&1)))
-    |> Enum.flat_map(fn %{late_holder: holder} = run ->
+    |> Enum.flat_map(fn run ->
       # The channels are only told about one that is late.
       channel? = tell_channels?(run) and Transitions.late?(run, run.late_stop_at)
-      holder? = tell?(run, holder)
-      if(channel?, do: channels(run), else: []) ++ if holder?, do: [{run, :holder}], else: []
+      people = for {user, _role} <- untold(run), do: {run, {:person, user.id}}
+      if(channel?, do: channels(run), else: []) ++ people
     end)
   end
 
@@ -118,15 +157,19 @@ defmodule CloudScheduler.Scheduling.Warnings do
     do: Enum.any?(run.power_actions, &(&1.action == :stop and &1.status == :sent))
 
   # Who is still to be told: from when, the alerts, and why that failed, if it has.
-  defp waiting(%{instance: %{locked_by: holder}} = run) do
+  defp waiting(run) do
     channels =
       if tell_channels?(run),
         do: [{before(run, Settings.warn_minutes()), channels(run), run.warn_error}],
         else: []
 
-    if tell?(run, holder),
-      do: [{before(run, User.warn_minutes(holder)), [{run, :holder}], run.dm_error} | channels],
-      else: channels
+    people =
+      for {user, _role} <- untold(run) do
+        person = {:person, user.id}
+        {before(run, User.warn_minutes(user)), [{run, person}], error(run, person)}
+      end
+
+    people ++ channels
   end
 
   defp before(run, minutes), do: DateTime.shift(run.stop_at, minute: -minutes)
@@ -146,10 +189,4 @@ defmodule CloudScheduler.Scheduling.Warnings do
   end
 
   defp tell_channels?(run), do: run.warned_at == nil and not Rules.silenced?(run.instance.tags)
-
-  # Someone who connects straight from an admin network can't be found on Slack.
-  defp tell?(_run, nil), do: false
-
-  defp tell?(run, holder),
-    do: run.told_holder_id != holder.id and not DirectAdmin.email?(holder.email)
 end

@@ -12,7 +12,7 @@ defmodule CloudScheduler.Inventory.Instance do
 
   alias CloudScheduler.Accounts.User
   alias CloudScheduler.Inventory.Instance.ListFilter
-  alias CloudScheduler.Scheduling.{Commands, Run, Schedule}
+  alias CloudScheduler.Scheduling.{Commands, Run, Schedule, Subscriptions}
 
   @override "Admins can change a lock that someone else has set, if this is true."
 
@@ -33,7 +33,9 @@ defmodule CloudScheduler.Inventory.Instance do
       :power_error,
       :power_error_at,
       :locked_by_email,
-      :unlock_on_stop
+      :unlock_on_stop,
+      :subscribed,
+      :unsubscribe_on_stop
     ]
   end
 
@@ -139,6 +141,30 @@ defmodule CloudScheduler.Inventory.Instance do
       argument :override_lock, :boolean, description: @override
       run fn input, context -> Commands.set_unlock_on_stop(input.arguments, context.actor) end
     end
+
+    # These change nothing for anyone else, so a lock doesn't matter.
+
+    action :subscribe, :struct do
+      description "You get a direct message before the instance stops. Works while it is off or locked too."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      run fn input, context -> Subscriptions.subscribe(input.arguments, context.actor) end
+    end
+
+    action :unsubscribe, :struct do
+      description "Ends your own subscription."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      run fn input, context -> Subscriptions.unsubscribe(input.arguments, context.actor) end
+    end
+
+    action :set_unsubscribe_on_stop, :struct do
+      description "Whether your subscription ends when the instance next stops. If not, it stays until you end it."
+      constraints instance_of: __MODULE__
+      argument :instance_id, :uuid, allow_nil?: false
+      argument :unsubscribe_on_stop, :boolean, allow_nil?: false
+      run fn input, context -> Subscriptions.set_end_on_stop(input.arguments, context.actor) end
+    end
   end
 
   attributes do
@@ -189,6 +215,9 @@ defmodule CloudScheduler.Inventory.Instance do
 
     belongs_to :locked_by, User
 
+    # Not public: everyone only sees their own.
+    has_many :subscriptions, CloudScheduler.Inventory.Subscription
+
     has_one :open_run, Run do
       public? true
       filter expr(status in ^Run.open_statuses())
@@ -202,6 +231,18 @@ defmodule CloudScheduler.Inventory.Instance do
 
   calculations do
     calculate :locked_by_email, :string, expr(locked_by.email), public?: true
+
+    calculate :subscribed, :boolean, expr(exists(subscriptions, user_id == ^actor(:id))) do
+      description "Whether you are subscribed to it. Nobody else's subscription is shown."
+      public? true
+    end
+
+    calculate :unsubscribe_on_stop,
+              :boolean,
+              expr(not exists(subscriptions, user_id == ^actor(:id) and end_on_stop == false)) do
+      description "Whether your subscription, if you have one, ends when the instance stops."
+      public? true
+    end
   end
 
   identities do

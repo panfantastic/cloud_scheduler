@@ -5,7 +5,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
   """
 
   alias CloudScheduler.{Clock, Inventory, Metrics, Operations, Scheduling, Settings}
-  alias CloudScheduler.Scheduling.Lock
+  alias CloudScheduler.Scheduling.{Lock, Subscriptions}
 
   @typedoc "When a run stops."
   @type stop :: {:at, DateTime.t()} | :indefinite
@@ -91,7 +91,7 @@ defmodule CloudScheduler.Scheduling.Transitions do
     if run.status == :stop_failed, do: clear_error(instance)
 
     # Another stop is news, also for whoever set it.
-    telling = if stop == stop_of(run), do: %{}, else: untold()
+    telling = if stop == stop_of(run), do: %{}, else: untold(run)
 
     attrs = %{
       status: if(run.status == :stop_failed, do: :running, else: run.status),
@@ -101,9 +101,6 @@ defmodule CloudScheduler.Scheduling.Transitions do
     Scheduling.update_run!(run, attrs |> Map.merge(stop_attrs(stop)) |> Map.merge(telling))
   end
 
-  @doc "The lock has another holder, so why the last one couldn't be told no longer counts."
-  def locked(run), do: Scheduling.update_run!(run, %{dm_error: nil})
-
   # Seconds.
   @late 60
 
@@ -111,31 +108,25 @@ defmodule CloudScheduler.Scheduling.Transitions do
   def late?(%{stop_at: stop_at, came_on_at: on}, began),
     do: DateTime.diff(began, Enum.max([stop_at, on || stop_at], DateTime)) > @late
 
-  @doc "The stop is beginning on time, but whoever holds the lock hasn't been told of it yet."
-  def still_to_tell(run, instance, now) do
-    attrs = %{late_stop_at: now, late_holder_id: instance.locked_by_id, dm_error: nil}
-    Scheduling.update_run!(run, attrs)
+  @doc """
+  The stop is beginning on time, but these people haven't been told of it yet. They are kept,
+  because a lock or a subscription can end with the stop.
+  """
+  def still_to_tell(run, people, now) do
+    for {user, role} <- people, do: Scheduling.keep_for_late!(run.id, user.id, role)
+    Scheduling.update_run!(run, %{late_stop_at: now})
   end
 
   @doc """
   The stop is only now beginning, long after its time. People are told so, whatever they
   were told before.
   """
-  def late(run, instance, now) do
-    attrs = Map.merge(untold(), %{late_stop_at: now, late_holder_id: instance.locked_by_id})
-    Scheduling.update_run!(run, attrs)
-  end
+  def late(run, people, now),
+    do: run |> Scheduling.update_run!(untold(run)) |> still_to_tell(people, now)
 
-  defp untold do
-    %{
-      warned_at: nil,
-      told_channels: [],
-      warn_error: nil,
-      told_holder_id: nil,
-      dm_error: nil,
-      late_stop_at: nil,
-      late_holder_id: nil
-    }
+  defp untold(run) do
+    Subscriptions.forget(run.id)
+    %{warned_at: nil, told_channels: [], warn_error: nil, late_stop_at: nil}
   end
 
   @doc "Asks for a stop. The caller has made the run `stopping`, or this does."
@@ -217,6 +208,12 @@ defmodule CloudScheduler.Scheduling.Transitions do
   defp ended(run, instance, status, reason, at) do
     clear_error(instance)
     Lock.stopped(instance.id)
+
+    # Nothing has stopped after a start in a dry run or one that was never sent, or when the
+    # app only leaves the account alone.
+    if run.status != :starting and reason != :account_off,
+      do: Subscriptions.stopped(instance.id)
+
     ended_at = Enum.max([at, run.started_at], DateTime)
     Scheduling.update_run!(run, %{status: status, end_reason: reason, ended_at: ended_at})
   end

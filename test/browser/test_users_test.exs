@@ -58,7 +58,7 @@ defmodule CloudSchedulerWeb.Browser.TestUsersTest do
     |> assert_has("#current-user", text: "bob@example.com")
     |> assert_has("[data-phx-main].phx-connected")
     |> click_link("Manage i-1")
-    |> assert_has("#manage", text: "ann@example.com")
+    |> assert_has("#manage", text: "Locked by Ann")
     |> assert_has("#manage button:disabled", text: "Stop now")
     |> screenshot("s69_bob.png")
     |> within("#test-users", &click_button(&1, "Yourself"))

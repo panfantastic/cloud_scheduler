@@ -13,7 +13,8 @@ defmodule CloudSchedulerWeb.InstanceComponents do
     [
       account: [:region_statuses],
       locked_by: [],
-      open_run: [:power_actions],
+      subscriptions: [],
+      open_run: [:power_actions, :personal_alerts],
       schedules: [:description, :next_start_at, :under_way_until, :last_edited_by_email]
     ]
   end
@@ -141,12 +142,12 @@ defmodule CloudSchedulerWeb.InstanceComponents do
   attr :silence_key, :string, required: true, doc: "see `silence_key/0`"
 
   @doc """
-  A bell with a line through it, if the instance's tag keeps its alerts out of the Slack
+  A bell with a line through it, if the instance's tag keeps its alerts out of the
   channels. Its room is always there, so that nothing moves when the tag comes or goes.
   """
   def silenced(%{instance: instance, silence_key: key} = assigns) do
     silenced? = key != nil and Rules.silenced?(instance.tags)
-    words = if silenced?, do: "Slack channel alerts are silenced by its tag"
+    words = if silenced?, do: "Channel alerts are silenced by its tag"
     assigns = assign(assigns, :words, words)
 
     ~H"""

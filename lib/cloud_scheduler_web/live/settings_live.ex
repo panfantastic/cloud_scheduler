@@ -311,7 +311,7 @@ defmodule CloudSchedulerWeb.SettingsLive do
               phx-debounce="300"
             >
               The key of an AWS tag. An instance that has it set to {hd(Settings.managed_tag_values())} sends no alerts to
-              channels. Whoever locks it still gets their direct message.
+              channels. Whoever locks it or subscribes to it still gets their direct message.
             </.channel_field>
           </div>
         </form>

@@ -58,7 +58,7 @@ defmodule CloudSchedulerWeb.SlackChannel do
     ]}>
       <p data-role={@none? && "no-channel"} class={!@none? && "invisible"} aria-hidden={!@none?}>
         <b>No Slack channel.</b>
-        If nobody has locked an instance here, and its tags name no channel, nobody is told before it stops. {AlertChannels.fix(
+        If nobody has locked or subscribed to an instance here, and its tags name no channel, nobody is told before it stops. {AlertChannels.fix(
           @account.override_default_channel,
           @default
         )}
